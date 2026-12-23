@@ -68,7 +68,7 @@ android {
         }
         create("play") {
             dimension = "store"
-            applicationIdSuffix = ".play" // so that both fit on one phone
+            applicationId = "com.emberdeck.app" // can never change once it is on Google Play
         }
     }
 

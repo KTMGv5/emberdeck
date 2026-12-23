@@ -94,6 +94,6 @@ These are suggestions. Read each question as it is worded in the console, since 
 ## Before the first upload
 
 1. The source code has to be public, or offered to everyone who gets the app: Dolphin, bsnes, melonDS DS, Azahar and others are under the GNU GPL. This already applies to a closed test.
-2. Decide on the app ID. It can never change after the first upload. Now: `com.emberdeck.emu.play`.
+2. The app ID is `com.emberdeck.app`. It can never change after the first upload. The full version has its own, `com.emberdeck.emu`, so both fit on one phone.
 3. New personal developer accounts need a closed test first: at least 12 testers, opted in for 14 days in a row.
 4. `./dev release` makes the file to upload: `app/build/outputs/bundle/playRelease/app-play-release.aab`. Every later upload needs a higher `versionCode` in `app/build.gradle.kts`.

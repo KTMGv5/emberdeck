@@ -11,7 +11,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 SDK=$(sed -n 's/^sdk.dir=//p' local.properties)
 ADB="$SDK/platform-tools/adb"
 FLAVOR=${FLAVOR:-full}
-PKG=com.emberdeck.emu; [ "$FLAVOR" = full ] || PKG+=.$FLAVOR
+PKG=com.emberdeck.emu; [ "$FLAVOR" = full ] || PKG=com.emberdeck.app
 OUT=${DEV_OUT:-${TMPDIR:-/tmp}/emberdeck-dev}; mkdir -p "$OUT"
 
 serial() {
