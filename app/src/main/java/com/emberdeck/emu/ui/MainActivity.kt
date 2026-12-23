@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
         setupConsoleChips()
 
         binding.fabAddRom.setOnClickListener { showAddGames() }
-        binding.btnMainMenu.setOnClickListener { showMainMenu() }
+        binding.btnMainMenu.setOnClickListener { showSettings() }
     }
 
     override fun onResume() {
@@ -232,21 +232,24 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showMainMenu() {
-        val actions = listOf<Pair<String, () -> Unit>>(
-            "Save backups" to ::showBackups,
-            "Box art" to ::offerBoxArt,
-            "RetroAchievements" to ::showAchievementAccount,
-            "Cores & BIOS files" to ::showCoreManagerDialog,
-            "Allow Bluetooth for link play" to ::requestMultiplayerPermissions,
-            "Tutorial" to { startActivity(Intent(this, WelcomeActivity::class.java)) },
-            "About & legal" to ::showAbout
-        )
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.app_name)
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
-            .setNegativeButton("Close", null)
-            .show()
+    private fun showSettings() {
+        val settings = EmuSettings(this)
+        val account = RetroAchievements(this)
+        ActionSheet.show(this, "Settings", listOf(
+            SheetRow.heading("Games"),
+            SheetRow(R.drawable.ic_folder, "Games folder", if (gameFolder.isSet) gameFolder.label else "Not chosen yet") { showAddGames() },
+            SheetRow(R.drawable.ic_image, "Box art", if (boxArt.wanted == true) "On" else "Off") { offerBoxArt() },
+            SheetRow(R.drawable.ic_backup, "Save backups", if (backups.isPossible) "After every game" else "Needs a games folder") { showBackups() },
+            SheetRow.heading("Playing"),
+            SheetRow(R.drawable.ic_vibration, "Vibration", on = settings.haptics) { settings.haptics = it },
+            SheetRow(R.drawable.ic_glow, "Ambient glow", "Colors of the game around the picture", on = settings.ambientGlow) { settings.ambientGlow = it },
+            SheetRow(R.drawable.ic_trophy, "RetroAchievements", if (account.isSignedIn) "Signed in as ${account.user}" else "Not signed in") { showAchievementAccount() },
+            SheetRow(R.drawable.ic_bluetooth, "Bluetooth link play", "Allow it for trading between phones") { requestMultiplayerPermissions() },
+            SheetRow.heading("App"),
+            SheetRow(R.drawable.ic_chip, "Cores & BIOS files", "What runs the games") { showCoreManager() },
+            SheetRow(R.drawable.ic_help, "Tutorial") { startActivity(Intent(this, WelcomeActivity::class.java)) },
+            SheetRow(R.drawable.ic_info, "About & legal") { showAbout() }
+        ))
     }
 
     private fun showBackups() {
@@ -399,26 +402,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAddGames() {
-        val pick = { pickFolderLauncher.launch(WelcomeActivity.START_FOLDER) }
-        val actions = buildList<Pair<String, () -> Unit>> {
+        val rows = buildList {
             if (gameFolder.isSet) {
-                add("Look for new games now" to { scanFolder(quiet = false) })
-                add("Change the games folder" to pick)
-            } else {
-                add("Choose a games folder" to pick)
+                add(SheetRow(R.drawable.ic_search, "Look for new games now") { scanFolder(quiet = false) })
             }
-            add("Copy one game into the app" to { pickRomLauncher.launch(arrayOf("*/*")) })
-            add("Show the games I hid" to {
+            add(SheetRow(R.drawable.ic_folder, if (gameFolder.isSet) "Change the games folder" else "Choose a games folder",
+                if (gameFolder.isSet) "" else "Best for many games. New ones show up by themselves.") {
+                pickFolderLauncher.launch(WelcomeActivity.START_FOLDER)
+            })
+            add(SheetRow(R.drawable.ic_plus, "Copy one game into the app") { pickRomLauncher.launch(arrayOf("*/*")) })
+            add(SheetRow(R.drawable.ic_eye, "Show the games I hid") {
                 val n = romLibrary.unhideAll()
                 toast(if (n == 0) "No hidden games" else "$n ${if (n == 1) "game is" else "games are"} back")
                 refreshLibrary()
             })
         }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(if (gameFolder.isSet) "Games folder: ${gameFolder.label}" else "Add games")
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
-            .setNegativeButton("Close", null)
-            .show()
+        ActionSheet.show(this, "Add games", rows, if (gameFolder.isSet) "Games folder: ${gameFolder.label}" else "")
     }
 
     /** [quiet] speaks up only if there is something new. */
@@ -447,30 +446,20 @@ class MainActivity : AppCompatActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun showGameOptions(entry: RomEntry) {
-        val actions = arrayOf(
-            "Start from the title screen",
-            if (entry.favorite) "Remove from favorites" else "Add to favorites",
-            if (entry.address == null) "Delete game" else "Hide from the library",
-            "Rename"
-        )
-        MaterialAlertDialogBuilder(this)
-            .setTitle(entry.label)
-            .setItems(actions) { _, which ->
-                when (which) {
-                    0 -> launchRom(entry, resume = false)
-                    1 -> {
-                        romLibrary.setFavorite(entry.id, !entry.favorite)
-                        refreshLibrary()
-                    }
-                    2 -> if (entry.address == null) confirmDelete(entry) else {
-                        romLibrary.hide(entry.id)
-                        refreshLibrary()
-                        toast("Hidden. The file is still in your games folder.")
-                    }
-                    3 -> showRename(entry)
-                }
+        ActionSheet.show(this, entry.label, listOf(
+            SheetRow(R.drawable.ic_play, "Start from the title screen") { launchRom(entry, resume = false) },
+            SheetRow(R.drawable.ic_heart, if (entry.favorite) "Remove from favorites" else "Add to favorites") {
+                romLibrary.setFavorite(entry.id, !entry.favorite)
+                refreshLibrary()
+            },
+            SheetRow(R.drawable.ic_edit, "Rename") { showRename(entry) },
+            if (entry.address == null) SheetRow(R.drawable.ic_delete, "Delete game") { confirmDelete(entry) }
+            else SheetRow(R.drawable.ic_eye, "Hide from the library", "The file stays in your games folder") {
+                romLibrary.hide(entry.id)
+                refreshLibrary()
+                toast("Hidden. The file is still in your games folder.")
             }
-            .show()
+        ), entry.system.displayName)
     }
 
     private fun showRename(entry: RomEntry) {
@@ -543,7 +532,10 @@ class MainActivity : AppCompatActivity() {
         group.addView(allChip)
 
         val favoritesChip = Chip(this).apply {
-            text = "♥ Favorites"
+            text = "Favorites"
+            setChipIconResource(R.drawable.ic_heart)
+            chipIconTint = android.content.res.ColorStateList.valueOf(getColor(R.color.ember))
+            isCheckedIconVisible = false
             isCheckable = true
             setOnClickListener {
                 selectedFilter = null
@@ -573,7 +565,7 @@ class MainActivity : AppCompatActivity() {
         visibleGames = all.filter {
             (selectedFilter == null || it.system == selectedFilter) &&
                 (!favoritesOnly || it.favorite) &&
-                it.label.contains(query, ignoreCase = true) || it.title.contains(query, ignoreCase = true)
+                (it.label.contains(query, ignoreCase = true) || it.title.contains(query, ignoreCase = true))
         }
         val filtered = selectedFilter != null || favoritesOnly || query.isNotEmpty()
         val hero = if (filtered) null else all.filter { it.lastPlayedAt > 0 }.maxByOrNull { it.lastPlayedAt }
@@ -593,7 +585,7 @@ class MainActivity : AppCompatActivity() {
         val core = coreManager.getCoreForGame(entry.system, entry.path, EmuSettings(this).getCore(entry.id))
         val coreFile = core?.let(coreManager::getCoreFile)
         if (coreFile == null) {
-            externalCores.offerMissing(entry.system, ::showCoreManagerDialog) { launchRom(entry, resume) }
+            externalCores.offerMissing(entry.system, ::showCoreManager) { launchRom(entry, resume) }
             return
         }
 
@@ -617,63 +609,37 @@ class MainActivity : AppCompatActivity() {
         startActivity(intent)
     }
 
-    private fun showCoreManagerDialog() {
-        val items = mutableListOf<Pair<ConsoleSystem, CoreSpec>>()
-        val labels = mutableListOf<String>()
-
-        for (sys in ConsoleSystem.entries) {
-            for (core in sys.cores) {
+    private fun showCoreManager() {
+        val rows = mutableListOf<SheetRow>()
+        for (system in ConsoleSystem.entries) {
+            for (core in system.cores) {
                 if (!ExternalCores.ALLOWED && !coreManager.isBundled(core)) continue
-                items.add(sys to core)
                 val status = when {
-                    coreManager.isImported(core) -> "✓ Imported"
-                    coreManager.isBundled(core) -> "✓ Built in"
-                    coreManager.isCoreInstalled(core) -> "✓ Installed"
-                    else -> "⬇ Missing"
+                    coreManager.isImported(core) -> "Imported"
+                    coreManager.isBundled(core) -> "Built in"
+                    coreManager.isCoreInstalled(core) -> "Downloaded"
+                    else -> "Not installed"
                 }
-                val badges = buildList {
-                    if (core.supportsHwGl) add("GL3")
-                    if (core.supportsLink) add("Link")
-                }.joinToString(",")
-                val badgeText = if (badges.isNotEmpty()) " [$badges]" else ""
-                labels.add("${sys.shortName} — ${core.displayName}$badgeText  ($status)")
+                val link = if (core.supportsLink) " • link play" else ""
+                rows += SheetRow(R.drawable.ic_chip, "${system.shortName}: ${core.displayName}", status + link, tint = system.accentColorHex.toInt()) {
+                    showCoreActions(system, core)
+                }
             }
         }
+        rows += SheetRow.heading("Files")
         if (ExternalCores.ALLOWED) {
-            val dolphinSysStatus = if (coreManager.isDolphinSysInstalled()) "✓ Installed" else "⬇ Required for Wii"
-            labels.add("⬇ Dolphin system files (Wii/GC)  ($dolphinSysStatus)")
-        }
-        labels.add("📁 Import BIOS / System File (NDS/GBA/GBC...)")
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Cores & BIOS (${coreManager.activeAbi})")
-            .setItems(labels.toTypedArray()) { _, idx ->
-                when (idx) {
-                    labels.lastIndex -> pickBiosLauncher.launch(arrayOf("*/*"))
-                    items.size -> downloadDolphinSysWithDialog {}
-                    else -> {
-                        val (sys, core) = items[idx]
-                        showCoreActionDialog(sys, core)
-                    }
-                }
+            val ready = coreManager.isDolphinSysInstalled()
+            rows += SheetRow(R.drawable.ic_save, "Wii system files", if (ready) "Installed" else "Needed for Wii games") {
+                downloadDolphinSysWithDialog {}
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }
+        rows += SheetRow(R.drawable.ic_folder, "Import a BIOS file", "Optional, for GB, GBA and DS") { pickBiosLauncher.launch(arrayOf("*/*")) }
+        ActionSheet.show(this, "Cores & BIOS files", rows)
     }
 
-    private fun showCoreActionDialog(system: ConsoleSystem, core: CoreSpec) {
-        val actions = externalCores.actions(core)
-        val noteView = TextView(this).apply {
-            text = "${core.note}\nMultiplayer: ${system.linkModeLabel}"
-            val pad = (24 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 3, pad, 0)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("${system.shortName}: ${core.displayName}")
-            .setView(noteView) // setMessage() would hide the list
-            .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }
-            .setNegativeButton("Close", null)
-            .show()
+    private fun showCoreActions(system: ConsoleSystem, core: CoreSpec) {
+        val rows = externalCores.actions(core).map { (label, action) -> SheetRow(R.drawable.ic_save, label) { action() } }
+        ActionSheet.show(this, "${system.shortName}: ${core.displayName}", rows, core.note)
     }
 
     private fun downloadDolphinSysWithDialog(onComplete: () -> Unit) {

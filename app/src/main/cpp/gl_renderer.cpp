@@ -65,6 +65,8 @@ in highp vec2 vPos;
 out vec4 fragColor;
 uniform sampler2D uTexture;
 uniform vec2 uTexSize;
+uniform vec2 uNative; // the picture in the console's own pixels
+uniform vec2 uCells;  // cells and lines of the filters: those pixels, or groups of them if they are too small to see
 uniform int uShaderMode;
 uniform int uFlipY;
 uniform vec2 uUvScale;
@@ -73,14 +75,29 @@ vec2 frameUv(vec2 p) {
     return vec2(p.x, uFlipY == 1 ? 1.0 - p.y : p.y) * uUvScale;
 }
 
-// Gaps between LCD cells; fades out when source pixels are too small to resolve them
+// Gaps between LCD cells
 float lcdGrid(vec2 p, float strength) {
-    vec2 cell = p * uTexSize;
+    vec2 cell = p * uCells;
     vec2 px = fwidth(cell);
     vec2 f = abs(fract(cell) - 0.5) * 2.0;
     vec2 edge = smoothstep(1.0 - px * 2.0, vec2(1.0), f);
-    float fade = 1.0 - smoothstep(0.3, 0.5, max(px.x, px.y));
+    float fade = 1.0 - smoothstep(0.4, 0.6, max(px.x, px.y));
     return 1.0 - strength * fade * max(edge.x, edge.y);
+}
+
+// Hard pixel edges of even width, however the picture is scaled. Needs linear filtering.
+vec3 sharp(vec2 p) {
+    vec2 t = p * uTexSize;
+    vec2 seam = floor(t + 0.5);
+    t = seam + clamp((t - seam) / min(fwidth(t), vec2(1.0)), -0.5, 0.5);
+    return texture(uTexture, frameUv(t / uTexSize)).rgb;
+}
+
+// 3D drawn finer than on the console: blend over one of the console's own pixels
+vec3 soft(vec2 p) {
+    vec2 d = 0.25 / uNative;
+    return 0.25 * (texture(uTexture, frameUv(p + d)).rgb + texture(uTexture, frameUv(p - d)).rgb +
+                   texture(uTexture, frameUv(p + vec2(d.x, -d.y))).rgb + texture(uTexture, frameUv(p + vec2(-d.x, d.y))).rgb);
 }
 
 void main() {
@@ -94,7 +111,7 @@ void main() {
         if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) discard;
         color = texture(uTexture, frameUv(p)).rgb;
         color *= color;
-        float lines = min(uTexSize.y, 240.0);
+        float lines = min(uCells.y, 240.0);
         float wave = 0.5 - 0.5 * cos(p.y * lines * 6.2831853);
         float luma = dot(color, vec3(0.299, 0.587, 0.114));
         color *= mix(mix(0.45, 0.8, luma), 1.15, wave);
@@ -104,8 +121,7 @@ void main() {
         vec2 v = p * (1.0 - p);
         color *= clamp(pow(v.x * v.y * 40.0, 0.18), 0.0, 1.0);
     } else if (uShaderMode >= 4) {
-        vec2 center = (floor(p * uTexSize) + 0.5) / uTexSize;
-        color = texture(uTexture, frameUv(center)).rgb;
+        color = sharp(p);
         if (uShaderMode == 5) {
             // Original Game Boy: four shades of green
             float l = floor(dot(color, vec3(0.299, 0.587, 0.114)) * 3.0 + 0.5);
@@ -115,12 +131,14 @@ void main() {
                             : vec3(0.61, 0.74, 0.06);
         }
         color *= lcdGrid(p, 0.35);
+    } else if (uShaderMode == 2) {
+        color = sharp(p);
+        float wave = 0.5 - 0.5 * cos(p.y * uCells.y * 6.2831853);
+        color *= mix(0.55, 1.12, wave);
+    } else if (uShaderMode == 1) {
+        color = uNative.y < uTexSize.y ? soft(p) : texture(uTexture, frameUv(p)).rgb;
     } else {
-        color = texture(uTexture, frameUv(p)).rgb;
-        if (uShaderMode == 2) {
-            float scan = sin(p.y * uTexSize.y * 3.14159265) * 0.5 + 0.5;
-            color *= mix(0.80, 1.0, scan);
-        }
+        color = sharp(p);
     }
     fragColor = vec4(color, 1.0);
 }
@@ -222,6 +240,8 @@ bool GLRenderer::init() {
 
     uTextureLoc_ = glGetUniformLocation(program_, "uTexture");
     uTexSizeLoc_ = glGetUniformLocation(program_, "uTexSize");
+    uNativeLoc_ = glGetUniformLocation(program_, "uNative");
+    uCellsLoc_ = glGetUniformLocation(program_, "uCells");
     uShaderModeLoc_ = glGetUniformLocation(program_, "uShaderMode");
     uFlipYLoc_ = glGetUniformLocation(program_, "uFlipY");
     uUvScaleLoc_ = glGetUniformLocation(program_, "uUvScale");
@@ -307,6 +327,10 @@ void GLRenderer::setShaderMode(ShaderMode mode) {
     shaderMode_ = mode;
 }
 
+void GLRenderer::setPictureScale(int scale) {
+    pictureScale_ = std::clamp(scale, 1, 16);
+}
+
 void GLRenderer::setAspectRatio(float aspect) {
     if (aspect > 0.1f && aspect < 10.0f) {
         aspectRatio_ = aspect;
@@ -316,9 +340,8 @@ void GLRenderer::setAspectRatio(float aspect) {
 void GLRenderer::applyFilterParams(GLuint tex) {
     if (!tex) return;
     glBindTexture(GL_TEXTURE_2D, tex);
-    GLint filter = (shaderMode_ == ShaderMode::NEAREST || shaderMode_ >= ShaderMode::LCD) ? GL_NEAREST : GL_LINEAR;
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); // the shader makes the edges sharp
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
 
 void GLRenderer::ensureSoftwareTexture(unsigned width, unsigned height) {
@@ -547,6 +570,13 @@ void GLRenderer::render() {
     glBindTexture(GL_TEXTURE_2D, activeTex);
     glUniform1i(uTextureLoc_, 0);
     glUniform2f(uTexSizeLoc_, static_cast<float>(frameWidth_), static_cast<float>(frameHeight_));
+    const float scale = static_cast<float>(pictureScale_.load());
+    const float nativeW = static_cast<float>(frameWidth_) / scale;
+    const float nativeH = static_cast<float>(frameHeight_) / scale;
+    float group = 1.0f;
+    while (static_cast<float>(vpH) * group < nativeH * 2.8f && group < 8.0f) group *= 2.0f;
+    glUniform2f(uNativeLoc_, nativeW, nativeH);
+    glUniform2f(uCellsLoc_, nativeW / group, nativeH / group);
     glUniform1i(uShaderModeLoc_, static_cast<int>(shaderMode_));
     glUniform1i(uFlipYLoc_, flipY);
     glUniform2f(uUvScaleLoc_, uvScaleX, uvScaleY);

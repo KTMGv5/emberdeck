@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#D90B0D13"
+    android:background="#EB150C15"
     android:clickable="true"
     android:fillViewport="true"
     android:focusable="true">
@@ -47,84 +47,124 @@
                     android:textSize="12sp" />
             </LinearLayout>
 
-            <Button
-                android:id="@+id/btnExit"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Save &amp; exit" />
-
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnResume"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="52dp"
                 android:layout_marginStart="8dp"
                 android:text="Resume"
-                android:textColor="#FFFFFF" />
+                android:textSize="15sp"
+                app:cornerRadius="26dp"
+                app:icon="@drawable/ic_play" />
         </LinearLayout>
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/tileActions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:chipSpacing="8dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnExit"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Save &amp; exit"
+                app:icon="@drawable/ic_exit" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAchievements"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Achievements"
+                android:visibility="gone"
+                app:icon="@drawable/ic_trophy" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnCheats"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Cheats"
+                app:icon="@drawable/ic_cheat" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLink"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Link &amp; trade"
+                app:icon="@drawable/ic_link" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnBattery"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Write save"
+                app:icon="@drawable/ic_save" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnReset"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Reset"
+                app:icon="@drawable/ic_reset" />
+        </com.google.android.material.chip.ChipGroup>
+
+        <TextView
+            style="@style/Text.Emberdeck.Section"
+            android:text="Save states" />
 
         <LinearLayout
             android:id="@+id/slotRows"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
             android:orientation="vertical" />
 
-        <LinearLayout
-            android:id="@+id/threeDsOptions"
+        <TextView
+            style="@style/Text.Emberdeck.Section"
+            android:text="Screen filter" />
+
+        <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:scrollbars="none">
 
-            <TextView
+            <LinearLayout
+                android:id="@+id/filterRow"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="Screen layout"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/chipLayout"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                app:chipSpacingVertical="0dp"
-                app:selectionRequired="true"
-                app:singleSelection="true" />
-        </LinearLayout>
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <TextView
-            android:id="@+id/tvCore"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Core for this game (from the next start; save states stay with the core that made them)"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            style="@style/Text.Emberdeck.Section"
+            android:text="Options" />
 
         <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipCore"
+            android:id="@+id/tileOptions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:visibility="gone"
-            app:chipSpacingVertical="0dp"
-            app:selectionRequired="true"
-            app:singleSelection="true" />
+            app:chipSpacing="8dp" />
 
         <TextView
-            android:id="@+id/tvDetail"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="3D detail (used the next time you open a game)"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp"
+            android:id="@+id/tvLayout"
+            style="@style/Text.Emberdeck.Section"
+            android:text="Screen layout"
             android:visibility="gone" />
 
         <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipDetail"
+            android:id="@+id/chipLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
@@ -134,10 +174,16 @@
 
         <TextView
             android:id="@+id/tvWiiController"
-            android:layout_width="wrap_content"
+            style="@style/Text.Emberdeck.Section"
+            android:text="Controller"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvWiiControllerHint"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Controller (remembered for this game)"
+            android:layout_marginTop="-6dp"
+            android:text="Remembered for this game"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:visibility="gone" />
@@ -152,76 +198,53 @@
             app:singleSelection="true" />
 
         <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="Screen filter"
-            android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:id="@+id/tvDetail"
+            style="@style/Text.Emberdeck.Section"
+            android:text="3D detail"
+            android:visibility="gone" />
 
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipShaders"
+        <TextView
+            android:id="@+id/tvDetailHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="-6dp"
+            android:text="Used the next time you open a game"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipDetail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
             app:chipSpacingVertical="0dp"
             app:selectionRequired="true"
             app:singleSelection="true" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:id="@+id/tvCore"
+            style="@style/Text.Emberdeck.Section"
+            android:text="Core for this game"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvCoreHint"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Options"
+            android:layout_marginTop="-6dp"
+            android:text="Used from the next start. Save states stay with the core that made them."
             android:textColor="@color/text_secondary"
-            android:textSize="12sp" />
+            android:textSize="12sp"
+            android:visibility="gone" />
 
         <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipOptions"
+            android:id="@+id/chipCore"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:chipSpacingVertical="0dp" />
-
-        <com.google.android.material.chip.ChipGroup
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            app:chipSpacingVertical="0dp">
-
-            <Button
-                android:id="@+id/btnAchievements"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Achievements"
-                android:visibility="gone" />
-
-            <Button
-                android:id="@+id/btnCheats"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Cheats" />
-
-            <Button
-                android:id="@+id/btnLink"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Link &amp; trade" />
-
-            <Button
-                android:id="@+id/btnBattery"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Write battery save" />
-
-            <Button
-                android:id="@+id/btnReset"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Reset console" />
-        </com.google.android.material.chip.ChipGroup>
+            android:visibility="gone"
+            app:chipSpacingVertical="0dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
     </LinearLayout>
 </ScrollView>

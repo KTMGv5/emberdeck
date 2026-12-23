@@ -20,14 +20,16 @@ import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.children
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
+import com.emberdeck.emu.R
 import com.emberdeck.emu.achievements.Achievement
 import com.emberdeck.emu.achievements.RetroAchievements
 import com.emberdeck.emu.cheats.CheatCodes
@@ -37,7 +39,9 @@ import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.core.ThreeDsSaves
 import com.emberdeck.emu.databinding.ActivityEmulatorBinding
+import com.emberdeck.emu.databinding.ItemFilterBinding
 import com.emberdeck.emu.databinding.ItemStateSlotBinding
+import com.emberdeck.emu.databinding.ItemTileBinding
 import com.emberdeck.emu.library.LinkedFiles
 import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
@@ -76,6 +80,7 @@ class EmulatorActivity : AppCompatActivity() {
     private var gameStarted = false
     private var resumedAt = 0L
     private var cutoutTop = 0
+    private var pictureScale = 1
     private val menuOpen get() = binding.pauseMenu.root.visibility == View.VISIBLE
     private var autoSaveJob: Job? = null
 
@@ -165,6 +170,8 @@ class EmulatorActivity : AppCompatActivity() {
         }
 
         NativeEmulator.nativeSetShaderMode(settings.getShader(system))
+        pictureScale = if (system.detailOption == null) 1 else settings.getDetail(system)
+        NativeEmulator.nativeSetPictureScale(pictureScale)
         NativeEmulator.nativeSetAmbient(settings.ambientGlow)
         NativeEmulator.nativeSetMuted(false)
         binding.virtualController.hapticsEnabled = settings.haptics
@@ -177,6 +184,7 @@ class EmulatorActivity : AppCompatActivity() {
             placePicture()
             insets
         }
+        binding.tvLoading.text = "Starting $romTitle"
         setupQuickBar()
         setupPauseMenu()
         onBackPressedDispatcher.addCallback(this) {
@@ -257,7 +265,8 @@ class EmulatorActivity : AppCompatActivity() {
         val bottom = if (portrait && touchControlsVisible) h - binding.virtualController.controlsTop(w, h) else 0
         NativeEmulator.nativeSetPictureInsets(top, bottom + if (bottom > 0) (8 * dp).toInt() else 0)
 
-        val side = ((if (portrait) 20 else 44) * dp).toInt()
+        val side = ((if (portrait) 16 else 44) * dp).toInt()
+        fitTiles(w - 2 * side)
         val edge = (14 * dp).toInt()
         binding.pauseMenu.menuContent.setPadding(side, edge + if (portrait) cutoutTop else 0, side, edge)
         if (menuOpen) refreshSlots()
@@ -349,6 +358,7 @@ class EmulatorActivity : AppCompatActivity() {
         val menu = binding.pauseMenu
         val choose = system == ConsoleSystem.WII && detectedWiiController != WiiController.GAMECUBE
         menu.tvWiiController.visibility = if (choose) View.VISIBLE else View.GONE
+        menu.tvWiiControllerHint.visibility = menu.tvWiiController.visibility
         menu.chipWiiController.visibility = menu.tvWiiController.visibility
         if (!choose) return
         for (option in WiiController.forWii) {
@@ -370,7 +380,8 @@ class EmulatorActivity : AppCompatActivity() {
     private fun setupThreeDsChips() {
         if (system != ConsoleSystem.N3DS) return
         val menu = binding.pauseMenu
-        menu.threeDsOptions.visibility = View.VISIBLE
+        menu.tvLayout.visibility = View.VISIBLE
+        menu.chipLayout.visibility = View.VISIBLE
         for (layout in ScreenLayout.entries) {
             menu.chipLayout.addView(Chip(this).apply {
                 id = View.generateViewId()
@@ -391,6 +402,7 @@ class EmulatorActivity : AppCompatActivity() {
         val installed = system.cores.filter(coreManager::isCoreInstalled)
         if (installed.size < 2) return
         menu.tvCore.visibility = View.VISIBLE
+        menu.tvCoreHint.visibility = View.VISIBLE
         menu.chipCore.visibility = View.VISIBLE
         for (core in installed) {
             menu.chipCore.addView(Chip(this).apply {
@@ -407,6 +419,7 @@ class EmulatorActivity : AppCompatActivity() {
         val menu = binding.pauseMenu
         if (system.detailOption == null) return
         menu.tvDetail.visibility = View.VISIBLE
+        menu.tvDetailHint.visibility = View.VISIBLE
         menu.chipDetail.visibility = View.VISIBLE
         // 6× is too slow for DS games even on a Snapdragon 8 Elite
         val details = if (system == ConsoleSystem.N3DS) listOf(1, 2, 3, 4, 6) else listOf(1, 2, 3, 4)
@@ -517,55 +530,99 @@ class EmulatorActivity : AppCompatActivity() {
             }
         }
 
-        val current = settings.getShader(system)
         for ((mode, label) in SHADERS) {
-            val chip = Chip(this).apply {
-                id = View.generateViewId()
-                text = label
-                isCheckable = true
-                isChecked = mode == current
-                setOnClickListener {
-                    settings.setShader(system, mode)
-                    NativeEmulator.nativeSetShaderMode(mode)
-                }
+            val b = ItemFilterBinding.inflate(layoutInflater, menu.filterRow, true)
+            b.name.text = label
+            b.card.contentDescription = label
+            b.card.tag = mode
+            b.card.setOnClickListener {
+                settings.setShader(system, mode)
+                NativeEmulator.nativeSetShaderMode(mode)
+                markFilter()
             }
-            menu.chipShaders.addView(chip)
         }
+        markFilter()
 
-        addOption(menu.chipOptions, "Ambient glow", settings.ambientGlow) {
-            settings.ambientGlow = it
-            NativeEmulator.nativeSetAmbient(it)
-        }
-        addOption(menu.chipOptions, "Sound", !muted) {
+        addOption(R.drawable.ic_sound, "Sound", !muted) {
             muted = !it
             NativeEmulator.nativeSetMuted(muted)
         }
-        if (system.colorOptions(true).isNotEmpty()) {
-            addOption(menu.chipOptions, "Original screen colors", settings.getRealColors(system)) {
-                settings.setRealColors(system, it)
-                applyColors(live = true)
-            }
-        }
-        addOption(menu.chipOptions, "Vibration", settings.haptics) {
+        addOption(R.drawable.ic_vibration, "Vibration", settings.haptics) {
             settings.haptics = it
             if (!it) vibrator?.cancel()
             binding.virtualController.hapticsEnabled = it
         }
-        addOption(menu.chipOptions, "Touch controls", touchControlsVisible) {
+        addOption(R.drawable.ic_gamepad, "Touch controls", touchControlsVisible) {
             touchControlsVisible = it
             binding.virtualController.visibility = if (it) View.VISIBLE else View.GONE
             placePicture()
         }
+        addOption(R.drawable.ic_glow, "Ambient glow", settings.ambientGlow) {
+            settings.ambientGlow = it
+            NativeEmulator.nativeSetAmbient(it)
+        }
+        if (system.colorOptions(true).isNotEmpty()) {
+            addOption(R.drawable.ic_palette, "Original colors", settings.getRealColors(system)) {
+                settings.setRealColors(system, it)
+                applyColors(live = true)
+            }
+        }
     }
 
-    private fun addOption(group: ChipGroup, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        val chip = Chip(this).apply {
-            text = label
-            isCheckable = true
-            isChecked = checked
-            setOnCheckedChangeListener { _, on -> onChange(on) }
+    private fun addOption(icon: Int, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val group = binding.pauseMenu.tileOptions
+        val tile = ItemTileBinding.inflate(layoutInflater, group, true).root
+        fun name(on: Boolean) {
+            tile.text = "$label\n${if (on) "On" else "Off"}"
         }
-        group.addView(chip)
+        tile.setIconResource(icon)
+        tile.isCheckable = true
+        tile.isChecked = checked
+        name(checked)
+        tile.addOnCheckedChangeListener { _, on ->
+            name(on)
+            onChange(on)
+        }
+    }
+
+    private fun markFilter() {
+        val now = settings.getShader(system)
+        val dp = resources.displayMetrics.density
+        for (item in binding.pauseMenu.filterRow.children) {
+            val b = ItemFilterBinding.bind(item)
+            val chosen = b.card.tag == now
+            b.card.isSelected = chosen
+            b.card.strokeColor = ContextCompat.getColor(this, if (chosen) R.color.ember else R.color.outline)
+            b.card.strokeWidth = ((if (chosen) 3 else 1) * dp).toInt()
+            b.name.setTextColor(ContextCompat.getColor(this, if (chosen) R.color.ember else R.color.text_secondary))
+        }
+    }
+
+    /** Shows the filters on what is on screen right now. */
+    private fun refreshFilters() {
+        val scale = pictureScale
+        val twoScreens = system == ConsoleSystem.NDS || system == ConsoleSystem.N3DS
+        binding.glSurfaceView.withGame({ FilterPreview.sample(scale, twoScreens) }) { sample ->
+            val picture = FilterPreview.orFlame(this, sample)
+            for (item in binding.pauseMenu.filterRow.children) {
+                val b = ItemFilterBinding.bind(item)
+                b.picture.setImageBitmap(FilterPreview.render(picture, b.card.tag as Int))
+                if (b.card.isSelected) {
+                    val scroller = binding.pauseMenu.filterRow.parent as View
+                    scroller.scrollTo(item.left - (scroller.width - item.width) / 2, 0)
+                }
+            }
+        }
+    }
+
+    /** As many tiles in a row as fit, over the full width. */
+    private fun fitTiles(width: Int) {
+        val dp = resources.displayMetrics.density
+        val gap = (8 * dp).toInt()
+        val perRow = ((width + gap) / (112 * dp + gap)).toInt().coerceAtLeast(3)
+        for (group in listOf(binding.pauseMenu.tileActions, binding.pauseMenu.tileOptions)) {
+            for (tile in group.children) tile.updateLayoutParams { this.width = (width - gap * (perRow - 1)) / perRow }
+        }
     }
 
     private fun openMenu() {
@@ -582,6 +639,8 @@ class EmulatorActivity : AppCompatActivity() {
         }
         binding.quickBar.visibility = View.GONE
         refreshSlots()
+        refreshFilters()
+        binding.pauseMenu.root.scrollTo(0, 0)
         binding.pauseMenu.root.apply {
             alpha = 0f
             visibility = View.VISIBLE
@@ -616,6 +675,7 @@ class EmulatorActivity : AppCompatActivity() {
                 "$slot • Empty"
             }
             if (used) b.ivThumb.setImageBitmap(Screenshots.load(thumb))
+            b.ivEmpty.visibility = if (used) View.GONE else View.VISIBLE
             b.btnLoad.isEnabled = used
             b.btnSave.setOnClickListener {
                 binding.glSurfaceView.withGame({
@@ -628,6 +688,7 @@ class EmulatorActivity : AppCompatActivity() {
                     else Toast.makeText(this, "This core couldn't save a state", Toast.LENGTH_SHORT).show()
                 }
             }
+            if (!used) b.cardThumb.setOnClickListener { b.btnSave.performClick() }
             b.btnLoad.setOnClickListener {
                 binding.glSurfaceView.withGame({ NativeEmulator.nativeLoadState(file.path) }) { ok ->
                     if (ok == true) closeMenu()
@@ -640,44 +701,24 @@ class EmulatorActivity : AppCompatActivity() {
     @SuppressLint("MissingPermission")
     private fun showLinkTradeDialog() {
         val hasNetpacket = NativeEmulator.nativeHasNetpacket()
-        val note = if (hasNetpacket) {
-            "Core supports Libretro Netpacket! Ready for Wi-Fi / Bluetooth local link."
-        } else {
-            when (system) {
-                ConsoleSystem.GBA -> "This core has no link support. For linking, pick gpSP under \"Core for this game\" and start the game again."
-                ConsoleSystem.NDS -> "This core has no link support. Use melonDS DS for trading."
-                else -> "This core has no link support."
-            }
+        val note = when {
+            hasNetpacket -> "Play or trade with someone near you. Both phones need Emberdeck and the same game or its partner."
+            system == ConsoleSystem.GBA -> "The core you are using can't link. Pick gpSP under \"Core for this game\" and start the game again."
+            else -> "The core you are using can't link."
         }
-
-        val options = arrayOf(
-            "Host Wi-Fi Local Link (${linkManager.wifiTransport.getLocalIpAddress()})",
-            "Discover Wi-Fi Hosts on LAN",
-            "Join Wi-Fi Host by IP",
-            "Host Bluetooth RFCOMM Trade (DS/GBA)",
-            "Join Paired Bluetooth Device",
-            "Disconnect Active Link"
-        )
-        val noteView = TextView(this).apply {
-            text = note
-            val pad = (24 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 3, pad, 0)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("${system.linkModeLabel}")
-            .setView(noteView) // setMessage() would hide the list
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> linkManager.startWifiHost(android.os.Build.MODEL, system.id)
-                    1 -> discoverWifiHosts()
-                    2 -> promptJoinWifiIp()
-                    3 -> linkManager.startBluetoothHost()
-                    4 -> pickPairedBluetoothDevice()
-                    5 -> linkManager.stop()
-                }
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        ActionSheet.show(this, "Link & trade", listOf(
+            SheetRow.heading("Wi-Fi"),
+            SheetRow(R.drawable.ic_wifi, "Wait for another phone", "This phone's address: ${linkManager.wifiTransport.getLocalIpAddress()}") {
+                linkManager.startWifiHost(android.os.Build.MODEL, system.id)
+            },
+            SheetRow(R.drawable.ic_search, "Find a waiting phone") { discoverWifiHosts() },
+            SheetRow(R.drawable.ic_edit, "Join by address") { promptJoinWifiIp() },
+            SheetRow.heading("Bluetooth"),
+            SheetRow(R.drawable.ic_bluetooth, "Wait for a paired phone") { linkManager.startBluetoothHost() },
+            SheetRow(R.drawable.ic_link, "Join a paired phone") { pickPairedBluetoothDevice() },
+            SheetRow.heading("Connection"),
+            SheetRow(R.drawable.ic_exit, "Disconnect") { linkManager.stop() }
+        ), note)
     }
 
     private fun discoverWifiHosts() {

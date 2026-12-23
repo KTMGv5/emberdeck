@@ -242,6 +242,11 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetShaderMode(JNIEnv * /*env*/,
 }
 
 JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetPictureScale(JNIEnv * /*env*/, jobject /*thiz*/, jint scale) {
+    gHost.setPictureScale(scale);
+}
+
+JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeSetFastForward(JNIEnv * /*env*/, jobject /*thiz*/, jboolean enabled) {
     gHost.setFastForward(enabled == JNI_TRUE);
 }

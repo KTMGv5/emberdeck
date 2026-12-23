@@ -105,6 +105,7 @@ object NativeEmulator {
     external fun nativeSetAnalogState(port: Int, index: Int, axisId: Int, value: Short)
     external fun nativeSetPointerState(x: Short, y: Short, pressed: Boolean)
     external fun nativeSetShaderMode(mode: Int)
+    external fun nativeSetPictureScale(scale: Int)
     external fun nativeSetFastForward(enabled: Boolean)
     external fun nativeSetMuted(muted: Boolean)
     external fun nativeSetAmbient(enabled: Boolean)

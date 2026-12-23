@@ -50,6 +50,7 @@ public:
     void setAnalogState(int port, int index, int axisId, int16_t value);
     void setPointerState(int16_t x, int16_t y, bool pressed);
     void setShaderMode(int mode);
+    void setPictureScale(int scale) { renderer_.setPictureScale(scale); }
     void setFastForward(bool enabled);
     void setMuted(bool muted);
     void setAmbient(bool enabled) { renderer_.setAmbientEnabled(enabled); }

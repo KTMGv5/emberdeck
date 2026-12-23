@@ -6,7 +6,8 @@
     android:layout_margin="5dp"
     app:cardBackgroundColor="@color/surface_dark"
     app:cardCornerRadius="16dp"
-    app:strokeWidth="0dp">
+    app:strokeColor="@color/outline"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -78,7 +79,7 @@
                 android:layout_height="48dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:gravity="center"
-                android:textColor="#FB7185"
+                android:textColor="@color/ember"
                 android:textSize="20sp" />
         </LinearLayout>
     </LinearLayout>

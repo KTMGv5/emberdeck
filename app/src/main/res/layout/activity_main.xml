@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_dark">
+    android:background="@drawable/bg_home">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -16,6 +16,13 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="32dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="12dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_flame" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -41,21 +48,21 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRandom"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                style="@style/Widget.Material3.Button.IconButton"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:contentDescription="Play a random game"
-                android:minWidth="0dp"
-                android:text="🎲"
-                android:textSize="20sp" />
+                app:icon="@drawable/ic_dice"
+                app:iconTint="@color/text_primary" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnMainMenu"
-                style="@style/Widget.Material3.Button.TonalButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Menu"
-                android:textAllCaps="false" />
+                style="@style/Widget.Material3.Button.IconButton.Filled.Tonal"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="Settings"
+                app:icon="@drawable/ic_settings"
+                app:iconTint="@color/text_primary" />
         </LinearLayout>
 
         <EditText
@@ -64,11 +71,14 @@
             android:layout_height="48dp"
             android:layout_marginTop="12dp"
             android:background="@drawable/bg_search"
+            android:drawableStart="@drawable/ic_search"
+            android:drawablePadding="10dp"
+            android:drawableTint="@color/text_secondary"
             android:hint="Search games"
             android:imeOptions="actionSearch"
             android:importantForAutofill="no"
             android:inputType="text"
-            android:paddingHorizontal="18dp"
+            android:paddingHorizontal="14dp"
             android:textColor="@color/text_primary"
             android:textColorHint="@color/text_secondary"
             android:textSize="14sp" />
@@ -146,7 +156,9 @@
         android:layout_gravity="bottom|end"
         android:layout_margin="20dp"
         android:text="Add games"
-        android:textColor="@color/text_primary"
-        app:backgroundTint="@color/accent_blue" />
+        android:textColor="@color/on_ember"
+        app:backgroundTint="@color/ember"
+        app:icon="@drawable/ic_plus"
+        app:iconTint="@color/on_ember" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

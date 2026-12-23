@@ -74,7 +74,7 @@ class WelcomeActivity : AppCompatActivity() {
         binding.dots.removeAllViews()
         repeat(PAGES) { i ->
             binding.dots.addView(View(this).apply {
-                background = pill(if (i == page) R.color.accent_blue else R.color.surface_dark)
+                background = pill(if (i == page) R.color.ember else R.color.surface_dark)
             }, LinearLayout.LayoutParams(dp(if (i == page) 22 else 8), dp(8)).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
     }
@@ -125,7 +125,7 @@ class WelcomeActivity : AppCompatActivity() {
             else -> {
                 b.tvPageTitle.text = "Good to know"
                 b.tvPageBody.text = "Save inside the game too, as you would on the real console. " +
-                    "Those saves work with every core.\n\nYou can see this again under Add games."
+                    "Those saves work with every core.\n\nYou can see this again in the settings."
                 b.art.addView(tips(), centered(dp(320), FrameLayout.LayoutParams.WRAP_CONTENT))
             }
         }
@@ -135,7 +135,7 @@ class WelcomeActivity : AppCompatActivity() {
         orientation = LinearLayout.VERTICAL
         background = card()
         setPadding(dp(18), dp(12), dp(18), dp(12))
-        addView(row(R.drawable.ic_folder, if (folder.isSet) folder.label else "Emberdeck", R.color.accent_blue, 0))
+        addView(row(R.drawable.ic_folder, if (folder.isSet) folder.label else "Emberdeck", R.color.ember, 0))
         for (system in ConsoleSystem.entries) {
             val row = row(R.drawable.ic_folder, system.shortName, 0, dp(24))
             (row.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(system.accentColorHex.toInt())
@@ -157,10 +157,10 @@ class WelcomeActivity : AppCompatActivity() {
         orientation = LinearLayout.VERTICAL
         background = card()
         setPadding(dp(18), dp(12), dp(18), dp(12))
-        addView(row(R.drawable.ic_menu, "Save states, screen filters and options", R.color.accent_blue, 0))
-        addView(row(R.drawable.ic_fast_forward, "Fast forward", R.color.accent_blue, 0))
-        addView(row(R.drawable.ic_rewind, "Hold to rewind, on the smaller consoles", R.color.accent_blue, 0))
-        addView(row(0, "Hold a game's cover for more choices", R.color.accent_blue, 0))
+        addView(row(R.drawable.ic_menu, "Save states, screen filters and options", R.color.ember, 0))
+        addView(row(R.drawable.ic_fast_forward, "Fast forward", R.color.ember, 0))
+        addView(row(R.drawable.ic_rewind, "Hold to rewind, on the smaller consoles", R.color.ember, 0))
+        addView(row(0, "Hold a game's cover for more choices", R.color.ember, 0))
     }
 
     private fun row(icon: Int, label: String, tint: Int, indent: Int) = LinearLayout(this).apply {

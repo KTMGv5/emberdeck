@@ -42,6 +42,10 @@ def art(fill):
 fire = f'<gradient android:type="linear" android:startX="54" android:startY="88" android:endX="54" android:endY="19">{stops(FIRE, True)}</gradient>'
 night = f'<gradient android:type="radial" android:centerX="54" android:centerY="62" android:gradientRadius="62">{stops(NIGHT, True)}</gradient>'
 (RES / 'drawable/ic_launcher_foreground.xml').write_text(vector(art(fire)))
+(RES / 'drawable/ic_flame.xml').write_text(
+    vector(path(f'{FLAME} {PAD}', fire).join(('    <group android:translateX="-27" android:translateY="-18">\n', '    </group>\n')))
+    .replace('width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"',
+             'width="32dp" android:height="42dp" android:viewportWidth="54" android:viewportHeight="71"'))
 (RES / 'drawable/ic_launcher_background.xml').write_text(vector(path('M0,0h108v108h-108z', night)))
 (RES / 'drawable/ic_launcher_monochrome.xml').write_text(vector(art('#FFFFFF')))
 for name in ('ic_launcher', 'ic_launcher_round'):

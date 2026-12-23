@@ -45,6 +45,8 @@ public:
 
     void setPixelFormat(retro_pixel_format format);
     void setShaderMode(ShaderMode mode);
+    /** How many times finer than on the console the core draws. */
+    void setPictureScale(int scale);
     void setAspectRatio(float aspect);
     // Pixels at the top/bottom of the surface the picture must stay out of (portrait controls)
     void setPictureInsets(int top, int bottom) { insetTop_ = top; insetBottom_ = bottom; }
@@ -101,6 +103,8 @@ private:
 
     GLint uTextureLoc_ = -1;
     GLint uTexSizeLoc_ = -1;
+    GLint uNativeLoc_ = -1;
+    GLint uCellsLoc_ = -1;
     GLint uShaderModeLoc_ = -1;
     GLint uFlipYLoc_ = -1;
     GLint uUvScaleLoc_ = -1;
@@ -126,6 +130,7 @@ private:
     unsigned frameHeight_ = 240;
     float aspectRatio_ = 4.0f / 3.0f;
     retro_pixel_format pixelFormat_ = RETRO_PIXEL_FORMAT_RGB565;
+    std::atomic<int> pictureScale_{1};
     ShaderMode shaderMode_ = ShaderMode::LINEAR;
     bool hasFrame_ = false;
 };
