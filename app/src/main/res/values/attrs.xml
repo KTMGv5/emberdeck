@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's colors, which each look in looks.xml fills in. Named after the first one. -->
+<resources>
+    <attr name="bgDark" format="color" />
+    <attr name="surfaceDark" format="color" />
+    <attr name="surfaceHigh" format="color" />
+    <attr name="outlineLine" format="color" />
+    <attr name="ember" format="color" />
+    <attr name="emberDim" format="color" />
+    <attr name="gold" format="color" />
+    <attr name="onEmber" format="color" />
+    <attr name="textPrimary" format="color" />
+    <attr name="textSecondary" format="color" />
+    <attr name="onEmberDim" format="color" />
+    <attr name="emberLow" format="color" />
+    <attr name="emberHigh" format="color" />
+    <attr name="emberGlow" format="color" />
+</resources>

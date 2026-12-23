@@ -20,7 +20,7 @@ import android.widget.Toast
 import androidx.activity.addCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import androidx.core.content.ContextCompat
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.children
 import androidx.core.view.WindowCompat
@@ -47,6 +47,7 @@ import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.ScreenLayout
+import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.WiiController
 import com.emberdeck.emu.netplay.LinkTransportManager
 import kotlinx.coroutines.Job
@@ -54,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
 
 class EmulatorActivity : AppCompatActivity() {
 
@@ -79,12 +81,15 @@ class EmulatorActivity : AppCompatActivity() {
     private var wiiController = WiiController.NUNCHUK
     private var gameStarted = false
     private var resumedAt = 0L
-    private var cutoutTop = 0
+    private var cutout = Insets.NONE
+    private var pictureAspect = 0f
     private var pictureScale = 1
     private val menuOpen get() = binding.pauseMenu.root.visibility == View.VISIBLE
     private var autoSaveJob: Job? = null
+    private var followJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppLook.applyTo(this)
         super.onCreate(savedInstanceState)
         binding = ActivityEmulatorBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -142,6 +147,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
         applyColors(live = false)
         NativeEmulator.rumbleListener = ::rumble
+        applySkin()
         binding.virtualController.configureForSystem(system, wiiController)
 
         binding.glSurfaceView.onGameLoaded = { ok, err ->
@@ -179,8 +185,11 @@ class EmulatorActivity : AppCompatActivity() {
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
         }
+        binding.quickBar.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+            if (r - l != or - ol) binding.root.post { placePicture() } // the rewind button came or went
+        }
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
-            cutoutTop = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top
+            cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             placePicture()
             insets
         }
@@ -213,9 +222,17 @@ class EmulatorActivity : AppCompatActivity() {
                 binding.glSurfaceView.saveSramAsync(sramPath)
             }
         }
+        followJob?.cancel()
+        followJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(250L)
+                followPicture()
+            }
+        }
     }
 
     override fun onPause() {
+        followJob?.cancel()
         autoSaveJob?.cancel()
         autoSaveJob = null
         // Flush SRAM / unload BEFORE pausing the GLThread so saves actually hit disk
@@ -257,19 +274,51 @@ class EmulatorActivity : AppCompatActivity() {
         if (w == 0 || h == 0) return
         val dp = resources.displayMetrics.density
         val portrait = h > w
-        val barTop = (4 * dp).toInt() + if (portrait) cutoutTop else 0
-        binding.quickBar.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = barTop }
+        val barTop = (4 * dp).toInt() + if (portrait) cutout.top else 0
 
         val top = if (portrait) barTop + (48 * dp).toInt() else 0
         // With touch controls hidden the picture can use the whole screen
-        val bottom = if (portrait && touchControlsVisible) h - binding.virtualController.controlsTop(w, h) else 0
-        NativeEmulator.nativeSetPictureInsets(top, bottom + if (bottom > 0) (8 * dp).toInt() else 0)
+        if (pictureAspect == 0f) pictureAspect = system.pictureAspect
+        val ctrl = binding.virtualController
+        ctrl.setPicture(pictureAspect, top, cutout.left, cutout.right)
+        placeQuickBar(barTop)
+        val bottom = if (portrait && touchControlsVisible && ctrl.width == w) ctrl.frame.bottomInset else 0
+        NativeEmulator.nativeSetPictureInsets(top, bottom)
 
         val side = ((if (portrait) 16 else 44) * dp).toInt()
         fitTiles(w - 2 * side)
         val edge = (14 * dp).toInt()
-        binding.pauseMenu.menuContent.setPadding(side, edge + if (portrait) cutoutTop else 0, side, edge)
+        binding.pauseMenu.menuContent.setPadding(side, edge + if (portrait) cutout.top else 0, side, edge)
         if (menuOpen) refreshSlots()
+    }
+
+    /** Over the picture, or beside it if the console body has room there. */
+    private fun placeQuickBar(barTop: Int) {
+        val bar = binding.quickBar
+        val spot = if (touchControlsVisible) binding.virtualController.freeSpot(bar.width, bar.height) else null
+        bar.translationX = if (spot == null) 0f else spot.x - binding.root.width / 2f
+        val margin = spot?.y?.toInt() ?: barTop
+        if ((bar.layoutParams as ViewGroup.MarginLayoutParams).topMargin != margin) {
+            bar.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = margin }
+        }
+    }
+
+    /** Games and screen layouts can change the picture's shape at any time, and the console body follows it. */
+    private fun followPicture() {
+        if (!gameStarted) return
+        val (_, _, w, h) = NativeEmulator.nativeGetViewport()
+        if (w <= 0 || h <= 0) return
+        val now = w.toFloat() / h
+        if (abs(now / pictureAspect - 1) < 0.01f) return
+        pictureAspect = now
+        placePicture()
+    }
+
+    private fun applySkin() {
+        binding.virtualController.skin = settings.skin
+        binding.virtualController.customColors = settings.skinColors
+        binding.virtualController.showGrips = settings.grips
+        if (gameStarted) placePicture()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -543,6 +592,19 @@ class EmulatorActivity : AppCompatActivity() {
         }
         markFilter()
 
+        for (skin in Skin.entries) {
+            val b = ItemFilterBinding.inflate(layoutInflater, menu.skinRow, true)
+            b.name.text = skin.label
+            b.card.contentDescription = skin.label
+            b.card.tag = skin
+            b.card.setOnClickListener {
+                settings.skin = skin
+                applySkin()
+                markSkin()
+            }
+        }
+        markSkin()
+
         addOption(R.drawable.ic_sound, "Sound", !muted) {
             muted = !it
             NativeEmulator.nativeSetMuted(muted)
@@ -585,21 +647,28 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private fun markFilter() {
-        val now = settings.getShader(system)
+    private fun markFilter() = mark(binding.pauseMenu.filterRow, settings.getShader(system))
+
+    private fun markSkin() = mark(binding.pauseMenu.skinRow, settings.skin)
+
+    private fun mark(row: ViewGroup, now: Any) {
         val dp = resources.displayMetrics.density
-        for (item in binding.pauseMenu.filterRow.children) {
+        for (item in row.children) {
             val b = ItemFilterBinding.bind(item)
             val chosen = b.card.tag == now
             b.card.isSelected = chosen
-            b.card.strokeColor = ContextCompat.getColor(this, if (chosen) R.color.ember else R.color.outline)
+            b.card.strokeColor = lookColor(if (chosen) R.attr.ember else R.attr.outlineLine)
             b.card.strokeWidth = ((if (chosen) 3 else 1) * dp).toInt()
-            b.name.setTextColor(ContextCompat.getColor(this, if (chosen) R.color.ember else R.color.text_secondary))
+            b.name.setTextColor(lookColor(if (chosen) R.attr.ember else R.attr.textSecondary))
         }
     }
 
     /** Shows the filters on what is on screen right now. */
     private fun refreshFilters() {
+        for (item in binding.pauseMenu.skinRow.children) {
+            val b = ItemFilterBinding.bind(item)
+            if (b.picture.drawable == null) b.picture.setImageBitmap(SkinPreview.render(this, b.card.tag as Skin, settings.skinColors, system))
+        }
         val scale = pictureScale
         val twoScreens = system == ConsoleSystem.NDS || system == ConsoleSystem.N3DS
         binding.glSurfaceView.withGame({ FilterPreview.sample(scale, twoScreens) }) { sample ->

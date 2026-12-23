@@ -10,9 +10,9 @@
         android:id="@+id/card"
         android:layout_width="104dp"
         android:layout_height="78dp"
-        app:cardBackgroundColor="@color/surface_dark"
+        app:cardBackgroundColor="?attr/surfaceDark"
         app:cardCornerRadius="14dp"
-        app:strokeColor="@color/outline"
+        app:strokeColor="?attr/outlineLine"
         app:strokeWidth="1dp">
 
         <ImageView
@@ -29,6 +29,6 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="5dp"
         android:importantForAccessibility="no"
-        android:textColor="@color/text_secondary"
+        android:textColor="?attr/textSecondary"
         android:textSize="12sp" />
 </LinearLayout>

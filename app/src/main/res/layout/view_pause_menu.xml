@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#EB150C15"
+    android:background="@drawable/bg_menu"
     android:clickable="true"
     android:fillViewport="true"
     android:focusable="true">
@@ -35,7 +35,7 @@
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:textColor="@color/text_primary"
+                    android:textColor="?attr/textPrimary"
                     android:textSize="20sp"
                     android:textStyle="bold" />
 
@@ -43,7 +43,7 @@
                     android:id="@+id/tvMenuMeta"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="?attr/textSecondary"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -149,6 +149,22 @@
 
         <TextView
             style="@style/Text.Emberdeck.Section"
+            android:text="Button skin" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/skinRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <TextView
+            style="@style/Text.Emberdeck.Section"
             android:text="Options" />
 
         <com.google.android.material.chip.ChipGroup
@@ -184,7 +200,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="-6dp"
             android:text="Remembered for this game"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/textSecondary"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -209,7 +225,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="-6dp"
             android:text="Used the next time you open a game"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/textSecondary"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -234,7 +250,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="-6dp"
             android:text="Used from the next start. Save states stay with the core that made them."
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/textSecondary"
             android:textSize="12sp"
             android:visibility="gone" />
 

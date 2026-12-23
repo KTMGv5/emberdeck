@@ -54,6 +54,56 @@ for name in ('ic_launcher', 'ic_launcher_round'):
         '    <background android:drawable="@drawable/ic_launcher_background" />\n'
         '    <foreground android:drawable="@drawable/ic_launcher_foreground" />\n'
         '    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />\n</adaptive-icon>\n')
+
+# The other icons to pick from, see AppIcon in ui/AppLook.kt
+def grad(colors, x1=54, y1=88, x2=54, y2=19):
+    return f'<gradient android:type="linear" android:startX="{x1}" android:startY="{y1}" android:endX="{x2}" android:endY="{y2}">{stops(colors, True)}</gradient>'
+def halo(colors, cx=54, cy=58, r=64):
+    return f'<gradient android:type="radial" android:centerX="{cx}" android:centerY="{cy}" android:gradientRadius="{r}">{stops(colors, True)}</gradient>'
+def scaled(body, k=SCALE):
+    return f'    <group android:pivotX="54" android:pivotY="54" android:scaleX="{k}" android:scaleY="{k}">\n{body}    </group>\n'
+def tube(d, color):  # a neon tube: a wide soft glow, the colour, and a white-hot middle
+    line = lambda c, w, a: (f'    <path android:pathData="{d}" android:strokeColor="{c}" android:strokeAlpha="{a}" android:strokeWidth="{w}" '
+                            'android:strokeLineJoin="round" android:strokeLineCap="round" />\n')
+    return line(color, 9, .14) + line(color, 6, .24) + line(color, 3, 1) + line('#FFFFFF', 1, .85)
+def rect(x, y, w, h, r): return f'M{x+r},{y} h{w-2*r} a{r},{r} 0 0 1 {r},{r} v{h-2*r} a{r},{r} 0 0 1 -{r},{r} h-{w-2*r} a{r},{r} 0 0 1 -{r},-{r} v-{h-2*r} a{r},{r} 0 0 1 {r},-{r} Z'
+def disc(cx, cy, r): return f'M{cx-r},{cy} a{r},{r} 0 1 0 {2*r},0 a{r},{r} 0 1 0 -{2*r},0 Z'
+ALL = 'M0,0h108v108h-108z'
+SPRITE = ['......r.....', '.....rr.....', '.....rro....', '..r.rroo.r..', '..rrroooorr.', '.rrooooooor.',
+          '.rooooyooor.', '.roooyyyoor.', '.rooyyyyoor.', '.rooywywoor.', '..rooyyyor..', '...rrrrrr...']
+def sprite(x, y, size, colors):
+    out = ''
+    for key, color in colors.items():
+        d = ' '.join(f'M{x+i*size:.2f},{y+j*size:.2f}h{size}v{size}h-{size}z' for j, row in enumerate(SPRITE) for i, k in enumerate(row) if k == key)
+        out += path(d, color)
+    return out
+grid = ' '.join(f'M{i*6},0h.5v108h-.5z M0,{i*6}h108v.5h-108z' for i in range(18))
+body = (path(rect(25, 23, 58, 35, 5), '#1D1530') + path(rect(29, 27, 50, 27, 2), grad([(0, '#FF8A2B'), (.5, '#B8336A'), (1, '#3A1D6E')], y1=54, y2=27))
+        + sprite(45, 31, 1.6, {'r': '#F0353B', 'o': '#FF8A2B', 'y': '#FFD35C', 'w': '#2B1006'})
+        + path(pad(40, 73, 11, 3.9, 1.4), '#1D1530') + path(disc(63, 77, 5.4), '#1D1530') + path(disc(76, 70, 5.4), '#1D1530')
+        + path(disc(63, 76.3, 4.6), '#FF5C6C') + path(disc(76, 69.3, 4.6), '#FFD35C'))
+ICONS = {
+    'ice': (path(ALL, halo([(0, '#12466B'), (1, '#04101F')])), art(grad([(0, '#F2FFFF'), (.45, '#4FD6FF'), (1, '#2B6CFF')]))),
+    'gold': (path(ALL, grad([(0, '#A86E14'), (.35, '#E9B441'), (.55, '#FFF0B8'), (.75, '#E0A32E'), (1, '#9A6210')], 12, 100, 96, 8)),
+             art(grad([(0, '#4A2E08'), (1, '#1C1003')]))),
+    'neon': (path(ALL, halo([(0, '#3B1060'), (1, '#0D0419')])), scaled(tube(FLAME, '#FF3D9A') + tube(pad(54, 65, 12.5, 4.6, 1.6), '#35E6FF'))),
+    'pixel': (path(ALL, '#9CBD0F') + path(grid, '#8CAB0F'), sprite(27, 26, 4.5, {'r': '#0F380F', 'o': '#306130', 'y': '#8CAB0F', 'w': '#0F380F'})),
+    'handheld': (path(ALL, grad([(0, '#4E3490'), (1, '#8E6CD8')], y1=100, y2=8)), body),
+}
+MONO = {'pixel': sprite(27, 26, 4.5, {'r': '#FFFFFF', 'o': '#FFFFFF'}),
+        'handheld': path(rect(25, 23, 58, 35, 5) + ' ' + rect(29, 27, 50, 27, 2), '#FFFFFF') + path(pad(40, 73, 11, 3.9, 1.4), '#FFFFFF')
+                    + path(disc(63, 77, 5.4), '#FFFFFF') + path(disc(76, 70, 5.4), '#FFFFFF')}
+for name, (back, front) in ICONS.items():
+    (RES / f'drawable/ic_launcher_{name}_background.xml').write_text(vector(back))
+    (RES / f'drawable/ic_launcher_{name}_foreground.xml').write_text(vector(front))
+    if name in MONO: (RES / f'drawable/ic_launcher_{name}_monochrome.xml').write_text(vector(MONO[name]))
+    mono = f'ic_launcher_{name}_monochrome' if name in MONO else 'ic_launcher_monochrome'
+    (RES / f'mipmap-anydpi-v26/ic_launcher_{name}.xml').write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+        f'    <background android:drawable="@drawable/ic_launcher_{name}_background" />\n'
+        f'    <foreground android:drawable="@drawable/ic_launcher_{name}_foreground" />\n'
+        f'    <monochrome android:drawable="@drawable/{mono}" />\n</adaptive-icon>\n')
+
 # What a launcher shows is the middle 72 of the 108 units
 (ROOT / 'design/icon.svg').write_text(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512"><defs>'

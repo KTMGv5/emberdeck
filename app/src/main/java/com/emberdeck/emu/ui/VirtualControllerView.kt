@@ -8,6 +8,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
@@ -15,6 +17,9 @@ import android.view.MotionEvent
 import android.view.View
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
+import com.emberdeck.emu.model.DeviceLayout
+import com.emberdeck.emu.model.Palette
+import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.WiiController
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -23,14 +28,13 @@ import kotlin.math.min
 
 /**
  * Multi-touch gamepad with its own layout and colors for each supported console.
- * Portrait shows a solid console body under the picture; landscape floats the buttons over it.
+ * Portrait shows the console body under the picture and landscape on both sides of it. If the picture
+ * leaves too little room there, the buttons float over it.
  */
 class VirtualControllerView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
-
-    private class Theme(val shell: Int, val dpad: Int, val pill: Int, val pillText: Int, val caption: Int, val stick: Int = dpad)
 
     private enum class Slot { FACE, SHOULDER_LEFT, SHOULDER_RIGHT, SYSTEM }
 
@@ -68,7 +72,8 @@ class VirtualControllerView @JvmOverloads constructor(
 
     private var consoleSystem = ConsoleSystem.GBA
     private var wiiController = WiiController.NUNCHUK
-    private var theme = Theme(0, 0, 0, 0, 0)
+    private var theme = Palette(0, 0, 0, 0, 0)
+    private var look = theme
 
     private val buttons = mutableListOf<Button>()
     private val sticks = mutableListOf<Stick>()
@@ -79,8 +84,16 @@ class VirtualControllerView @JvmOverloads constructor(
     private var dpadPointerId = -1
     private var dpadSeat: Bitmap? = null
     private var dpadArt: Bitmap? = null
-    private var shell: Bitmap? = null
-    private var shellTop = 0f
+    /** The console body: one part when upright, one on each side of the picture when sideways. */
+    private var shells = emptyList<Pair<Bitmap, RectF>>()
+    private var grips = false
+    private var rightCenter = 0f
+    var frame = DeviceLayout(1, 1, 1f, 0, 0, false)
+        private set
+    private var aspect = 1.5f
+    private var topInset = 0
+    private var cutoutLeft = 0
+    private var cutoutRight = 0
     private var unit = 0f
     private var portrait = true
 
@@ -97,18 +110,59 @@ class VirtualControllerView @JvmOverloads constructor(
 
     var hapticsEnabled = true
 
+    var skin = Skin.CONSOLE
+        set(value) { field = value; refresh() }
+    /** Body and button colors for [Skin.CUSTOM]. */
+    var customColors = Skin.MINE
+        set(value) { field = value; if (skin == Skin.CUSTOM) refresh() }
+    /** Whether the console body is drawn beside the picture when sideways. */
+    var showGrips = true
+        set(value) { field = value; refresh() }
+
+    /** Only for looking at: shows this as the game and ignores touches. */
+    var demoPicture: Bitmap? = null
+        set(value) { field = value; invalidate() }
+
+    /** The shape of the game's picture, and what to keep clear of: [top] of it when upright, cameras when sideways. */
+    fun setPicture(aspect: Float, top: Int, left: Int, right: Int) {
+        if (aspect == this.aspect && top == topInset && left == cutoutLeft && right == cutoutRight) return
+        this.aspect = aspect
+        topInset = top
+        cutoutLeft = left
+        cutoutRight = right
+        refresh()
+    }
+
+    private fun refresh() {
+        layoutControls(width, height)
+        invalidate()
+    }
+
     /** Fingers that land on no button while others hold one, so DS games get stylus + buttons. */
     var onScreenTouch: ((x: Float, y: Float, pressed: Boolean) -> Unit)? = null
     private var screenPointerId = -1
     private var screenX = 0f
     private var screenY = 0f
 
-    /** Top of the control panel in portrait, or the full height (no panel) in landscape. */
-    fun controlsTop(w: Int, h: Int): Int = when {
-        w >= h -> h
-        // Two stacked screens need the extra room
-        consoleSystem == ConsoleSystem.NDS || consoleSystem == ConsoleSystem.N3DS -> (h * 0.62f).toInt()
-        else -> (h * 0.56f).toInt()
+    /** The top middle of a free place for something [w] x [h] on the console body, or null if it has to go over the picture. */
+    fun freeSpot(w: Int, h: Int): PointF? {
+        if (!grips || w > frame.side - unit * 0.1f) return null
+        // Under the shoulder buttons, above whatever comes next
+        for (left in listOf(false, true)) {
+            fun mine(x: Float) = (x < width / 2f) == left
+            val top = buttons.filter { it.slot == (if (left) Slot.SHOULDER_LEFT else Slot.SHOULDER_RIGHT) }.maxOfOrNull { it.cy + it.hh } ?: 0f
+            val below = buttons.filter { it.slot == Slot.FACE && mine(it.cx) }.map { it.cy - it.hh } +
+                sticks.filter { mine(it.cx) }.map { it.cy - it.radius * 1.1f } +
+                (if (left) listOf(dpadY - dpadReach * SEAT) else emptyList())
+            val room = below.min() - top
+            if (room >= h + unit * 0.3f) {
+                val half = w / 2f + unit * 0.05f
+                val middle = if (left) dpadX else (width - rightCenter)
+                val x = middle.coerceIn(half, frame.side - half)
+                return PointF(if (left) x else width - x, top + min(unit * 0.2f, (room - h) / 2))
+            }
+        }
+        return null
     }
 
     /** Lets go of everything, e.g. when a menu covers the controls mid-press. */
@@ -164,27 +218,27 @@ class VirtualControllerView @JvmOverloads constructor(
 
         when (system) {
             ConsoleSystem.NES -> {
-                theme = Theme(rgb(0xCFCBC4), rgb(0x232326), rgb(0x2C2C30), Color.WHITE, rgb(0x9E1B22))
+                theme = Palette(rgb(0xCFCBC4), rgb(0x232326), rgb(0x2C2C30), Color.WHITE, rgb(0x9E1B22))
                 val red = rgb(0xC3262E)
                 face(NativeEmulator.BTN_B, "B", red, rgb(0xFFE9E6), -1.26f, 0.1f, 1.08f)
                 face(NativeEmulator.BTN_A, "A", red, rgb(0xFFE9E6), 1.26f, 0.1f, 1.08f)
                 selectStart()
             }
             ConsoleSystem.SNES -> {
-                theme = Theme(rgb(0xD3D1DA), rgb(0x3B3A43), rgb(0x8B8994), rgb(0x2A2930), rgb(0x5B5966))
+                theme = Palette(rgb(0xD3D1DA), rgb(0x3B3A43), rgb(0x8B8994), rgb(0x2A2930), rgb(0x5B5966))
                 diamond(rgb(0x5A4A9F), rgb(0xB4AADC), listOf(rgb(0xE9E4FF), rgb(0xE9E4FF), rgb(0x3E3372), rgb(0x3E3372)))
                 shoulder(NativeEmulator.BTN_L, "L", true)
                 shoulder(NativeEmulator.BTN_R, "R", false)
                 selectStart()
             }
             ConsoleSystem.GBC -> {
-                theme = Theme(rgb(0x6A4DAE), rgb(0x222126), rgb(0x2B2930), Color.WHITE, rgb(0xE6DCFF))
+                theme = Palette(rgb(0x6A4DAE), rgb(0x222126), rgb(0x2B2930), Color.WHITE, rgb(0xE6DCFF))
                 face(NativeEmulator.BTN_B, "B", rgb(0x27252D), rgb(0xCFC6E8), -1.22f, 0.62f, 1.12f)
                 face(NativeEmulator.BTN_A, "A", rgb(0x27252D), rgb(0xCFC6E8), 1.20f, -0.50f, 1.12f)
                 selectStart()
             }
             ConsoleSystem.GBA -> {
-                theme = Theme(rgb(0x4F4DA0), rgb(0xC4C6D4), rgb(0xB4B6C8), rgb(0x35346E), rgb(0xDADBF5))
+                theme = Palette(rgb(0x4F4DA0), rgb(0xC4C6D4), rgb(0xB4B6C8), rgb(0x35346E), rgb(0xDADBF5))
                 face(NativeEmulator.BTN_B, "B", rgb(0xC4C6D4), rgb(0x45448A), -1.22f, 0.62f, 1.12f)
                 face(NativeEmulator.BTN_A, "A", rgb(0xC4C6D4), rgb(0x45448A), 1.20f, -0.50f, 1.12f)
                 shoulder(NativeEmulator.BTN_L, "L", true)
@@ -192,7 +246,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 selectStart()
             }
             ConsoleSystem.NDS -> {
-                theme = Theme(rgb(0x343943), rgb(0x5A606C), rgb(0x5A606C), rgb(0xE8EBF0), rgb(0xAEB5C2))
+                theme = Palette(rgb(0x343943), rgb(0x5A606C), rgb(0x5A606C), rgb(0xE8EBF0), rgb(0xAEB5C2))
                 val key = rgb(0x5A606C)
                 diamond(key, key, List(4) { rgb(0xF1F3F7) })
                 shoulder(NativeEmulator.BTN_L, "L", true)
@@ -200,7 +254,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 selectStart()
             }
             ConsoleSystem.N3DS -> {
-                theme = Theme(rgb(0x8A1A36), rgb(0x2A282D), rgb(0x2F2C32), rgb(0xE9E3E6), rgb(0xF3C9D3), rgb(0x8F939C))
+                theme = Palette(rgb(0x8A1A36), rgb(0x2A282D), rgb(0x2F2C32), rgb(0xE9E3E6), rgb(0xF3C9D3), rgb(0x8F939C))
                 val key = rgb(0x2B292F)
                 diamond(key, key, listOf(rgb(0xF0566A), rgb(0xF2C23E), rgb(0x5FA0F5), rgb(0x52C586)))
                 shoulder(NativeEmulator.BTN_L, "L", true)
@@ -221,7 +275,7 @@ class VirtualControllerView @JvmOverloads constructor(
         val key = rgb(0xF4F6F9)
         val ink = rgb(0x6C7684)
         val blue = rgb(0x2FA4DC)
-        theme = Theme(rgb(0xDFE4EA), key, key, ink, rgb(0x7B8593), rgb(0xE6EAEF))
+        theme = Palette(rgb(0xDFE4EA), key, key, ink, rgb(0x7B8593), rgb(0xE6EAEF))
         when (wii) {
             WiiController.SIDEWAYS -> {
                 face(NativeEmulator.BTN_B, "1", key, ink, -1.30f, 0.60f, 1.12f)
@@ -251,7 +305,7 @@ class VirtualControllerView @JvmOverloads constructor(
             }
             WiiController.GAMECUBE -> {
                 val grey = rgb(0xBFC2CC)
-                theme = Theme(rgb(0x4B4889), rgb(0xA9ACB8), grey, rgb(0x3D3B66), rgb(0xD9D8F2), rgb(0xB9BCC6))
+                theme = Palette(rgb(0x4B4889), rgb(0xA9ACB8), grey, rgb(0x3D3B66), rgb(0xD9D8F2), rgb(0xB9BCC6))
                 face(NativeEmulator.BTN_A, "A", rgb(0x2AA387), rgb(0xE4FFF7), -0.40f, 0f, 1.32f)
                 face(NativeEmulator.BTN_B, "B", rgb(0xC93A45), rgb(0xFFE8E8), -2.45f, 1.15f, 0.82f)
                 face(NativeEmulator.BTN_X, "X", grey, rgb(0x55586A), 1.95f, -0.35f, 0.82f)
@@ -275,22 +329,37 @@ class VirtualControllerView @JvmOverloads constructor(
 
     private fun layoutControls(w: Int, h: Int) {
         if (w <= 0 || h <= 0) return
-        portrait = h > w
-        val top = if (portrait) controlsTop(w, h).toFloat() else 0f
+        val dp = resources.displayMetrics.density
+        val twoScreens = consoleSystem == ConsoleSystem.NDS || consoleSystem == ConsoleSystem.N3DS
+        frame = DeviceLayout(w, h, aspect, topInset, min(8 * dp, w * 0.02f).toInt(), twoScreens)
+        portrait = frame.portrait
+        val top = if (portrait) frame.shellTop.toFloat() else 0f
         val areaH = h - top
-        shellTop = top
         unit = if (portrait) min(w * 0.12f, areaH * 0.135f) else h * 0.098f
-        captionPaint.textSize = unit * 0.25f
         fun y(inPortrait: Float, inLandscape: Float) = if (portrait) top + areaH * inPortrait else h * inLandscape
 
-        val leftX = w * (if (portrait) 0.235f else 0.115f)
-        val rightX = w * (if (portrait) 0.765f else 0.885f)
         val leftStick = sticks.any { it.index == NativeEmulator.ANALOG_LEFT }
         val rightStick = sticks.any { it.index == NativeEmulator.ANALOG_RIGHT }
+        val faces = buttons.filter { it.slot == Slot.FACE }
+        val faceFrom = faces.minOf { it.dx - it.scale } * FACE
+        val faceTo = faces.maxOf { it.dx + it.scale } * FACE
 
+        // Beside the picture, all of them have to fit in the strip that is left
+        val dpadSize = if (leftStick) 1.0f else 1.30f
+        val leftHalf = dpadSize * SEAT + ROOM
+        val rightHalf = (faceTo - faceFrom) / 2 + ROOM
+        val gripScale = if (showGrips) frame.gripScale(max(leftHalf, rightHalf) * 2 * unit) else 0f
+        grips = gripScale > 0
+        if (grips) unit *= gripScale
+        captionPaint.textSize = unit * 0.25f
+
+        val leftX = if (grips) frame.gripCenter(leftHalf * unit, cutoutLeft) else w * (if (portrait) 0.235f else 0.115f)
+        val rightX = if (grips) w - frame.gripCenter(rightHalf * unit, cutoutRight) else w * (if (portrait) 0.765f else 0.885f)
+
+        rightCenter = rightX
         dpadX = leftX
         dpadY = if (leftStick) y(0.715f, 0.74f) else y(0.50f, 0.60f)
-        dpadReach = unit * (if (leftStick) 1.0f else 1.30f)
+        dpadReach = unit * dpadSize
         for (s in sticks) {
             val left = s.index == NativeEmulator.ANALOG_LEFT
             s.cx = if (left) leftX else rightX
@@ -298,10 +367,11 @@ class VirtualControllerView @JvmOverloads constructor(
             s.radius = unit * (if (left) 1.0f else 0.72f)
         }
 
-        val br = unit * 0.63f
+        val br = unit * FACE
+        val faceX = if (grips) rightX - (faceFrom + faceTo) / 2 * unit else rightX
         val faceY = if (rightStick) y(0.42f, 0.46f) else y(0.50f, 0.60f)
-        for (b in buttons) if (b.slot == Slot.FACE) {
-            b.cx = rightX + b.dx * br
+        for (b in faces) {
+            b.cx = faceX + b.dx * br
             b.cy = faceY + b.dy * br
             b.hw = br * b.scale
             b.hh = b.hw
@@ -309,10 +379,11 @@ class VirtualControllerView @JvmOverloads constructor(
 
         val edge = max(w * 0.03f, unit * 0.2f)
         for (slot in listOf(Slot.SHOULDER_LEFT, Slot.SHOULDER_RIGHT)) {
+            val left = slot == Slot.SHOULDER_LEFT
             buttons.filter { it.slot == slot }.forEachIndexed { row, b ->
                 b.hw = unit * (if (row == 0) 0.98f else 0.72f)
                 b.hh = unit * 0.33f
-                b.cx = if (slot == Slot.SHOULDER_LEFT) edge + b.hw else w - edge - b.hw
+                b.cx = if (grips) (if (left) leftX else rightX) else if (left) edge + b.hw else w - edge - b.hw
                 b.cy = y(0.035f, 0.05f) + b.hh + row * unit * 0.82f
             }
         }
@@ -320,32 +391,57 @@ class VirtualControllerView @JvmOverloads constructor(
         val system = buttons.filter { it.slot == Slot.SYSTEM }
         val captioned = system.any { it.caption.isNotEmpty() }
         val gap = unit * (if (captioned) 1.75f else 1.25f)
-        system.forEachIndexed { i, b ->
+        fun row(buttons: List<Button>, middle: Float) = buttons.forEachIndexed { i, b ->
             b.hw = unit * (if (captioned) 0.52f else 0.34f)
             b.hh = unit * (if (captioned) 0.19f else 0.34f)
-            b.cx = w * 0.5f + (i - (system.size - 1) / 2f) * gap
+            b.cx = middle + (i - (buttons.size - 1) / 2f) * gap
             b.cy = y(0.90f, 0.91f)
         }
-        renderArt(w, h - top.toInt())
+        if (grips) {
+            // Out of the picture: the first on the left, the others on the right
+            row(system.take(1), leftX)
+            row(system.drop(1), rightX)
+        } else {
+            row(system, w * 0.5f)
+        }
+        renderArt(w, h, rightStick)
     }
 
-    private fun renderArt(w: Int, areaH: Int) {
+    private fun renderArt(w: Int, h: Int, rightStick: Boolean) {
         val dp = resources.displayMetrics.density
-        shell = if (portrait) ControlArt.shell(w, areaH, theme.shell, 26 * dp, dp) else null
+        look = skin.palette(theme, customColors)
+        val finish = skin.finish
+        val parts = when {
+            portrait -> listOf(RectF(0f, frame.shellTop.toFloat(), w.toFloat(), h.toFloat()))
+            grips -> listOf(RectF(0f, 0f, frame.side + 1f, h.toFloat()), RectF(frame.pictureLeft + frame.pictureWidth - 1f, 0f, w.toFloat(), h.toFloat()))
+            else -> emptyList()
+        }
+        val line = min(dp, min(w, h) / 390f)
+        shells = parts.map { part ->
+            val art = ShellArt.render(skin, look.shell, w, h, part, unit, 26 * line, line)
+            if (portrait && !rightStick) with(ShellArt) { Canvas(art).speaker(w * 0.88f, part.height() * 0.905f, unit * 0.8f) }
+            art to part
+        }
+        var faces = 0
         for (b in buttons) {
             val size = when (b.slot) {
                 Slot.FACE -> b.hh * 0.92f
                 Slot.SYSTEM -> b.hh * 1.15f
                 else -> b.hh * (if (b.label.length > 2) 0.82f else 1.05f)
             }
-            b.up = ControlArt.button(b.hw, b.hh, b.color, b.textColor, b.label, size, false)
-            b.down = ControlArt.button(b.hw, b.hh, b.color, b.textColor, b.label, size, true)
+            val face = b.slot == Slot.FACE
+            val color = if (face) skin.face(b.color, faces++, customColors) else look.pill
+            // On the original, some system buttons have an ink of their own
+            val ink = if (face) skin.ink(b.textColor, color) else if (skin == Skin.CONSOLE || skin == Skin.CLEAR) b.textColor else look.pillText
+            b.up = ControlArt.button(b.hw, b.hh, color, ink, b.label, size, false, finish, skin.accent)
+            b.down = ControlArt.button(b.hw, b.hh, color, ink, b.label, size, true, finish, skin.accent)
         }
-        dpadSeat = ControlArt.dish(dpadReach * 1.20f, 0.20f)
-        dpadArt = ControlArt.dpad(dpadReach, theme.dpad)
+        dpadSeat = ControlArt.dish(dpadReach * SEAT, 0.20f)
+        dpadArt = ControlArt.dpad(dpadReach, look.dpad, finish, skin.accent)
         for (s in sticks) {
+            val original = skin == Skin.CONSOLE || skin == Skin.CLEAR
             s.seat = ControlArt.dish(s.radius * 1.10f, 0.46f)
-            s.knob = ControlArt.stick(s.radius * 0.68f, s.color, s.textColor, s.label)
+            s.knob = ControlArt.stick(s.radius * 0.68f, if (original) s.color else look.stick, if (original) s.textColor else look.pillText, s.label, finish, skin.accent)
         }
     }
 
@@ -358,9 +454,15 @@ class VirtualControllerView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         artPaint.alpha = 255
-        shell?.let { canvas.drawBitmap(it, 0f, shellTop, artPaint) }
+        val solid = portrait || grips
+        demoPicture?.let {
+            canvas.drawColor(Color.BLACK)
+            val f = frame
+            canvas.drawBitmap(it, null, RectF(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat()), artPaint)
+        }
+        for ((art, part) in shells) canvas.drawBitmap(art, part.left, part.top, artPaint)
         // Over the picture the controls let some of the game through
-        artPaint.alpha = if (portrait) 255 else 205
+        artPaint.alpha = if (solid) 255 else 205
 
         canvas.centered(dpadSeat, dpadX, dpadY)
         drawDpad(canvas)
@@ -369,7 +471,7 @@ class VirtualControllerView @JvmOverloads constructor(
             val travel = s.radius * 0.42f
             canvas.centered(s.knob, s.cx + s.x * travel, s.cy + s.y * travel)
         }
-        captionPaint.color = if (portrait) theme.caption else Color.argb(190, 255, 255, 255)
+        captionPaint.color = if (solid) look.caption else Color.argb(190, 255, 255, 255)
         for (b in buttons) {
             canvas.centered(if (b.id in activeButtonIds) b.down else b.up, b.cx, b.cy)
             if (b.caption.isNotEmpty()) canvas.drawText(b.caption, b.cx, b.cy + b.hh + unit * 0.38f, captionPaint)
@@ -402,6 +504,7 @@ class VirtualControllerView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (demoPicture != null) return false
         val action = event.actionMasked
         val idx = event.actionIndex
         val pid = event.getPointerId(idx)
@@ -459,7 +562,7 @@ class VirtualControllerView @JvmOverloads constructor(
                     newActive += dpadButtons()
                 }
                 // The console body itself never counts as touching the game's screen
-                hitAny = hitAny || button != null || id == dpadPointerId || (portrait && y >= shellTop)
+                hitAny = hitAny || button != null || id == dpadPointerId || shells.any { it.second.contains(x, y) }
             }
         }
 
@@ -520,4 +623,11 @@ class VirtualControllerView @JvmOverloads constructor(
     }
 
     private fun rgb(hex: Int) = 0xFF000000.toInt() or hex
+
+    private companion object {
+        /** All in units: the radius of a face button, a D-pad's seat against the D-pad, and the space beside them. */
+        const val FACE = 0.63f
+        const val SEAT = 1.20f
+        const val ROOM = 0.12f
+    }
 }

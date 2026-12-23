@@ -15,6 +15,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Plays NES, SNES, GB, GBC, GBA, DS, 3DS, GameCube and Wii games
 - Finds games in a folder you choose and recognises them by their content, whatever the files are called
 - Touch controls for each system, upright and sideways, and support for controllers
+- Six themes, eight button skins and six app icons
 - Save states, rewind, fast forward, cheats and screen filters
 - Backs up saves to your games folder
 - Optional box art and [RetroAchievements](https://retroachievements.org)

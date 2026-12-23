@@ -11,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import com.emberdeck.emu.model.Finish
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.min
@@ -84,6 +85,46 @@ object ControlArt {
         restore()
     }
 
+    /** Clear tinted plastic: light gathers at the bottom and shines off the top. */
+    private fun Canvas.jelly(shape: Path, b: RectF, color: Int, pressed: Boolean) {
+        val c = if (pressed) darker(color, 0.25f) else color
+        drawPath(shape, paint().apply { shader = vertical(b.top, b.bottom, see(darker(c, 0.25f), 0.90f), see(c, 0.78f), see(lighter(c, 0.45f), 0.80f)) })
+        save()
+        clipPath(shape)
+        val r = min(b.width(), b.height()) / 2
+        val wide = b.width() / 2 - r * 0.34f
+        drawOval(RectF(b.centerX() - wide, b.top + r * 0.10f, b.centerX() + wide, b.top + r * 0.80f), paint().apply {
+            shader = vertical(b.top + r * 0.10f, b.top + r * 0.80f, white(if (pressed) 0.30f else 0.62f), white(0.02f))
+        })
+        restore()
+    }
+
+    /** A metal ring around the edge. */
+    private fun Canvas.rim(shape: Path, b: RectF, size: Float, color: Int) {
+        drawPath(shape, paint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.085f
+            shader = LinearGradient(b.left, b.top, b.right, b.bottom,
+                intArrayOf(lighter(color, 0.45f), darker(color, 0.38f), lighter(color, 0.25f), darker(color, 0.45f)), null, Shader.TileMode.CLAMP)
+        })
+    }
+
+    /** A lit tube along the edge of a dark part. Pressed, all of it lights up. */
+    private fun Canvas.glow(shape: Path, size: Float, color: Int, pressed: Boolean) {
+        drawPath(shape, paint().apply {
+            this.color = see(color, if (pressed) 0.75f else 0.55f)
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.24f
+            maskFilter = BlurMaskFilter(size * 0.17f, BlurMaskFilter.Blur.NORMAL)
+        })
+        drawPath(shape, paint().apply { this.color = if (pressed) mix(DARK, color, 0.62f) else see(mix(DARK, color, 0.10f), 0.93f) })
+        drawPath(shape, paint().apply { this.color = color; style = Paint.Style.STROKE; strokeWidth = size * 0.085f })
+        drawPath(shape, paint().apply { this.color = lighter(color, 0.75f); style = Paint.Style.STROKE; strokeWidth = size * 0.028f })
+    }
+
+    private fun see(c: Int, a: Float) = c and 0xFFFFFF or ((a * 255).toInt() shl 24)
+    private val DARK = Color.rgb(16, 8, 30)
+
     private fun Canvas.engraved(text: String, textSize: Float, color: Int) {
         val p = paint().apply {
             this.textSize = textSize
@@ -116,7 +157,7 @@ object ControlArt {
     const val HOME = "⌂"
 
     /** A round or capsule button. */
-    fun button(hw: Float, hh: Float, color: Int, labelColor: Int, label: String, textSize: Float, pressed: Boolean): Bitmap {
+    fun button(hw: Float, hh: Float, color: Int, labelColor: Int, label: String, textSize: Float, pressed: Boolean, finish: Finish = Finish.PLASTIC, accent: Int = 0): Bitmap {
         val size = min(hw, hh)
         val pad = size * MARGIN
         return bitmap(hw + pad, hh + pad) {
@@ -132,17 +173,28 @@ object ControlArt {
             } else {
                 shadow(cap, size)
             }
-            val base = if (pressed) darker(color, 0.16f) else color
-            drawPath(cap, paint().apply { shader = vertical(-hh, hh, lighter(base, 0.20f), base, darker(base, 0.18f)) })
-            // Slightly hollow top, where the thumb sits
-            val inset = size * 0.17f
-            val dish = RectF(-hw + inset, -hh + inset, hw - inset, hh - inset)
-            drawRoundRect(dish, size - inset, size - inset, paint().apply {
-                shader = vertical(dish.top, dish.bottom, darker(base, 0.10f), lighter(base, 0.10f))
-            })
-            bevel(cap, r, size, if (pressed) 0.45f else 1f)
-            if (label == HOME) drawPath(house(textSize * 0.52f), paint().apply { this.color = labelColor })
-            else if (label.isNotEmpty()) engraved(label, textSize, labelColor)
+            when (finish) {
+                Finish.JELLY -> {
+                    jelly(cap, r, color, pressed)
+                    bevel(cap, r, size, 0.8f)
+                }
+                Finish.GLOW -> glow(cap, size, color, pressed)
+                else -> {
+                    val base = if (pressed) darker(color, 0.16f) else color
+                    drawPath(cap, paint().apply { shader = vertical(-hh, hh, lighter(base, 0.20f), base, darker(base, 0.18f)) })
+                    // Slightly hollow top, where the thumb sits
+                    val inset = size * 0.17f
+                    val dish = RectF(-hw + inset, -hh + inset, hw - inset, hh - inset)
+                    drawRoundRect(dish, size - inset, size - inset, paint().apply {
+                        shader = vertical(dish.top, dish.bottom, darker(base, 0.10f), lighter(base, 0.10f))
+                    })
+                    bevel(cap, r, size, if (pressed) 0.45f else 1f)
+                    if (finish == Finish.RIMMED) rim(cap, r, size, accent)
+                }
+            }
+            val ink = if (finish == Finish.GLOW && pressed) Color.WHITE else labelColor
+            if (label == HOME) drawPath(house(textSize * 0.52f), paint().apply { this.color = ink })
+            else if (label.isNotEmpty()) engraved(label, textSize, ink)
         }
     }
 
@@ -175,23 +227,39 @@ object ControlArt {
         })
     }
 
-    fun dpad(reach: Float, color: Int): Bitmap = bitmap(reach * 1.25f, reach * 1.25f) {
+    fun dpad(reach: Float, color: Int, finish: Finish = Finish.PLASTIC, accent: Int = 0): Bitmap = bitmap(reach * 1.25f, reach * 1.25f) {
         val half = reach * 0.335f
         val shape = cross(reach, half, reach * 0.10f)
         val b = RectF(-reach, -reach, reach, reach)
         shadow(shape, reach * 0.62f)
-        drawPath(shape, paint().apply { shader = vertical(-reach, reach, lighter(color, 0.17f), color, darker(color, 0.20f)) })
-        bevel(shape, b, reach * 0.42f, 0.8f)
+        when (finish) {
+            Finish.JELLY -> {
+                drawPath(shape, paint().apply { shader = vertical(-reach, reach, see(lighter(color, 0.15f), 0.88f), see(color, 0.76f), see(lighter(color, 0.35f), 0.80f)) })
+                bevel(shape, b, reach * 0.42f, 1f)
+            }
+            Finish.GLOW -> glow(shape, reach * 0.55f, color, false)
+            else -> {
+                drawPath(shape, paint().apply { shader = vertical(-reach, reach, lighter(color, 0.17f), color, darker(color, 0.20f)) })
+                bevel(shape, b, reach * 0.42f, 0.8f)
+                if (finish == Finish.RIMMED) rim(shape, b, reach * 0.50f, accent)
+            }
+        }
         // Hollow in the middle
         drawCircle(0f, 0f, half * 0.68f, paint().apply {
-            shader = vertical(-half * 0.68f, half * 0.68f, darker(color, 0.28f), lighter(color, 0.13f))
+            shader = if (finish == Finish.GLOW) vertical(-half, half, see(color, 0.05f), see(color, 0.35f))
+            else vertical(-half * 0.68f, half * 0.68f, darker(color, 0.28f), lighter(color, 0.13f))
         })
         // Raised arrows
         val s = reach * 0.115f
         val arrow = Path().apply {
             moveTo(0f, -s); lineTo(s, s * 0.7f); lineTo(-s, s * 0.7f); close()
         }
-        val mark = if (Color.luminance(color) > 0.35f) black(0.26f) else white(0.24f)
+        val mark = when {
+            finish == Finish.GLOW -> color
+            finish == Finish.RIMMED -> accent
+            Color.luminance(color) > 0.35f -> black(0.26f)
+            else -> white(0.24f)
+        }
         for (i in 0..3) {
             save()
             rotate(90f * i)
@@ -201,11 +269,19 @@ object ControlArt {
         }
     }
 
-    fun stick(radius: Float, color: Int, labelColor: Int, label: String): Bitmap = bitmap(radius * 1.45f, radius * 1.45f) {
+    fun stick(radius: Float, color: Int, labelColor: Int, label: String, finish: Finish = Finish.PLASTIC, accent: Int = 0): Bitmap = bitmap(radius * 1.45f, radius * 1.45f) {
         val disc = Path().apply { addCircle(0f, 0f, radius, Path.Direction.CW) }
         shadow(disc, radius * 1.1f)
+        val edge = RectF(-radius, -radius, radius, radius)
+        if (finish == Finish.GLOW) {
+            glow(disc, radius * 0.8f, color, false)
+            drawCircle(0f, 0f, radius * 0.62f, paint().apply { style = Paint.Style.STROKE; strokeWidth = radius * 0.05f; this.color = see(color, 0.55f) })
+            if (label.isNotEmpty()) engraved(label, radius * 0.62f, color)
+            return@bitmap
+        }
         drawPath(disc, paint().apply { shader = vertical(-radius, radius, lighter(color, 0.24f), color, darker(color, 0.26f)) })
-        bevel(disc, RectF(-radius, -radius, radius, radius), radius * 0.8f, 1f)
+        bevel(disc, edge, radius * 0.8f, 1f)
+        if (finish == Finish.RIMMED) rim(disc, edge, radius * 0.8f, accent)
         // Grip notches around the rim
         val notch = paint().apply { this.color = black(0.13f); strokeWidth = radius * 0.028f; strokeCap = Paint.Cap.ROUND }
         for (i in 0 until 40) {
@@ -218,26 +294,5 @@ object ControlArt {
             shader = RadialGradient(0f, r * 0.5f, r * 1.2f, white(0.16f), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         })
         if (label.isNotEmpty()) engraved(label, radius * 0.62f, labelColor)
-    }
-
-    /** The lower half of the console, drawn at the top-left of the returned bitmap. */
-    fun shell(w: Int, h: Int, color: Int, corner: Float, line: Float): Bitmap {
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val r = RectF(0f, 0f, w.toFloat(), h + corner * 2)
-        val body = Path().apply { addRoundRect(r, corner, corner, Path.Direction.CW) }
-        Canvas(bmp).apply {
-            drawPath(body, paint().apply { shader = vertical(0f, h.toFloat(), lighter(color, 0.10f), color, darker(color, 0.17f)) })
-            // Soft light falling on the middle of the shell
-            drawPath(body, paint().apply {
-                shader = RadialGradient(w * 0.5f, 0f, w * 0.85f, white(0.13f), Color.TRANSPARENT, Shader.TileMode.CLAMP)
-            })
-            clipPath(body)
-            drawPath(body, paint().apply {
-                style = Paint.Style.STROKE
-                strokeWidth = line * 5f
-                shader = vertical(0f, corner * 1.6f, white(0.55f), Color.TRANSPARENT)
-            })
-        }
-        return bmp
     }
 }

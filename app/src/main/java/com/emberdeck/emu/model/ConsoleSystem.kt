@@ -154,6 +154,16 @@ enum class ConsoleSystem(
         else -> emptyList()
     }
 
+    /** The shape of the picture until the game says so itself. */
+    val pictureAspect: Float
+        get() = when (this) {
+            GBC -> 10f / 9
+            GBA -> 3f / 2
+            NDS -> 2f / 3
+            N3DS -> 5f / 6
+            else -> 4f / 3
+        }
+
     /** The core option for how finely 3D is drawn, and its starting value. */
     val detailOption: Pair<String, Int>?
         get() = when (this) {

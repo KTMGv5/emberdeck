@@ -6,7 +6,7 @@
     android:layout_marginHorizontal="5dp"
     android:layout_marginTop="4dp"
     android:layout_marginBottom="14dp"
-    app:cardBackgroundColor="@color/surface_dark"
+    app:cardBackgroundColor="?attr/surfaceDark"
     app:cardCornerRadius="20dp"
     app:strokeWidth="0dp">
 
@@ -42,7 +42,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="2"
-                android:textColor="@color/text_primary"
+                android:textColor="#FFF6EF"
                 android:textSize="21sp"
                 android:textStyle="bold" />
 
@@ -64,13 +64,13 @@
             android:background="@drawable/bg_ember"
             android:drawableStart="@drawable/ic_play"
             android:drawablePadding="4dp"
-            android:drawableTint="@color/on_ember"
+            android:drawableTint="?attr/onEmber"
             android:gravity="center_vertical"
             android:paddingStart="12dp"
             android:paddingEnd="18dp"
             android:paddingVertical="11dp"
             android:text="Continue"
-            android:textColor="@color/on_ember"
+            android:textColor="?attr/onEmber"
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>

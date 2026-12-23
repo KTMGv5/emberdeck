@@ -41,7 +41,7 @@ object FilterPreview {
             if (pixels.any { it != pixels[0] }) return sample
         }
         return Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888).also {
-            it.eraseColor(ContextCompat.getColor(context, R.color.surface_high))
+            it.eraseColor(context.lookColor(R.attr.surfaceHigh))
             ContextCompat.getDrawable(context, R.drawable.ic_flame)?.apply {
                 setBounds(16, 3, 48, 45)
                 draw(Canvas(it))

@@ -42,7 +42,7 @@ import com.emberdeck.emu.model.CoreSpec
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 
-class MainActivity : AppCompatActivity() {
+class HomeActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var coreManager: CoreManager
@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private var askingAboutArt = false
 
     private var selectedFilter: ConsoleSystem? = null
+    private lateinit var look: AppLook
 
     private val pickRomLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -67,11 +68,11 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = romLibrary.importRom(uri, selectedFilter)
             res.onSuccess {
-                Toast.makeText(this@MainActivity, "Added ${it.title} (${it.system.shortName})", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@HomeActivity, "Added ${it.title} (${it.system.shortName})", Toast.LENGTH_SHORT).show()
                 refreshLibrary()
                 nameGames()
             }.onFailure { err ->
-                Toast.makeText(this@MainActivity, err.message ?: "Failed to add ROM", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@HomeActivity, err.message ?: "Failed to add ROM", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -93,9 +94,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = coreManager.importBiosFile(uri, name)
             res.onSuccess {
-                Toast.makeText(this@MainActivity, "BIOS imported: ${it.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@HomeActivity, "BIOS imported: ${it.name}", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
-                Toast.makeText(this@MainActivity, err.message ?: "BIOS import failed", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@HomeActivity, err.message ?: "BIOS import failed", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        look = AppLook.applyTo(this)
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -156,6 +158,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (AppLook.current(this) != look) {
+            recreate()
+            return
+        }
         refreshLibrary() // playtime and screenshots change while a game is open
         if (gameFolder.isSet) scanFolder(quiet = true) else nameGames()
         backUpQuietly()
@@ -236,6 +242,7 @@ class MainActivity : AppCompatActivity() {
         val settings = EmuSettings(this)
         val account = RetroAchievements(this)
         ActionSheet.show(this, "Settings", listOf(
+            SheetRow(R.drawable.ic_palette, "Style", "Themes, button skins and app icons") { startActivity(Intent(this, StyleActivity::class.java)) },
             SheetRow.heading("Games"),
             SheetRow(R.drawable.ic_folder, "Games folder", if (gameFolder.isSet) gameFolder.label else "Not chosen yet") { showAddGames() },
             SheetRow(R.drawable.ic_image, "Box art", if (boxArt.wanted == true) "On" else "Off") { offerBoxArt() },
@@ -268,7 +275,7 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
             val last = found.firstOrNull()?.let { "Last backup: ${describeTime(it)}" } ?: "No backup yet"
-            MaterialAlertDialogBuilder(this@MainActivity)
+            MaterialAlertDialogBuilder(this@HomeActivity)
                 .setTitle("Save backups")
                 .setMessage(
                     "$last\n\nYour saves are copied to ${gameFolder.label}/${SaveBackups.FOLDER} each time you leave a game. " +
@@ -316,9 +323,10 @@ class MainActivity : AppCompatActivity() {
             refreshLibrary()
             result.onSuccess {
                 toast("Your saves are back")
+                if (AppLook.current(this@HomeActivity) != look) recreate()
                 scanFolder(quiet = true)
             }.onFailure {
-                MaterialAlertDialogBuilder(this@MainActivity)
+                MaterialAlertDialogBuilder(this@HomeActivity)
                     .setTitle("The backup couldn't be restored")
                     .setMessage(it.message)
                     .setPositiveButton("OK", null)
@@ -534,7 +542,7 @@ class MainActivity : AppCompatActivity() {
         val favoritesChip = Chip(this).apply {
             text = "Favorites"
             setChipIconResource(R.drawable.ic_heart)
-            chipIconTint = android.content.res.ColorStateList.valueOf(getColor(R.color.ember))
+            chipIconTint = android.content.res.ColorStateList.valueOf(lookColor(R.attr.ember))
             isCheckedIconVisible = false
             isCheckable = true
             setOnClickListener {
@@ -663,7 +671,7 @@ class MainActivity : AppCompatActivity() {
             res.onSuccess {
                 onComplete()
             }.onFailure { err ->
-                MaterialAlertDialogBuilder(this@MainActivity)
+                MaterialAlertDialogBuilder(this@HomeActivity)
                     .setTitle("Wii support couldn't be set up")
                     .setMessage(err.message ?: "Network error")
                     .setPositiveButton("OK", null)

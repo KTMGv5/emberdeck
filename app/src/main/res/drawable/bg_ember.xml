@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient android:angle="0" android:startColor="#FF6A3D" android:centerColor="@color/ember" android:endColor="#FFB84A" />
+    <gradient android:angle="0" android:startColor="?attr/emberLow" android:centerColor="?attr/ember" android:endColor="?attr/emberHigh" />
     <corners android:radius="24dp" />
 </shape>

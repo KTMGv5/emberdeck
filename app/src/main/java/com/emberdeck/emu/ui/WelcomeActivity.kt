@@ -19,11 +19,11 @@ import androidx.activity.addCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.emberdeck.emu.R
+import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.databinding.ActivityWelcomeBinding
 import com.emberdeck.emu.databinding.PageWelcomeBinding
 import com.emberdeck.emu.library.GameFolder
@@ -40,6 +40,7 @@ class WelcomeActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        AppLook.applyTo(this)
         super.onCreate(savedInstanceState)
         binding = ActivityWelcomeBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -74,7 +75,7 @@ class WelcomeActivity : AppCompatActivity() {
         binding.dots.removeAllViews()
         repeat(PAGES) { i ->
             binding.dots.addView(View(this).apply {
-                background = pill(if (i == page) R.color.ember else R.color.surface_dark)
+                background = pill(if (i == page) R.attr.ember else R.attr.surfaceDark)
             }, LinearLayout.LayoutParams(dp(if (i == page) 22 else 8), dp(8)).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
     }
@@ -135,7 +136,7 @@ class WelcomeActivity : AppCompatActivity() {
         orientation = LinearLayout.VERTICAL
         background = card()
         setPadding(dp(18), dp(12), dp(18), dp(12))
-        addView(row(R.drawable.ic_folder, if (folder.isSet) folder.label else "Emberdeck", R.color.ember, 0))
+        addView(row(R.drawable.ic_folder, if (folder.isSet) folder.label else "Emberdeck", R.attr.ember, 0))
         for (system in ConsoleSystem.entries) {
             val row = row(R.drawable.ic_folder, system.shortName, 0, dp(24))
             (row.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(system.accentColorHex.toInt())
@@ -150,17 +151,22 @@ class WelcomeActivity : AppCompatActivity() {
         override fun onInterceptTouchEvent(ev: MotionEvent) = true
     }.apply {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        addView(VirtualControllerView(context).apply { configureForSystem(ConsoleSystem.GBA) }, FrameLayout.LayoutParams(-1, -1))
+        addView(VirtualControllerView(context).apply { 
+            val settings = EmuSettings(context)
+            skin = settings.skin
+            customColors = settings.skinColors
+            configureForSystem(ConsoleSystem.GBA)
+        }, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun tips() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = card()
         setPadding(dp(18), dp(12), dp(18), dp(12))
-        addView(row(R.drawable.ic_menu, "Save states, screen filters and options", R.color.ember, 0))
-        addView(row(R.drawable.ic_fast_forward, "Fast forward", R.color.ember, 0))
-        addView(row(R.drawable.ic_rewind, "Hold to rewind, on the smaller consoles", R.color.ember, 0))
-        addView(row(0, "Hold a game's cover for more choices", R.color.ember, 0))
+        addView(row(R.drawable.ic_menu, "Save states, screen filters and options", R.attr.ember, 0))
+        addView(row(R.drawable.ic_fast_forward, "Fast forward", R.attr.ember, 0))
+        addView(row(R.drawable.ic_rewind, "Hold to rewind, on the smaller consoles", R.attr.ember, 0))
+        addView(row(0, "Hold a game's cover for more choices", R.attr.ember, 0))
     }
 
     private fun row(icon: Int, label: String, tint: Int, indent: Int) = LinearLayout(this).apply {
@@ -168,22 +174,22 @@ class WelcomeActivity : AppCompatActivity() {
         setPadding(indent, dp(5), 0, dp(5))
         addView(ImageView(context).apply {
             if (icon != 0) setImageResource(icon) else setImageDrawable(card().apply { cornerRadius = dp(5).toFloat(); setColor(-1) })
-            if (tint != 0) imageTintList = ColorStateList.valueOf(ContextCompat.getColor(context, tint))
+            if (tint != 0) imageTintList = ColorStateList.valueOf(context.lookColor(tint))
         }, LinearLayout.LayoutParams(dp(22), dp(22)))
         addView(TextView(context).apply {
             text = label
             textSize = 15f
-            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setTextColor(context.lookColor(R.attr.textPrimary))
             setPadding(dp(12), 0, 0, 0)
         })
     }
 
     private fun card() = GradientDrawable().apply {
         cornerRadius = dp(18).toFloat()
-        setColor(ContextCompat.getColor(this@WelcomeActivity, R.color.surface_dark))
+        setColor(lookColor(R.attr.surfaceDark))
     }
 
-    private fun pill(color: Int) = card().apply { setColor(ContextCompat.getColor(this@WelcomeActivity, color)) }
+    private fun pill(color: Int) = card().apply { setColor(lookColor(color)) }
     private fun centered(w: Int, h: Int) = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 

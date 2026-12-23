@@ -11,9 +11,9 @@
         android:id="@+id/cardThumb"
         android:layout_width="match_parent"
         android:layout_height="92dp"
-        app:cardBackgroundColor="@color/surface_dark"
+        app:cardBackgroundColor="?attr/surfaceDark"
         app:cardCornerRadius="12dp"
-        app:strokeColor="@color/outline"
+        app:strokeColor="?attr/outlineLine"
         app:strokeWidth="1dp">
 
         <ImageView
@@ -31,7 +31,7 @@
             android:layout_marginBottom="10dp"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_plus"
-            app:tint="@color/text_secondary" />
+            app:tint="?attr/textSecondary" />
 
         <TextView
             android:id="@+id/tvSlot"
@@ -42,7 +42,7 @@
             android:maxLines="1"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
-            android:textColor="@color/text_primary"
+            android:textColor="#FFF6EF"
             android:textSize="11sp" />
     </com.google.android.material.card.MaterialCardView>
 

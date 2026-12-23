@@ -1,26 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.Emberdeck" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="android:windowBackground">@color/bg_dark</item>
-        <item name="android:statusBarColor">@color/bg_dark</item>
-        <item name="android:navigationBarColor">@color/bg_dark</item>
-        <item name="colorPrimary">@color/ember</item>
-        <item name="colorOnPrimary">@color/on_ember</item>
-        <item name="colorPrimaryContainer">@color/ember_dim</item>
-        <item name="colorOnPrimaryContainer">#FFE2CC</item>
-        <item name="colorSecondary">@color/gold</item>
-        <item name="colorOnSecondary">@color/on_ember</item>
-        <item name="colorSecondaryContainer">@color/ember_dim</item>
-        <item name="colorOnSecondaryContainer">#FFE2CC</item>
-        <item name="colorSurface">@color/bg_dark</item>
-        <item name="colorOnSurface">@color/text_primary</item>
-        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
-        <item name="colorSurfaceContainerLow">@color/surface_dark</item>
-        <item name="colorSurfaceContainer">@color/surface_dark</item>
-        <item name="colorSurfaceContainerHigh">@color/surface_dark</item>
-        <item name="colorSurfaceContainerHighest">@color/surface_high</item>
-        <item name="colorOutline">#8A6C80</item>
-        <item name="colorOutlineVariant">@color/outline</item>
+        <item name="bgDark">#150C15</item>
+        <item name="surfaceDark">#241724</item>
+        <item name="surfaceHigh">#332131</item>
+        <item name="outlineLine">#4D3448</item>
+        <item name="ember">#FF8A2B</item>
+        <item name="emberDim">#552813</item>
+        <item name="gold">#FFD35C</item>
+        <item name="onEmber">#2B1006</item>
+        <item name="textPrimary">#FFF6EF</item>
+        <item name="textSecondary">#C2ABB9</item>
+        <item name="onEmberDim">#FFE2CC</item>
+        <item name="emberLow">#FF6A3D</item>
+        <item name="emberHigh">#FFB84A</item>
+        <item name="emberGlow">#66A8391F</item>
+        <item name="android:windowBackground">?attr/bgDark</item>
+        <item name="android:statusBarColor">?attr/bgDark</item>
+        <item name="android:navigationBarColor">?attr/bgDark</item>
+        <item name="colorPrimary">?attr/ember</item>
+        <item name="colorOnPrimary">?attr/onEmber</item>
+        <item name="colorPrimaryContainer">?attr/emberDim</item>
+        <item name="colorOnPrimaryContainer">?attr/onEmberDim</item>
+        <item name="colorSecondary">?attr/gold</item>
+        <item name="colorOnSecondary">?attr/onEmber</item>
+        <item name="colorSecondaryContainer">?attr/emberDim</item>
+        <item name="colorOnSecondaryContainer">?attr/onEmberDim</item>
+        <item name="colorSurface">?attr/bgDark</item>
+        <item name="colorOnSurface">?attr/textPrimary</item>
+        <item name="colorOnSurfaceVariant">?attr/textSecondary</item>
+        <item name="colorSurfaceContainerLow">?attr/surfaceDark</item>
+        <item name="colorSurfaceContainer">?attr/surfaceDark</item>
+        <item name="colorSurfaceContainerHigh">?attr/surfaceDark</item>
+        <item name="colorSurfaceContainerHighest">?attr/surfaceHigh</item>
+        <item name="colorOutline">?attr/textSecondary</item>
+        <item name="colorOutlineVariant">?attr/outlineLine</item>
     </style>
 
     <style name="Theme.Emberdeck.Fullscreen" parent="Theme.Emberdeck">
@@ -62,7 +76,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_marginTop">18dp</item>
         <item name="android:layout_marginBottom">8dp</item>
-        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textColor">?attr/textPrimary</item>
         <item name="android:textSize">15sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:accessibilityHeading" tools:targetApi="p">true</item>

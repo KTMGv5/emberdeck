@@ -39,7 +39,7 @@ case "${1:-help}" in
            gradle_q :app:bundlePlayRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/full/release/*.apk ;;
   test)    native_test && gradle_q :app:testFullDebugUnitTest :app:testPlayDebugUnitTest ;;
   install) s=$(serial) || exit 1; "$ADB" -s "$s" install -r "app/build/outputs/apk/$FLAVOR/debug/app-$FLAVOR-debug.apk" 2>&1 | tail -1 ;;
-  run)     s=$(serial) || exit 1; "$ADB" -s "$s" shell am start -n $PKG/com.emberdeck.emu.ui.MainActivity | tail -1 ;;
+  run)     s=$(serial) || exit 1; "$ADB" -s "$s" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 2>&1 | tail -1 ;;
   shot)    s=$(serial) || exit 1; f=${2:-$OUT/shot.png}; "$ADB" -s "$s" exec-out screencap -p >"$f"
            python3 -c "import sys;from PIL import Image;p=sys.argv[1];i=Image.open(p).convert('RGB');i.thumbnail((900,900));i.save(p)" "$f" 2>/dev/null; echo "$f" ;;
   log)     s=$(serial) || exit 1; "$ADB" -s "$s" logcat -d -v brief | grep -E 'Emberdeck|AndroidRuntime' | tail -n "${2:-25}" ;;

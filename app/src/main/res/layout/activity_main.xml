@@ -34,7 +34,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/app_name"
-                    android:textColor="@color/text_primary"
+                    android:textColor="?attr/textPrimary"
                     android:textSize="26sp"
                     android:textStyle="bold" />
 
@@ -42,7 +42,7 @@
                     android:id="@+id/tvSubtitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="?attr/textSecondary"
                     android:textSize="12sp" />
             </LinearLayout>
 
@@ -53,7 +53,7 @@
                 android:layout_height="48dp"
                 android:contentDescription="Play a random game"
                 app:icon="@drawable/ic_dice"
-                app:iconTint="@color/text_primary" />
+                app:iconTint="?attr/textPrimary" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnMainMenu"
@@ -62,7 +62,7 @@
                 android:layout_height="48dp"
                 android:contentDescription="Settings"
                 app:icon="@drawable/ic_settings"
-                app:iconTint="@color/text_primary" />
+                app:iconTint="?attr/textPrimary" />
         </LinearLayout>
 
         <EditText
@@ -73,14 +73,14 @@
             android:background="@drawable/bg_search"
             android:drawableStart="@drawable/ic_search"
             android:drawablePadding="10dp"
-            android:drawableTint="@color/text_secondary"
+            android:drawableTint="?attr/textSecondary"
             android:hint="Search games"
             android:imeOptions="actionSearch"
             android:importantForAutofill="no"
             android:inputType="text"
             android:paddingHorizontal="14dp"
-            android:textColor="@color/text_primary"
-            android:textColorHint="@color/text_secondary"
+            android:textColor="?attr/textPrimary"
+            android:textColorHint="?attr/textSecondary"
             android:textSize="14sp" />
 
         <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -132,7 +132,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="No games in your library"
-                    android:textColor="@color/text_primary"
+                    android:textColor="?attr/textPrimary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -143,7 +143,7 @@
                     android:layout_marginTop="8dp"
                     android:gravity="center"
                     android:text="@string/empty_library_hint"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="?attr/textSecondary"
                     android:textSize="13sp" />
             </LinearLayout>
         </FrameLayout>
@@ -156,9 +156,9 @@
         android:layout_gravity="bottom|end"
         android:layout_margin="20dp"
         android:text="Add games"
-        android:textColor="@color/on_ember"
-        app:backgroundTint="@color/ember"
+        android:textColor="?attr/onEmber"
+        app:backgroundTint="?attr/ember"
         app:icon="@drawable/ic_plus"
-        app:iconTint="@color/on_ember" />
+        app:iconTint="?attr/onEmber" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

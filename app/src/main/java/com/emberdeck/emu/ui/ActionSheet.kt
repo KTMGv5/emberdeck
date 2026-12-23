@@ -6,7 +6,6 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 import com.emberdeck.emu.R
 import com.emberdeck.emu.databinding.ItemSheetRowBinding
@@ -40,20 +39,20 @@ object ActionSheet {
         fun text(content: String, size: Float, color: Int, top: Int, bold: Boolean) = list.addView(TextView(activity).apply {
             text = content
             textSize = size
-            setTextColor(ContextCompat.getColor(activity, color))
+            setTextColor(activity.lookColor(color))
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(pad, (top * dp).toInt(), pad, (6 * dp).toInt())
         })
-        text(title, 21f, R.color.text_primary, 0, true)
-        if (note.isNotEmpty()) text(note, 13f, R.color.text_secondary, 0, false)
+        text(title, 21f, R.attr.textPrimary, 0, true)
+        if (note.isNotEmpty()) text(note, 13f, R.attr.textSecondary, 0, false)
         for (row in rows) {
             if (row.icon == 0) {
-                text(row.title, 13f, R.color.ember, 12, true)
+                text(row.title, 13f, R.attr.ember, 12, true)
                 continue
             }
             val b = ItemSheetRowBinding.inflate(activity.layoutInflater, list, true)
             b.icon.setImageResource(row.icon)
-            b.icon.imageTintList = ColorStateList.valueOf(if (row.tint != 0) row.tint else ContextCompat.getColor(activity, R.color.gold))
+            b.icon.imageTintList = ColorStateList.valueOf(if (row.tint != 0) row.tint else activity.lookColor(R.attr.gold))
             b.title.text = row.title
             b.detail.text = row.detail
             b.detail.visibility = if (row.detail.isEmpty()) View.GONE else View.VISIBLE

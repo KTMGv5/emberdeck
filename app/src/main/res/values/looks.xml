@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Laid over the app's theme by ui/AppLook.kt -->
+<resources>
+    <style name="Look.Ember" parent="">
+        <item name="bgDark">#150C15</item>
+        <item name="surfaceDark">#241724</item>
+        <item name="surfaceHigh">#332131</item>
+        <item name="outlineLine">#4D3448</item>
+        <item name="ember">#FF8A2B</item>
+        <item name="emberDim">#552813</item>
+        <item name="gold">#FFD35C</item>
+        <item name="onEmber">#2B1006</item>
+        <item name="textPrimary">#FFF6EF</item>
+        <item name="textSecondary">#C2ABB9</item>
+        <item name="onEmberDim">#FFE2CC</item>
+        <item name="emberLow">#FF6A3D</item>
+        <item name="emberHigh">#FFB84A</item>
+        <item name="emberGlow">#66A8391F</item>
+    </style>
+
+    <style name="Look.Tide" parent="">
+        <item name="bgDark">#07141B</item>
+        <item name="surfaceDark">#10242E</item>
+        <item name="surfaceHigh">#1A3542</item>
+        <item name="outlineLine">#2F5364</item>
+        <item name="ember">#2CC4E8</item>
+        <item name="emberDim">#0E4254</item>
+        <item name="gold">#9BF0D0</item>
+        <item name="onEmber">#03202A</item>
+        <item name="textPrimary">#EFFAFF</item>
+        <item name="textSecondary">#9DB9C6</item>
+        <item name="onEmberDim">#CDF2FF</item>
+        <item name="emberLow">#1E9BE6</item>
+        <item name="emberHigh">#6FE7D2</item>
+        <item name="emberGlow">#660E6E9A</item>
+    </style>
+
+    <style name="Look.Arcade" parent="">
+        <item name="bgDark">#0F0818</item>
+        <item name="surfaceDark">#1D1030</item>
+        <item name="surfaceHigh">#2C1A47</item>
+        <item name="outlineLine">#4B2F73</item>
+        <item name="ember">#FF4FA3</item>
+        <item name="emberDim">#5A1546</item>
+        <item name="gold">#4DE8FF</item>
+        <item name="onEmber">#2B0418</item>
+        <item name="textPrimary">#FFF2FB</item>
+        <item name="textSecondary">#BBA6D6</item>
+        <item name="onEmberDim">#FFD3EA</item>
+        <item name="emberLow">#C86BFF</item>
+        <item name="emberHigh">#FF8A5C</item>
+        <item name="emberGlow">#66B0129A</item>
+    </style>
+
+    <style name="Look.Pocket" parent="">
+        <item name="bgDark">#11180C</item>
+        <item name="surfaceDark">#1D2814</item>
+        <item name="surfaceHigh">#2B3A1E</item>
+        <item name="outlineLine">#465C33</item>
+        <item name="ember">#B5D63D</item>
+        <item name="emberDim">#3B4F14</item>
+        <item name="gold">#F0E68A</item>
+        <item name="onEmber">#1A2406</item>
+        <item name="textPrimary">#F5FAE6</item>
+        <item name="textSecondary">#AEBE97</item>
+        <item name="onEmberDim">#E6F5B5</item>
+        <item name="emberLow">#8CC53F</item>
+        <item name="emberHigh">#DCEB6A</item>
+        <item name="emberGlow">#665B7A1A</item>
+    </style>
+
+    <style name="Look.Black" parent="">
+        <item name="bgDark">#000000</item>
+        <item name="surfaceDark">#121212</item>
+        <item name="surfaceHigh">#1F1F1F</item>
+        <item name="outlineLine">#363636</item>
+        <item name="ember">#FF5147</item>
+        <item name="emberDim">#4A1512</item>
+        <item name="gold">#FFC9A3</item>
+        <item name="onEmber">#2A0402</item>
+        <item name="textPrimary">#FFFFFF</item>
+        <item name="textSecondary">#A8A8A8</item>
+        <item name="onEmberDim">#FFD9D5</item>
+        <item name="emberLow">#FF4A55</item>
+        <item name="emberHigh">#FF8A5C</item>
+        <item name="emberGlow">#00000000</item>
+    </style>
+
+    <style name="Look.Daylight" parent="">
+        <item name="bgDark">#FFF4E6</item>
+        <item name="surfaceDark">#FFFFFF</item>
+        <item name="surfaceHigh">#FFE3C7</item>
+        <item name="outlineLine">#E3C5A6</item>
+        <item name="ember">#C23F0B</item>
+        <item name="emberDim">#FFD3B0</item>
+        <item name="gold">#A84E06</item>
+        <item name="onEmber">#FFFFFF</item>
+        <item name="textPrimary">#2E1A12</item>
+        <item name="textSecondary">#75594A</item>
+        <item name="onEmberDim">#6B2A08</item>
+        <item name="emberLow">#B9380A</item>
+        <item name="emberHigh">#CC5410</item>
+        <item name="emberGlow">#66FFB067</item>
+        <item name="isLightTheme">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" xmlns:tools="http://schemas.android.com/tools" tools:targetApi="o_mr1">true</item>
+    </style>
+</resources>

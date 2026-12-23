@@ -6,5 +6,5 @@
     android:gravity="center_vertical"
     android:minHeight="48dp"
     android:paddingVertical="6dp"
-    android:textColor="@color/text_primary"
+    android:textColor="?attr/textPrimary"
     android:textSize="15sp" />

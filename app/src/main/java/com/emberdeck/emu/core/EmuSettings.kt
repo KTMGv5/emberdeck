@@ -3,6 +3,7 @@ package com.emberdeck.emu.core
 import android.content.Context
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.ScreenLayout
+import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.WiiController
 import org.json.JSONObject
 
@@ -17,6 +18,25 @@ class EmuSettings(context: Context) {
     var haptics: Boolean
         get() = prefs.getBoolean("haptics", true)
         set(v) = prefs.edit().putBoolean("haptics", v).apply()
+
+    /** An [com.emberdeck.emu.ui.AppLook]. */
+    var look: String
+        get() = prefs.getString("look", null).orEmpty()
+        set(v) = prefs.edit().putString("look", v).apply()
+
+    var skin: Skin
+        get() = Skin.fromId(prefs.getString("skin", null))
+        set(v) = prefs.edit().putString("skin", v.id).apply()
+
+    /** Body and button colors for [Skin.CUSTOM]. */
+    var skinColors: Pair<Int, Int>
+        get() = prefs.getInt("skin_body", Skin.MINE.first) to prefs.getInt("skin_buttons", Skin.MINE.second)
+        set(v) = prefs.edit().putInt("skin_body", v.first).putInt("skin_buttons", v.second).apply()
+
+    /** The console body on both sides of the picture when sideways. */
+    var grips: Boolean
+        get() = prefs.getBoolean("grips", true)
+        set(v) = prefs.edit().putBoolean("grips", v).apply()
 
     fun getShader(system: ConsoleSystem): Int =
         prefs.getInt("shader_${system.id}", defaultShader(system))
