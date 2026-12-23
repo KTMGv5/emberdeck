@@ -62,6 +62,15 @@ nav a:hover{text-decoration:underline;text-underline-offset:4px}
 .steps li{counter-increment:s;display:grid;grid-template-columns:52px 1fr;gap:18px}
 .steps li::before{content:counter(s);font:26px/52px Dela,sans-serif;text-align:center;height:52px;border-radius:50%;background:var(--ember);color:var(--ink)}
 
+.looks p{margin-top:14px}
+.row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;margin-top:36px}
+.row .phone{border-width:5px;border-radius:16px}.row .phone img{border-radius:9px}
+figure{margin:0}figcaption{text-align:center;font-weight:700;margin-top:12px}
+.theme{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 44px;margin-top:64px}
+.theme p{margin-top:6px}
+.icons{list-style:none;margin:12px 0 0;padding:0;display:flex;gap:12px}
+.icons img{width:64px;border-radius:24%}
+
 .sys{background:var(--gold);color:var(--ink)}
 .sys ul{list-style:none;margin:30px 0 24px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 40px}
 .sys li{border-top:2px solid var(--ink);padding:14px 0 20px;display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
@@ -105,6 +114,8 @@ footer nav{margin:0;padding:0;color:var(--text)}
 .fan{height:min(112vw,560px)}
 .steps .phone{max-width:260px;margin:0 auto;order:2}
 .sys ul,.feat{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.row{grid-template-columns:repeat(6,168px);overflow-x:auto;margin-inline:calc(-1*max(5vw,20px));padding:2px max(5vw,20px) 14px}
+.theme{grid-template-columns:minmax(0,1fr)}
 .toy{max-width:420px;width:100%;margin:0 auto}
 }
 @media(max-width:520px){.feat{grid-template-columns:minmax(0,1fr)}nav .opt{display:none}.wide{border-width:5px;border-radius:16px}}
@@ -116,6 +127,7 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <nav aria-label="Main">
 <a class="brand" href="#top"><img src="web/icon.svg" alt="" width="40" height="40">Emberdeck</a>
 <a class="opt" href="#start">How it works</a>
+<a class="opt" href="#looks">Looks</a>
 <a class="opt" href="#systems">Systems</a>
 <a class="opt" href="#questions">Questions</a>
 <a href="https://github.com/KTMGv5/emberdeck">GitHub</a>
@@ -133,8 +145,8 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <div class="fan">
 <svg viewBox="0 0 900 700" preserveAspectRatio="none" aria-hidden="true"><path fill="#FFD35C" d="M0 700C-10 500 70 420 60 250 130 300 150 330 165 380 235 270 250 150 215 20 330 90 370 190 385 290 430 240 455 190 450 110 520 170 545 230 550 290 600 200 640 110 620 0 730 90 760 230 750 370 790 330 815 290 820 220 890 330 910 520 900 700Z"/></svg>
 <div class="phone"><img src="web/library.webp" width="600" height="1300" alt="The Emberdeck library with four games"></div>
-<div class="phone"><img src="web/thwaite.webp" width="600" height="1300" alt="Thwaite, an NES game, with cream and red buttons below it"></div>
-<div class="phone"><img src="web/ucity.webp" width="600" height="1300" alt="µCity, a city building game, with purple handheld buttons below it"></div>
+<div class="phone"><img src="web/thwaite.webp" width="600" height="1300" alt="Thwaite, an NES game, with glowing neon buttons below it"></div>
+<div class="phone"><img src="web/ucity.webp" width="600" height="1300" alt="µCity, a city building game, with a starry galaxy skin below it"></div>
 </div>
 </div>
 </header>
@@ -148,6 +160,31 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <li><div><h3>Copy in your games</h3><p class="soft">They are recognised by their content, so it doesn't matter what the files are called.</p></div></li>
 <li><div><h3>Tap one and play</h3><p class="soft">Box art is optional. Your saves are backed up to the same folder, ready for your next phone.</p></div></li>
 </ol>
+</div>
+</div></section>
+
+<section class="band looks" id="looks"><div class="in">
+<h2>Make it yours</h2>
+<p class="soft">Pick a skin for the buttons and body. There are eight, and one takes any colors you like. You can switch in the middle of a game.</p>
+<div class="row" tabindex="0" role="group" aria-label="Button skins">
+<figure><div class="phone"><img loading="lazy" src="web/ucity-clear.webp" width="600" height="1300" alt="µCity with a see-through purple body showing a circuit board"></div><figcaption>See-through</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/tobu-walnut.webp" width="600" height="1300" alt="Tobu Tobu Girl with a wooden body and cream buttons"></div><figcaption>Walnut</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/thwaite-carbon.webp" width="600" height="1300" alt="Thwaite with a carbon fibre body and orange edges"></div><figcaption>Carbon</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/ucity-gold.webp" width="600" height="1300" alt="µCity with a brushed gold body and black buttons"></div><figcaption>Gold</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/thwaite.webp" width="600" height="1300" alt="Thwaite with glowing blue and pink buttons"></div><figcaption>Neon</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/ucity.webp" width="600" height="1300" alt="µCity with a starry purple body"></div><figcaption>Galaxy</figcaption></figure>
+</div>
+<div class="theme">
+<div><h3>Six themes for the app</h3><p class="soft">Daylight is the light one. Pure black can save some battery on OLED screens.</p></div>
+<div><h3>Six app icons</h3><ul class="icons" aria-label="App icons: Ember, Blue flame, Gold, Neon, Pixels and Handheld"><li><img loading="lazy" src="web/icon-ember.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-ice.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-gold.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-neon.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-pixel.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-handheld.webp" width="144" height="144" alt=""></li></ul></div>
+</div>
+<div class="row" tabindex="0" role="group" aria-label="App themes">
+<figure><div class="phone"><img loading="lazy" src="web/library.webp" width="600" height="1300" alt="The library in the Ember theme"></div><figcaption>Ember</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/library-daylight.webp" width="600" height="1300" alt="The library in the Daylight theme"></div><figcaption>Daylight</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/library-tide.webp" width="600" height="1300" alt="The library in the Tide theme"></div><figcaption>Tide</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/library-arcade.webp" width="600" height="1300" alt="The library in the Arcade theme"></div><figcaption>Arcade</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/library-black.webp" width="600" height="1300" alt="The library in the Pure black theme"></div><figcaption>Pure black</figcaption></figure>
+<figure><div class="phone"><img loading="lazy" src="web/library-pocket.webp" width="600" height="1300" alt="The library in the Pocket theme"></div><figcaption>Pocket</figcaption></figure>
 </div>
 </div></section>
 
@@ -185,14 +222,14 @@ footer nav{margin:0;padding:0;color:var(--text)}
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="in">
-<img class="wide" loading="lazy" src="web/ucity-wide.webp" width="1400" height="646" alt="µCity played sideways, with the D-pad on the left and the A and B buttons on the right">
+<img class="wide" loading="lazy" src="web/ucity-wide.webp" width="1400" height="646" alt="µCity played sideways with the Gold skin: the console body fills both sides of the picture">
 <div class="feat">
 <div><h3>Save at any moment</h3><p>Four slots for each game, each with a picture of where you were.</p></div>
 <div><h3>Rewind and fast forward</h3><p>Take back a bad jump or skip a slow walk.</p></div>
 <div><h3>Cheat codes</h3><p>Switch them on from the menu while you play.</p></div>
 <div><h3>Play with a friend</h3><p>Link two phones over Wi-Fi or Bluetooth on some systems.</p></div>
 <div><h3>Earn achievements</h3><p>Sign in with a free RetroAchievements account if you want them.</p></div>
-<div><h3>Upright or sideways</h3><p>The buttons rearrange themselves and match each system.</p></div>
+<div><h3>Upright or sideways</h3><p>Turn your phone and the console body wraps around the picture.</p></div>
 </div>
 <div class="filters">
 <h2>Six ways to see your pixels</h2>

@@ -26,6 +26,7 @@ SUPPORTED SYSTEMS
 
 MADE FOR TOUCH
 • Buttons styled after each system, upright or sideways
+• Eight button skins, including one with your own colors
 • Roll your thumb on the D-pad to change direction without lifting it
 • Bluetooth controllers work too
 
@@ -34,6 +35,7 @@ PLAY YOUR WAY
 • Rewind and fast forward
 • Cheat codes
 • Screen filters, from sharp pixels to an old TV
+• Six themes and six app icons
 • Link play over Wi-Fi or Bluetooth for some systems
 • Optional achievements with a free RetroAchievements account
 • Optional box art
@@ -52,9 +54,9 @@ Emberdeck is independent and isn't affiliated with, endorsed by or sponsored by 
 | --- | --- |
 | App icon | `graphics/icon.png` |
 | Feature graphic | `graphics/feature.png` |
-| Phone screenshots, in this order | `graphics/1-play.png` to `graphics/7-sideways.png` |
+| Phone screenshots, in this order | `graphics/1-play.png` to `graphics/8-save.png` (eight is the most Google allows) |
 
-Only free games are shown, with their credits in the pictures: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick. Keep the credits if the pictures change.
+Only free games are shown, with their credits in the pictures: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick. Keep the credits if the pictures change. Don't use µCity Advance: its art is for non-commercial use only.
 
 ## Store settings
 

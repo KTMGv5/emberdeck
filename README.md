@@ -4,8 +4,8 @@ An Android app for playing your own classic console and handheld games, in one l
 
 <p>
 <img src="store/graphics/1-play.png" width="240" alt="A city building game with touch controls below it">
-<img src="store/graphics/2-library.png" width="240" alt="The library with four games">
-<img src="store/graphics/5-save.png" width="240" alt="The menu with save slots and screen filters">
+<img src="store/graphics/4-library.png" width="240" alt="The library with four games">
+<img src="store/graphics/2-skins.png" width="240" alt="Six button skins: See-through, Walnut, Neon, Gold, Carbon and Galaxy">
 </p>
 
 **No games or BIOS files are included.** Only use files you have the right to use.
