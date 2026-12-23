@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emberdeck: retro emulator for Android</title>
+<meta name="description" content="Emberdeck plays the classic console and handheld games you own on your Android phone. Free, open source, no ads and no tracking.">
+<meta name="theme-color" content="#FF8A2B">
+<meta property="og:title" content="Emberdeck">
+<meta property="og:description" content="Play your own classic console and handheld games on Android. Free, open source, no ads.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://ktmgv5.github.io/emberdeck/web/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="web/icon.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Dela;src:url(web/dela-gothic-one-latin-400-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Figtree;src:url(web/figtree-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Figtree;src:url(web/figtree-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{color-scheme:dark;--plum:#150C15;--plum2:#241724;--line:#4D3448;--ember:#FF8A2B;--gold:#FFD35C;--ink:#2B1006;--text:#FFF6EF;--soft:#C2ABB9}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--plum);color:var(--text);font:17px/1.6 Figtree,system-ui,sans-serif;overflow-x:clip}
+img{max-width:100%;height:auto;display:block}
+h1,h2{font-family:Dela,Figtree,system-ui,sans-serif;font-weight:400;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(34px,4.6vw,56px)}
+h2{font-size:clamp(28px,3.4vw,42px)}
+h3{margin:0;font-size:19px;line-height:1.3}
+p{margin:0;max-width:62ch}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+.band{padding:clamp(56px,7vw,104px) max(5vw,20px)}
+.in{max-width:1180px;margin:0 auto}
+.soft{color:var(--soft)}
+
+.hero{background:var(--ember);color:var(--ink);overflow:hidden;position:relative}
+.hero :focus-visible{outline-color:var(--ink)}
+nav{max-width:1180px;margin:0 auto;padding:18px 0;display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap}
+nav a{text-decoration:none;font-weight:700;padding:10px 0}
+nav a:hover{text-decoration:underline;text-underline-offset:4px}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:20px}
+.brand img{width:40px;border-radius:11px}
+.hero{padding:0 max(5vw,20px)}
+.first{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:32px;align-items:center;position:relative}
+.first .words{padding:32px 0 64px;display:grid;gap:22px;position:relative}
+.first p{font-size:19px;max-width:44ch}
+.buttons{display:flex;flex-wrap:wrap;gap:12px}
+.b{display:inline-block;padding:14px 24px;border-radius:999px;font-weight:700;text-decoration:none;background:var(--ink);color:var(--text)}
+.b:hover{background:#4a1f0e}
+.b.two{background:none;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+.b.two:hover{background:#2b100618}
+.fan{position:relative;height:clamp(440px,48vw,610px)}
+.fan svg{position:absolute;left:-6%;bottom:0;width:112%;height:98%}
+.phone{border:9px solid #1d1019;border-radius:24px;overflow:hidden;background:#1d1019;box-shadow:0 0 0 2px #0a0509}
+.phone img{border-radius:12px;width:100%}
+.fan .phone{position:absolute;width:min(46%,276px);left:50%;top:7%}
+.fan .phone:nth-of-type(1){transform:translateX(-112%) rotate(-11deg);top:17%}
+.fan .phone:nth-of-type(2){transform:translateX(12%) rotate(11deg);top:17%}
+.fan .phone:nth-of-type(3){transform:translateX(-50%)}
+
+.steps{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:center}
+.steps ol{list-style:none;counter-reset:s;margin:32px 0 0;padding:0;display:grid;gap:26px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:52px 1fr;gap:18px}
+.steps li::before{content:counter(s);font:26px/52px Dela,sans-serif;text-align:center;height:52px;border-radius:50%;background:var(--ember);color:var(--ink)}
+
+.sys{background:var(--gold);color:var(--ink)}
+.sys ul{list-style:none;margin:30px 0 24px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 40px}
+.sys li{border-top:2px solid var(--ink);padding:14px 0 20px;display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.sys b{font:clamp(20px,2.6vw,32px)/1.15 Dela,sans-serif}
+
+.try{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:clamp(32px,6vw,88px);align-items:center}
+.try .words{display:grid;gap:18px}
+.toy{background:linear-gradient(#7d5cc0,#53369a);border-radius:26px 26px 70px 26px;padding:22px 22px 30px;color:#fff}
+.toy canvas{display:block;width:100%;aspect-ratio:160/144;image-rendering:pixelated;border:14px solid #241a33;border-radius:12px;background:#150C15}
+.under{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:22px}
+#pad{width:158px;height:158px;flex:none;border:0;padding:0;border-radius:50%;background:#4a2f8c;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#pad svg{display:block;width:100%;pointer-events:none}
+#pad .arm{fill:#fff;opacity:.35}
+#pad[data-d=up] .up,#pad[data-d=down] .down,#pad[data-d=left] .left,#pad[data-d=right] .right{fill:var(--gold);opacity:1}
+#score{font:40px/1 Dela,sans-serif;display:block}
+
+.wide{border-radius:26px;border:9px solid #1d1019;box-shadow:0 0 0 2px var(--line);width:100%}
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:34px 44px;margin-top:44px}
+.feat p{color:var(--soft);margin-top:6px}
+.filters{display:grid;gap:22px;margin-top:64px}
+.filters img{width:100%;min-width:640px;border-radius:16px}.side{overflow-x:auto;border-radius:16px}
+
+.test{background:var(--ember);color:var(--ink)}
+.test .in{display:grid;gap:20px;justify-items:start}
+.test p{font-size:19px}
+.test :focus-visible{outline-color:var(--ink)}
+
+.faq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.9fr);gap:32px clamp(32px,6vw,88px)}
+details{border-top:1px solid var(--line)}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;padding:18px 0;font-weight:700;font-size:18px}
+summary:hover{color:var(--gold)}
+details p{padding:0 0 22px;color:var(--soft)}
+footer{background:#0d070d;color:var(--soft);font-size:15px;padding:44px max(5vw,20px)}
+footer .in{display:grid;gap:16px}
+footer p{max-width:88ch}
+footer nav{margin:0;padding:0;color:var(--text)}
+@media(max-width:820px){
+.first,.steps,.try,.faq{grid-template-columns:minmax(0,1fr)}
+.first{gap:0}.first .words{padding:20px 0 20px}
+.fan{height:min(112vw,560px)}
+.steps .phone{max-width:260px;margin:0 auto;order:2}
+.sys ul,.feat{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
+.toy{max-width:420px;width:100%;margin:0 auto}
+}
+@media(max-width:520px){.feat{grid-template-columns:minmax(0,1fr)}nav .opt{display:none}.wide{border-width:5px;border-radius:16px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="hero">
+<nav aria-label="Main">
+<a class="brand" href="#top"><img src="web/icon.svg" alt="" width="40" height="40">Emberdeck</a>
+<a class="opt" href="#start">How it works</a>
+<a class="opt" href="#systems">Systems</a>
+<a class="opt" href="#questions">Questions</a>
+<a href="https://github.com/KTMGv5/emberdeck">GitHub</a>
+</nav>
+<div class="first" id="top">
+<div class="words">
+<h1>Play the classic games you own on your Android phone</h1>
+<p>Emberdeck puts your NES to Wii games in one tidy library, with buttons made for each system. It's free, with no ads and no tracking.</p>
+<div class="buttons">
+<a class="b" href="#test">Become a tester</a>
+<a class="b two" href="https://github.com/KTMGv5/emberdeck">See the source</a>
+</div>
+<p style="font-size:16px">Coming to Google Play. No games are included.</p>
+</div>
+<div class="fan">
+<svg viewBox="0 0 900 700" preserveAspectRatio="none" aria-hidden="true"><path fill="#FFD35C" d="M0 700C-10 500 70 420 60 250 130 300 150 330 165 380 235 270 250 150 215 20 330 90 370 190 385 290 430 240 455 190 450 110 520 170 545 230 550 290 600 200 640 110 620 0 730 90 760 230 750 370 790 330 815 290 820 220 890 330 910 520 900 700Z"/></svg>
+<div class="phone"><img src="web/library.webp" width="600" height="1300" alt="The Emberdeck library with four games"></div>
+<div class="phone"><img src="web/thwaite.webp" width="600" height="1300" alt="Thwaite, an NES game, with cream and red buttons below it"></div>
+<div class="phone"><img src="web/ucity.webp" width="600" height="1300" alt="µCity, a city building game, with purple handheld buttons below it"></div>
+</div>
+</div>
+</header>
+<main>
+<section class="band" id="start"><div class="in steps">
+<div class="phone"><img loading="lazy" src="web/folder.webp" width="600" height="1300" alt="Setup screen showing a folder for each console"></div>
+<div>
+<h2>Copy your games over and they show up</h2>
+<ol>
+<li><div><h3>Choose a folder</h3><p class="soft">Emberdeck makes a place in it for each console.</p></div></li>
+<li><div><h3>Copy in your games</h3><p class="soft">They are recognised by their content, so it doesn't matter what the files are called.</p></div></li>
+<li><div><h3>Tap one and play</h3><p class="soft">Box art is optional. Your saves are backed up to the same folder, ready for your next phone.</p></div></li>
+</ol>
+</div>
+</div></section>
+
+<section class="band sys" id="systems"><div class="in">
+<h2>Nine systems, one app</h2>
+<ul>
+<li><b>NES</b><span>8-bit console</span></li>
+<li><b>SNES</b><span>16-bit console</span></li>
+<li><b>GB</b><span>handheld</span></li>
+<li><b>GBC</b><span>handheld</span></li>
+<li><b>GBA</b><span>handheld</span></li>
+<li><b>DS</b><span>two screens</span></li>
+<li><b>3DS</b><span>needs a fast phone</span></li>
+<li><b>GameCube</b><span>needs a fast phone</span></li>
+<li><b>Wii</b><span>needs a fast phone</span></li>
+</ul>
+<p>Works on Android 8 and newer.</p>
+</div></section>
+
+<section class="band"><div class="in try">
+<div class="words">
+<h2>Turn without lifting your thumb</h2>
+<p class="soft">On a real D-pad you roll your thumb from up to right and keep moving. Emberdeck's does the same. Hold this one and roll around it to catch the sparks.</p>
+<p class="soft">You can also click it and use the arrow keys. In the app, you can also use a Bluetooth controller.</p>
+</div>
+<div class="toy">
+<canvas id="game" width="160" height="144" role="img" aria-label="Small demo game: move the flame to catch sparks"></canvas>
+<div class="under">
+<button id="pad" type="button" aria-label="D-pad. Hold and roll, or use the arrow keys">
+<svg viewBox="0 0 160 160"><path fill="#17121d" d="M60 22a7 7 0 0 1 7-7h26a7 7 0 0 1 7 7v38h38a7 7 0 0 1 7 7v26a7 7 0 0 1-7 7h-38v38a7 7 0 0 1-7 7H67a7 7 0 0 1-7-7v-38H22a7 7 0 0 1-7-7V67a7 7 0 0 1 7-7h38Z"/><path fill="#352c40" d="M62 22a5 5 0 0 1 5-5h26a5 5 0 0 1 5 5v2H62ZM17 67a5 5 0 0 1 5-5h38v3H17ZM100 62h38a5 5 0 0 1 5 5H100Z"/><circle cx="80" cy="80" r="13" fill="#0f0b14"/><path class="arm up" d="M80 28 90 44H70Z"/><path class="arm down" d="M80 132 70 116h20Z"/><path class="arm left" d="M28 80 44 70v20Z"/><path class="arm right" d="M132 80 116 90V70Z"/></svg>
+</button>
+<div><span id="score">0</span>sparks caught</div>
+</div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+<img class="wide" loading="lazy" src="web/ucity-wide.webp" width="1400" height="646" alt="µCity played sideways, with the D-pad on the left and the A and B buttons on the right">
+<div class="feat">
+<div><h3>Save at any moment</h3><p>Four slots for each game, each with a picture of where you were.</p></div>
+<div><h3>Rewind and fast forward</h3><p>Take back a bad jump or skip a slow walk.</p></div>
+<div><h3>Cheat codes</h3><p>Switch them on from the menu while you play.</p></div>
+<div><h3>Play with a friend</h3><p>Link two phones over Wi-Fi or Bluetooth on some systems.</p></div>
+<div><h3>Earn achievements</h3><p>Sign in with a free RetroAchievements account if you want them.</p></div>
+<div><h3>Upright or sideways</h3><p>The buttons rearrange themselves and match each system.</p></div>
+</div>
+<div class="filters">
+<h2>Six ways to see your pixels</h2>
+<div class="side" tabindex="0" role="group" aria-label="Screen filters"><img loading="lazy" src="web/filters.webp" alt="The same game in six screen filters: Sharp, Smooth, Scanlines, CRT TV, Handheld LCD and Classic green"></div>
+</div>
+</div></section>
+
+<section class="band test" id="test"><div class="in">
+<h2>Help get it onto Google Play</h2>
+<p>Google asks new developers to test with at least 12 people for 14 days in a row. If you have an Android phone and some games of your own, you can be one of them.</p>
+<a class="b" href="mailto:emberdeckemu@gmail.com?subject=Emberdeck%20tester&amp;body=Hi%2C%20I%20would%20like%20to%20test%20Emberdeck.%0A%0AMy%20phone%3A%20%0AThe%20Google%20account%20I%20use%20on%20it%3A%20">Email to join the test</a>
+<p style="font-size:16px">Write to emberdeckemu@gmail.com with your phone model and the Google account you use on it. The address is only used to invite you.</p>
+</div></section>
+
+<section class="band" id="questions"><div class="in faq">
+<h2>Questions</h2>
+<div>
+<details open><summary>Does it come with games?</summary><p>No. Emberdeck includes no games or BIOS files, and we can't help you find any. Only use files you have the right to use.</p></details>
+<details><summary>What does it cost?</summary><p>Nothing. It has no ads and nothing to buy.</p></details>
+<details><summary>What does it know about me?</summary><p>We receive nothing from the app. Box art and achievements use other websites, and only if you turn them on. The <a href="privacy.html">privacy policy</a> lists what they get.</p></details>
+<details><summary>Will it run on my phone?</summary><p>It needs Android 8 or newer. The older systems run on most phones. 3DS, GameCube and Wii games need a fast one.</p></details>
+<details><summary>Is there an iPhone version?</summary><p>No, Emberdeck is only for Android.</p></details>
+<details><summary>Can I see the code?</summary><p>Yes. Emberdeck is free software under the GNU GPL v3, and it builds on open source emulators such as Dolphin, mGBA, SameBoy, melonDS and Azahar. The <a href="https://github.com/KTMGv5/emberdeck">GitHub page</a> has the code and the full list of credits.</p></details>
+</div>
+</div></section>
+</main>
+<footer><div class="in">
+<nav aria-label="Footer"><a href="privacy.html">Privacy policy</a><a href="https://github.com/KTMGv5/emberdeck">GitHub</a><a href="mailto:emberdeckemu@gmail.com">emberdeckemu@gmail.com</a></nav>
+<p>Emberdeck is independent. It isn't affiliated with, endorsed by or sponsored by Nintendo or any other console maker. Console names are only used to say which games work, and belong to their owners.</p>
+<p>The games in the pictures are free: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), and Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick.</p>
+</div></footer>
+<script>
+{
+const cv=document.getElementById('game'),c=cv.getContext('2d'),pad=document.getElementById('pad'),out=document.getElementById('score');
+const flame=['......r.....','.....rr.....','.....rro....','..r.rroo.r..','..rrroooorr.','.rrooooooor.','.rooooyooor.','.roooyyyoor.','.rooyyyyoor.','.rooywywoor.','..rooyyyor..','...rrrrrr...'];
+const tint={r:'#F0353B',o:'#FF8A2B',y:'#FFD35C',w:'#2B1006'};
+const go={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+let x=72,y=100,dir='',score=0,last=0,busy=0,spark={x:112,y:44};
+const place=()=>{let s;do s={x:12+Math.floor(Math.random()*130),y:12+Math.floor(Math.random()*114)};while(Math.hypot(s.x-x-6,s.y-y-6)<45);spark=s};
+const draw=()=>{
+ for(let i=0;i<10;i++)for(let j=0;j<9;j++){c.fillStyle=(i+j)%2?'#2b1a35':'#241530';c.fillRect(i*16,j*16,16,16)}
+ c.fillStyle='#FFD35C';c.fillRect(spark.x-1,spark.y-4,2,8);c.fillRect(spark.x-4,spark.y-1,8,2);c.fillStyle='#fff';c.fillRect(spark.x-1,spark.y-1,2,2);
+ const px=Math.round(x),py=Math.round(y);
+ flame.forEach((r,j)=>[...r].forEach((k,i)=>{if(tint[k]){c.fillStyle=tint[k];c.fillRect(px+i,py+j,1,1)}}));
+};
+const step=t=>{
+ const dt=Math.min(50,t-last)/1000;last=t;
+ if(dir){const [dx,dy]=go[dir];x=Math.max(0,Math.min(148,x+dx*78*dt));y=Math.max(0,Math.min(132,y+dy*78*dt));
+  if(Math.hypot(spark.x-x-6,spark.y-y-6)<10){out.textContent=++score;place()}}
+ draw();
+ if(dir)requestAnimationFrame(step);else busy=0;
+};
+const turn=d=>{dir=d;pad.dataset.d=d;if(d&&!busy){busy=1;last=performance.now();requestAnimationFrame(step)}};
+const aim=e=>{const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2;
+ if(Math.hypot(dx,dy)<9)return;turn(Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up'))};
+let held=false;
+pad.addEventListener('pointerdown',e=>{held=true;pad.setPointerCapture(e.pointerId);aim(e)});
+pad.addEventListener('pointermove',e=>{if(held)aim(e)});
+for(const n of ['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(n,()=>{held=false;turn('')});
+pad.addEventListener('contextmenu',e=>e.preventDefault());
+// the arrow keys only steer while the D-pad has focus, so they still scroll the page
+const keys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'},down=[];
+pad.addEventListener('keydown',e=>{const d=keys[e.key];if(!d)return;e.preventDefault();if(!down.includes(d))down.push(d);turn(d)});
+pad.addEventListener('keyup',e=>{const i=down.indexOf(keys[e.key]);if(i>=0){down.splice(i,1);turn(down.at(-1)||'')}});
+pad.addEventListener('blur',()=>{down.length=0;turn('')});
+draw();
+}
+</script>
+</body>
+</html>

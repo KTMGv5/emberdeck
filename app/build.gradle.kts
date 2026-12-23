@@ -95,6 +95,8 @@ android {
 
     // Cores built by cores/build.sh. Any that are missing can be downloaded in the full version instead.
     sourceSets["main"].jniLibs.srcDir("../cores/out")
+    // docs also holds the website: only the privacy policy belongs in the app
+    androidResources.ignoreAssetsPatterns += listOf("!index.html", "!web", "!CNAME")
     sourceSets["main"].assets.srcDirs("../cores/assets", "../docs") // docs: the privacy policy, also on the website
 
     packaging {
