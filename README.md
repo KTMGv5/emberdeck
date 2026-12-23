@@ -24,6 +24,12 @@ An Android app for playing your own classic console and handheld games, in one l
 
 It needs Android 8 or newer. 3DS, GameCube and Wii games need a fast phone.
 
+## Download
+
+Get the beta from the [releases page](https://github.com/KTMGv5/emberdeck/releases). Open the APK on your phone and allow your browser to install apps when Android asks. New versions have to be downloaded by hand.
+
+It is the Google Play version below, so it fits next to a full version you build yourself.
+
 ## Building
 
 You need Linux, JDK 17 or newer, Python 3, and the Android SDK with platform 36, CMake 3.22.1 and NDK 27.2.12479018. Put the SDK's location in `local.properties`:

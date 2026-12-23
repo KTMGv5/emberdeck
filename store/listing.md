@@ -98,4 +98,5 @@ These are suggestions. Read each question as it is worded in the console, since 
 1. The source code has to be public, or offered to everyone who gets the app: Dolphin, bsnes, melonDS DS, Azahar and others are under the GNU GPL. This already applies to a closed test.
 2. The app ID is `com.emberdeck.app`. It can never change after the first upload. The full version has its own, `com.emberdeck.emu`, so both fit on one phone.
 3. New personal developer accounts need a closed test first: at least 12 testers, opted in for 14 days in a row.
-4. `./dev release` makes the file to upload: `app/build/outputs/bundle/playRelease/app-play-release.aab`. Every later upload needs a higher `versionCode` in `app/build.gradle.kts`.
+4. When setting up the app, choose to use our own app signing key (`~/Emberdeck-Release-Key`), not one made by Google. Otherwise people with the GitHub beta have to uninstall it first.
+5. `./dev release` makes the file to upload: `app/build/outputs/bundle/playRelease/app-play-release.aab`. The GitHub beta already used `versionCode` 1, so start at 2. Every later upload needs a higher `versionCode` in `app/build.gradle.kts`.

@@ -35,8 +35,12 @@ native_test() {
 }
 case "${1:-help}" in
   build)   gradle_q ":app:assemble${FLAVOR^}Debug" ;;
+  sources) # the source of the cores in the Google Play version, to attach to a release
+           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --sort=name -cf - cores/versions.txt cores/build.sh cores/patches cores/include \
+             cores/src/{sameboy,mgba,gpsp,melondsds,melonds,azahar,dolphin,nestopia,fceumm,bsnes} cores/build/melondsds-arm64-v8a/_deps/*-src |
+             zstd -T8 -12 -q -f -o app/build/beta/emberdeck-core-sources.tar.zst && ls -1 app/build/beta/*.zst ;;
   release) [ -f "$HOME/Emberdeck-Release-Key/key.properties" ] || { echo "the release key is missing: ~/Emberdeck-Release-Key"; exit 1; }
-           gradle_q :app:bundlePlayRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/full/release/*.apk ;;
+           gradle_q :app:bundlePlayRelease :app:assemblePlayRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/{play,full}/release/*.apk ;;
   test)    native_test && gradle_q :app:testFullDebugUnitTest :app:testPlayDebugUnitTest ;;
   install) s=$(serial) || exit 1; "$ADB" -s "$s" install -r "app/build/outputs/apk/$FLAVOR/debug/app-$FLAVOR-debug.apk" 2>&1 | tail -1 ;;
   run)     s=$(serial) || exit 1; "$ADB" -s "$s" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 2>&1 | tail -1 ;;
