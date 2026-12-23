@@ -1,0 +1,89 @@
+# Emberdeck
+
+An Android app for playing your own classic console and handheld games, in one library.
+
+<p>
+<img src="store/graphics/1-play.png" width="240" alt="A city building game with touch controls below it">
+<img src="store/graphics/2-library.png" width="240" alt="The library with four games">
+<img src="store/graphics/5-save.png" width="240" alt="The menu with save slots and screen filters">
+</p>
+
+**No games or BIOS files are included.** Only use files you have the right to use.
+
+## What it does
+
+- Plays NES, SNES, GB, GBC, GBA, DS, 3DS, GameCube and Wii games
+- Finds games in a folder you choose and recognises them by their content, whatever the files are called
+- Touch controls for each system, upright and sideways, and support for controllers
+- Save states, rewind, fast forward, cheats and screen filters
+- Backs up saves to your games folder
+- Optional box art and [RetroAchievements](https://retroachievements.org)
+- Link play over Wi-Fi or Bluetooth for some systems
+- No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
+
+It needs Android 8 or newer. 3DS, GameCube and Wii games need a fast phone.
+
+## Building
+
+You need Linux, JDK 17 or newer, Python 3, and the Android SDK with platform 36, CMake 3.22.1 and NDK 27.2.12479018. Put the SDK's location in `local.properties`:
+
+```
+sdk.dir=/home/you/Android/Sdk
+```
+
+Then build the emulator cores and the app:
+
+```
+cores/build.sh fetch            # the sources, several GB
+cores/build.sh cheats           # cheat codes and the list of known games
+cores/build.sh all arm64-v8a    # for phones; x86_64 is for the Android emulator
+./dev build
+```
+
+The app is then in `app/build/outputs/apk/full/debug`. You can leave out the cores: the full version can also download them.
+
+There are two versions:
+
+| Version | Build | Cores |
+| --- | --- | --- |
+| Full | `./dev build` | all, and can download or import others |
+| Google Play | `FLAVOR=play ./dev build` | all but Snes9x and Gambatte |
+
+`./dev` lists the other commands, such as `./dev test`.
+
+## How it is made
+
+- `app/src/main/java`: the app, in Kotlin
+- `app/src/main/cpp`: runs the cores through the [libretro](https://www.libretro.com) interface, with OpenGL ES
+- `cores`: exact versions of the cores, our changes to them, and the build script
+- `store`: texts and pictures for Google Play
+
+## Licence
+
+Emberdeck's own code is free software under the [GNU General Public License v3](LICENSE), without any warranty.
+
+It builds on the work of others, which keeps its own licence. The exact versions are in [`cores/versions.txt`](cores/versions.txt) and our changes in [`cores/patches`](cores/patches).
+
+| Part | For | Licence |
+| --- | --- | --- |
+| [Nestopia UE](https://github.com/libretro/nestopia) | NES | GPL v2 or later |
+| [FCEUmm](https://github.com/libretro/libretro-fceumm) | NES | GPL v2 or later |
+| [bsnes](https://github.com/libretro/bsnes-libretro) | SNES | GPL v3 |
+| [Snes9x](https://github.com/libretro/snes9x) | SNES | its own, for non-commercial use only |
+| [SameBoy](https://github.com/libretro/SameBoy) | GB, GBC | MIT |
+| [Gambatte](https://github.com/libretro/gambatte-libretro) | GB, GBC | GPL v2 |
+| [mGBA](https://github.com/libretro/mgba) | GB, GBC, GBA | MPL 2.0 |
+| [gpSP](https://github.com/libretro/gpsp) | GBA | GPL v2 or later |
+| [melonDS DS](https://github.com/JesseTG/melonds-ds) | DS | GPL v3 |
+| [Azahar](https://github.com/azahar-emu/azahar) | 3DS | GPL v3 or later |
+| [Dolphin](https://github.com/libretro/dolphin) | GameCube, Wii | GPL v2 or later |
+| [rcheevos](https://github.com/RetroAchievements/rcheevos) | achievements | MIT |
+| [libretro database](https://github.com/libretro/libretro-database) | cheat codes, game names | CC BY-SA 4.0 |
+
+The full version can't be sold or used to make money, because Snes9x forbids it. The Google Play version leaves out Snes9x, and also Gambatte, which is under the GPL v2 only.
+
+The games in the pictures are free: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), and Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick.
+
+## Not affiliated
+
+Emberdeck is independent. It isn't affiliated with, endorsed by or sponsored by Nintendo or any other console maker, nor by the projects above. Console names are only used to say which games work, and belong to their owners.

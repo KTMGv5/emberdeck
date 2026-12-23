@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Lets tests use a server on the PC -->
+    <application android:usesCleartextTraffic="true">
+        <!-- ./dev controls <system> [wii controller]: looks at a touch layout without a game -->
+        <activity
+            android:name=".debug.ControlsPreviewActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Emberdeck.Fullscreen" />
+    </application>
+</manifest>

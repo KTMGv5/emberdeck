@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. The key to the player's RetroAchievements account stays on the phone. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="achievements.xml" />
+</full-backup-content>

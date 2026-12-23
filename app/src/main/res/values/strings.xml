@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Emberdeck</string>
+    <string name="empty_library_hint">Tap Add games to pick a folder for your games.\nEach console gets its own folder inside.</string>
+    <string name="about_text">Emberdeck is an independent emulator frontend. It is not affiliated with, endorsed by or sponsored by Nintendo or any other console maker. Console names are used only to say which game files are supported, and belong to their owners.\n\nNo games or BIOS files are included. Only use files you have the right to use.\n\nEmberdeck is free software under the GNU GPL v3, without any warranty. Its source code: github.com/KTMGv5/emberdeck\n\nEmulator cores are separate open-source projects:\n• SameBoy – MIT License, © 2015-2026 Lior Halphon\n• mGBA – Mozilla Public License 2.0, © Jeffrey Pfau\n• gpSP, Nestopia UE, FCEUmm – GNU GPL v2\n• Dolphin – GNU GPL v2 or later\n• bsnes, melonDS DS, Azahar – GNU GPL v3\n\nAchievements: rcheevos – MIT License, © 2018 RetroAchievements.org. Emberdeck isn\'t made or approved by RetroAchievements.\nCheat codes and game names come from the libretro database, CC BY-SA 4.0.</string>
+</resources>

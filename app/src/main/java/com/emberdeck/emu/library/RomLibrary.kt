@@ -1,0 +1,315 @@
+package com.emberdeck.emu.library
+
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import com.emberdeck.emu.model.ConsoleSystem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+data class RomEntry(
+    val id: String,
+    val title: String,
+    val fileName: String,
+    val path: String,
+    val system: ConsoleSystem,
+    val sizeBytes: Long,
+    val addedAt: Long,
+    val favorite: Boolean = false,
+    val lastPlayedAt: Long = 0L,
+    val playSeconds: Long = 0L,
+    /** Where a game in the player's own folder really is. Null for games imported into the app. */
+    val address: String? = null,
+    /** Not in the games folder at the moment. Kept, so that its playtime is there when it returns. */
+    val missing: Boolean = false,
+    /** Taken out of the library by the player, though the file is still in the folder. */
+    val hidden: Boolean = false,
+    /** What the game is by its content, like "Super Mario Bros. 3 (USA) (Rev 1)". */
+    val official: String? = null,
+    /** The list of games it was last looked up in, so that it's only done once. */
+    val checked: String? = null,
+    /** The player's own name for it. */
+    val customName: String? = null,
+    /** What to show. Not saved, see [RomLibrary.getAllRoms]. */
+    val label: String = title
+) {
+    /** For finding box art and cheats. The file's own name can be anything. */
+    val matchName get() = official ?: customName ?: title
+}
+
+fun formatPlayTime(seconds: Long): String = when {
+    seconds < 60 -> "<1m"
+    seconds < 3600 -> "${seconds / 60}m"
+    else -> "${seconds / 3600}h ${seconds % 3600 / 60}m"
+}
+
+class RomLibrary(private val context: Context) {
+
+    private val libraryFile: File get() = File(context.filesDir, "library.json")
+    private val romsRoot: File get() = File(context.filesDir, "roms").apply { mkdirs() }
+
+    fun screenshotFile(id: String): File = File(context.filesDir, "screenshots/$id.png")
+
+    fun setFavorite(id: String, favorite: Boolean) = update(id) { it.copy(favorite = favorite) }
+
+    fun recordSession(id: String, seconds: Long) = update(id) {
+        it.copy(lastPlayedAt = System.currentTimeMillis(), playSeconds = it.playSeconds + seconds)
+    }
+
+    private fun update(id: String, change: (RomEntry) -> RomEntry) = synchronized(LOCK) {
+        val all = readAll()
+        if (all.any { it.id == id }) saveAll(all.map { if (it.id == id) change(it) else it })
+    }
+
+    fun getAllRoms(): List<RomEntry> {
+        val games = readAll().filterNot { it.missing || it.hidden }
+            .map { it.copy(label = it.customName ?: it.official?.let(GameNames::spoken) ?: it.title) }
+        val names = games.groupingBy { it.system to it.label }.eachCount()
+        // Several versions of one game need their full names
+        return games.map { if (it.customName == null && it.official != null && names[it.system to it.label]!! > 1) it.copy(label = it.official) else it }
+    }
+
+    /** Null or nothing goes back to the automatic name. */
+    fun rename(id: String, name: String?) = update(id) { it.copy(customName = name?.trim()?.ifEmpty { null }) }
+
+    /**
+     * Looks at the content of games that are new, to find out what they are. Files keep their names,
+     * as saves are named after them. Returns the games that have got a name.
+     */
+    suspend fun identify(): List<RomEntry> = withContext(Dispatchers.IO) {
+        val version = runCatching { context.assets.open("games/version.txt").use { it.readBytes().decodeToString() } }.getOrNull() ?: return@withContext emptyList()
+        val found = mutableListOf<RomEntry>()
+        for (game in readAll().filter { !it.missing && it.checked != version }) {
+            val result = runCatching {
+                open(game).use { file ->
+                    context.assets.open("games/${game.system.id}.txt").bufferedReader().useLines { GameId.identify(game.system, game.fileName, file.channel, it) }
+                }
+            }
+            if (result.isFailure) continue // the file can't be read right now
+            val name = result.getOrNull()
+            update(game.id) { if (it.path == game.path && it.sizeBytes == game.sizeBytes) it.copy(official = name, checked = version) else it }
+            if (name != null && name != game.official) found += game.copy(official = name)
+        }
+        found
+    }
+
+    private fun open(game: RomEntry) = game.address?.let { open(Uri.parse(it)) } ?: FileInputStream(File(game.path))
+
+    private fun open(uri: Uri): FileInputStream = ParcelFileDescriptor.AutoCloseInputStream(
+        context.contentResolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException(uri.toString())
+    )
+
+    /** Files like "game.bin" get the type their content has, others stay as they are. */
+    private fun withType(file: FoundFile): FoundFile {
+        if (GameSorter.systemOf(file) != null || !GameSorter.saysNothing(file.name) || file.sizeBytes < 1024) return file
+        val type = types.getOrPut(file.address + file.sizeBytes) {
+            runCatching { open(Uri.parse(file.address)).use { GameId.systemOf(it.channel) } }.getOrNull()?.second.orEmpty()
+        }
+        return if (type.isEmpty()) file else file.copy(name = GameSorter.typed(file.name, type))
+    }
+
+    fun find(id: String): RomEntry? = readAll().firstOrNull { it.id == id }
+
+    fun hide(id: String) = update(id) { it.copy(hidden = true) }
+
+    /** Returns how many came back. */
+    fun unhideAll(): Int = synchronized(LOCK) {
+        val all = readAll()
+        saveAll(all.map { it.copy(hidden = false) })
+        all.count { it.hidden && !it.missing }
+    }
+
+    suspend fun scan(folder: GameFolder): Result<ScanResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val files = folder.list().map(::withType)
+            synchronized(LOCK) {
+                val before = readAll()
+                val after = GameSorter.merge(before, files, System.currentTimeMillis()) { UUID.randomUUID().toString() }
+                if (after != before) saveAll(after)
+                val had = before.filterNot { it.missing }.map { it.id }.toSet()
+                val linked = after.filter { it.address != null && !it.missing }
+                ScanResult(linked.count { it.id !in had }, files.count { GameSorter.systemOf(it) != null }, files.count { GameSorter.isArchive(it.name) })
+            }
+        }
+    }
+
+    private fun readAll(): List<RomEntry> {
+        if (!libraryFile.exists()) return emptyList()
+        return try {
+            parse(libraryFile.readText()).filter { it.address != null || File(it.path).exists() }
+                .sortedByDescending { maxOf(it.addedAt, it.lastPlayedAt) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun export(): String = synchronized(LOCK) { format(readAll()) }
+
+    /** Takes over playtime and favorites. Returns which id each game of the backup has now. */
+    fun restore(backup: String): Map<String, String> = synchronized(LOCK) {
+        val (games, ids) = GameSorter.restore(readAll(), parse(backup))
+        saveAll(games)
+        ids
+    }
+
+    private fun parse(text: String): List<RomEntry> {
+        val arr = JSONArray(text)
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val sys = ConsoleSystem.fromId(o.optString("system")) ?: continue
+                val path = o.optString("path")
+                val address = o.optString("address").ifEmpty { null }
+                add(
+                    RomEntry(
+                        id = o.optString("id"),
+                        title = o.optString("title"),
+                        fileName = o.optString("fileName"),
+                        path = path,
+                        system = sys,
+                        sizeBytes = o.optLong("sizeBytes"),
+                        addedAt = o.optLong("addedAt"),
+                        favorite = o.optBoolean("favorite"),
+                        lastPlayedAt = o.optLong("lastPlayedAt"),
+                        playSeconds = o.optLong("playSeconds"),
+                        address = address,
+                        missing = o.optBoolean("missing"),
+                        hidden = o.optBoolean("hidden"),
+                        official = o.optString("official").ifEmpty { null },
+                        checked = o.optString("checked").ifEmpty { null },
+                        customName = o.optString("customName").ifEmpty { null }
+                    )
+                )
+            }
+        }
+    }
+
+    fun getRomsForSystem(system: ConsoleSystem?): List<RomEntry> {
+        val all = getAllRoms()
+        return if (system == null) all else all.filter { it.system == system }
+    }
+
+    suspend fun importRom(
+        uri: Uri,
+        forcedSystem: ConsoleSystem? = null
+    ): Result<RomEntry> = withContext(Dispatchers.IO) {
+        try {
+            val givenName = queryFileName(uri) ?: "game_${System.currentTimeMillis()}.bin"
+            val content = if (ConsoleSystem.detectFromFileName(givenName) != null) null
+                else runCatching { open(uri).use { GameId.systemOf(it.channel) } }.getOrNull()
+            val fileName = if (content == null) givenName else GameSorter.typed(givenName, content.second)
+            val system = content?.first ?: forcedSystem ?: ConsoleSystem.detectFromFileName(fileName)
+                ?: return@withContext Result.failure(
+                    IllegalArgumentException(if (GameSorter.isArchive(fileName)) "'$fileName' needs to be unpacked first." else "'$fileName' doesn't look like a game Emberdeck can play.")
+                )
+
+            val sysDir = File(romsRoot, system.id).apply { mkdirs() }
+            val safeName = GameSorter.safeName(fileName)
+            val dest = File(sysDir, safeName)
+
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { out -> input.copyTo(out) }
+            } ?: return@withContext Result.failure(IllegalStateException("Unable to read selected ROM"))
+
+            val fresh = RomEntry(
+                id = UUID.randomUUID().toString(),
+                title = safeName.substringBeforeLast('.'),
+                fileName = safeName,
+                path = dest.absolutePath,
+                system = system,
+                sizeBytes = dest.length(),
+                addedAt = System.currentTimeMillis()
+            )
+
+            val entry = synchronized(LOCK) {
+                val all = readAll()
+                // Re-importing a game keeps its favorite flag, playtime and screenshot
+                val known = all.firstOrNull { it.path == fresh.path }
+                    ?: all.firstOrNull { it.missing && it.system == system && it.fileName == safeName }
+                val merged = known?.copy(
+                    path = fresh.path, address = null, missing = false, sizeBytes = fresh.sizeBytes, addedAt = fresh.addedAt,
+                    official = null, checked = null
+                ) ?: fresh
+                saveAll(all.filterNot { it.path == fresh.path || it.id == merged.id } + merged)
+                merged
+            }
+            Result.success(entry)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** For imported games only. Files in the player's own folder are never touched, see [hide]. */
+    fun deleteRom(entry: RomEntry) {
+        require(entry.address == null)
+        try {
+            File(entry.path).delete()
+        } catch (_: Exception) {
+        }
+        screenshotFile(entry.id).delete()
+        synchronized(LOCK) {
+            saveAll(readAll().filterNot { it.id == entry.id })
+        }
+    }
+
+    private fun format(entries: List<RomEntry>): String {
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("title", e.title)
+                    put("fileName", e.fileName)
+                    put("path", e.path)
+                    put("system", e.system.id)
+                    put("sizeBytes", e.sizeBytes)
+                    put("addedAt", e.addedAt)
+                    put("favorite", e.favorite)
+                    put("lastPlayedAt", e.lastPlayedAt)
+                    put("playSeconds", e.playSeconds)
+                    e.address?.let { put("address", it) }
+                    if (e.missing) put("missing", true)
+                    if (e.hidden) put("hidden", true)
+                    e.official?.let { put("official", it) }
+                    e.checked?.let { put("checked", it) }
+                    e.customName?.let { put("customName", it) }
+                }
+            )
+        }
+        return arr.toString(2)
+    }
+
+    private fun saveAll(entries: List<RomEntry>) {
+        // Replace atomically: a half-written file would read back as an empty library
+        val tmp = File(libraryFile.path + ".tmp")
+        tmp.writeText(format(entries))
+        check(tmp.renameTo(libraryFile)) { "Could not save library" }
+    }
+
+    private companion object {
+        val LOCK = Any()
+        val types = ConcurrentHashMap<String, String>()
+    }
+
+    fun queryFileName(uri: Uri): String? {
+        if (uri.scheme == "content") {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) return cursor.getString(idx)
+                    }
+                }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')
+    }
+}

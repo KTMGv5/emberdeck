@@ -1,0 +1,225 @@
+diff --git a/externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp b/externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+index bbdf925..82682d7 100644
+--- a/externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/externals/dynarmic/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -306,7 +306,7 @@ void A32AddressSpace::EmitPrelude() {
+ 
+     prelude_info.return_to_dispatcher = code.xptr<void*>();
+     {
+-        oaknut::Label l_this, l_addr;
++        oaknut::Label l_this, l_addr, l_fast_entries, slow;
+ 
+         code.LDAR(Wscratch0, Xhalt);
+         code.CBNZ(Wscratch0, return_from_run_code);
+@@ -316,6 +316,19 @@ void A32AddressSpace::EmitPrelude() {
+             code.B(LE, return_from_run_code);
+         }
+ 
++        // Same descriptor as A32JitState::GetLocationDescriptor, same place as FastEntryFor
++        code.LDR(W0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
++        code.LDR(W1, Xstate, offsetof(A32JitState, upper_location_descriptor));
++        code.ORR(X0, X0, X1, LSL, 32);
++        code.UBFX(X2, X0, 1, fast_entry_bits);
++        code.LDR(X3, l_fast_entries);
++        code.ADD(X3, X3, X2, LSL, 4);
++        code.LDP(X4, X5, X3);
++        code.CMP(X4, X0);
++        code.B(NE, slow);
++        code.BR(X5);
++
++        code.l(slow);
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
+         code.LDR(Xscratch0, l_addr);
+@@ -331,6 +344,9 @@ void A32AddressSpace::EmitPrelude() {
+         code.dx(mcl::bit_cast<u64>(this));
+         code.l(l_addr);
+         code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
++        code.l(l_fast_entries);
++        static_assert(sizeof(FastEntry) == 16);
++        code.dx(mcl::bit_cast<u64>(fast_entries.data()));
+     }
+ 
+     prelude_info.return_from_run_code = code.xptr<void*>();
+diff --git a/externals/dynarmic/src/dynarmic/backend/arm64/address_space.cpp b/externals/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+index 2c7ae77..0275042 100644
+--- a/externals/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
++++ b/externals/dynarmic/src/dynarmic/backend/arm64/address_space.cpp
+@@ -62,6 +62,7 @@ CodePtr AddressSpace::ReverseGetEntryPoint(CodePtr host_pc) {
+ 
+ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+     if (CodePtr block_entry = Get(descriptor)) {
++        FastEntryFor(descriptor) = {descriptor.Value(), block_entry};
+         return block_entry;
+     }
+ 
+@@ -84,6 +85,9 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+         RelinkForDescriptor(descriptor, nullptr);
+ 
+         block_entries.erase(iter);
++        if (FastEntry& fast = FastEntryFor(descriptor); fast.descriptor == descriptor.Value()) {
++            fast = {};
++        }
+     }
+ 
+     ProtectCodeMemory();
+@@ -91,6 +95,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+ 
+ void AddressSpace::ClearCache() {
+     block_entries.clear();
++    fast_entries.fill({});
+     reverse_block_entries.clear();
+     block_infos.clear();
+     block_references.clear();
+diff --git a/externals/dynarmic/src/dynarmic/backend/arm64/address_space.h b/externals/dynarmic/src/dynarmic/backend/arm64/address_space.h
+index 835566b..af35b34 100644
+--- a/externals/dynarmic/src/dynarmic/backend/arm64/address_space.h
++++ b/externals/dynarmic/src/dynarmic/backend/arm64/address_space.h
+@@ -5,6 +5,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <map>
+ #include <optional>
+ 
+@@ -76,6 +77,17 @@ protected:
+     // A IR::LocationDescriptor will have one current CodePtr.
+     // However, there can be multiple other CodePtrs which are older, previously invalidated blocks.
+     tsl::robin_map<IR::LocationDescriptor, CodePtr> block_entries;
++
++    // Emberdeck: the dispatcher looks here before calling GetOrEmit. Only ever holds what block_entries does.
++    struct FastEntry {
++        u64 descriptor = ~u64(0);
++        CodePtr entry_point = nullptr;
++    };
++    static constexpr size_t fast_entry_bits = 13;
++    std::array<FastEntry, size_t(1) << fast_entry_bits> fast_entries{};
++    FastEntry& FastEntryFor(IR::LocationDescriptor descriptor) {
++        return fast_entries[(descriptor.Value() >> 1) & (fast_entries.size() - 1)];
++    }
+     std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
+     tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
+     tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>> block_references;
+diff --git a/externals/dynarmic/src/dynarmic/common/spin_lock.h b/externals/dynarmic/src/dynarmic/common/spin_lock.h
+index f653704..f2a8e10 100644
+--- a/externals/dynarmic/src/dynarmic/common/spin_lock.h
++++ b/externals/dynarmic/src/dynarmic/common/spin_lock.h
+@@ -8,8 +8,9 @@
+ namespace Dynarmic {
+ 
+ struct SpinLock {
+-    void Lock();
+-    void Unlock();
++    // Emberdeck: the 3DS CPU cores take turns on one thread, so there is nobody to lock out
++    void Lock() {}
++    void Unlock() {}
+ 
+     volatile int storage = 0;
+ };
+diff --git a/externals/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp b/externals/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+index ccf807e..2612eff 100644
+--- a/externals/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
++++ b/externals/dynarmic/src/dynarmic/common/spin_lock_arm64.cpp
+@@ -35,52 +35,4 @@ void EmitSpinLockUnlock(oaknut::CodeGenerator& code, oaknut::XReg ptr) {
+     code.STLR(WZR, ptr);
+ }
+ 
+-namespace {
+-
+-struct SpinLockImpl {
+-    SpinLockImpl();
+-
+-    void Initialize();
+-
+-    oaknut::CodeBlock mem;
+-    oaknut::CodeGenerator code;
+-
+-    void (*lock)(volatile int*);
+-    void (*unlock)(volatile int*);
+-};
+-
+-std::once_flag flag;
+-SpinLockImpl impl;
+-
+-SpinLockImpl::SpinLockImpl()
+-        : mem{4096}
+-        , code{mem.ptr(), mem.ptr()} {}
+-
+-void SpinLockImpl::Initialize() {
+-    mem.unprotect();
+-
+-    lock = code.xptr<void (*)(volatile int*)>();
+-    EmitSpinLockLock(code, X0);
+-    code.RET();
+-
+-    unlock = code.xptr<void (*)(volatile int*)>();
+-    EmitSpinLockUnlock(code, X0);
+-    code.RET();
+-
+-    mem.protect();
+-    mem.invalidate_all();
+-}
+-
+-}  // namespace
+-
+-void SpinLock::Lock() {
+-    std::call_once(flag, &SpinLockImpl::Initialize, impl);
+-    impl.lock(&storage);
+-}
+-
+-void SpinLock::Unlock() {
+-    std::call_once(flag, &SpinLockImpl::Initialize, impl);
+-    impl.unlock(&storage);
+-}
+-
+ }  // namespace Dynarmic
+diff --git a/externals/dynarmic/src/dynarmic/common/spin_lock_x64.cpp b/externals/dynarmic/src/dynarmic/common/spin_lock_x64.cpp
+index fdea94f..2949606 100644
+--- a/externals/dynarmic/src/dynarmic/common/spin_lock_x64.cpp
++++ b/externals/dynarmic/src/dynarmic/common/spin_lock_x64.cpp
+@@ -33,44 +33,4 @@ void EmitSpinLockUnlock(Xbyak::CodeGenerator& code, Xbyak::Reg64 ptr, Xbyak::Reg
+     code.mfence();
+ }
+ 
+-namespace {
+-
+-struct SpinLockImpl {
+-    void Initialize();
+-
+-    Xbyak::CodeGenerator code;
+-
+-    void (*lock)(volatile int*);
+-    void (*unlock)(volatile int*);
+-};
+-
+-std::once_flag flag;
+-SpinLockImpl impl;
+-
+-void SpinLockImpl::Initialize() {
+-    const Xbyak::Reg64 ABI_PARAM1 = Backend::X64::HostLocToReg64(Backend::X64::ABI_PARAM1);
+-
+-    code.align();
+-    lock = code.getCurr<void (*)(volatile int*)>();
+-    EmitSpinLockLock(code, ABI_PARAM1, code.eax);
+-    code.ret();
+-
+-    code.align();
+-    unlock = code.getCurr<void (*)(volatile int*)>();
+-    EmitSpinLockUnlock(code, ABI_PARAM1, code.eax);
+-    code.ret();
+-}
+-
+-}  // namespace
+-
+-void SpinLock::Lock() {
+-    std::call_once(flag, &SpinLockImpl::Initialize, impl);
+-    impl.lock(&storage);
+-}
+-
+-void SpinLock::Unlock() {
+-    std::call_once(flag, &SpinLockImpl::Initialize, impl);
+-    impl.unlock(&storage);
+-}
+-
+ }  // namespace Dynarmic

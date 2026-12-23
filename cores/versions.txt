@@ -1,0 +1,13 @@
+# core      repository                                      commit
+gambatte    https://github.com/libretro/gambatte-libretro   c0d68b5558324305da54bd5d1a31af66c4b0bf5a
+sameboy     https://github.com/libretro/SameBoy             aa158a889a48b538a0302873704a34577c8eb67d
+mgba        https://github.com/libretro/mgba                0756cfb071bf1031b60777cfa02efa360a015c32
+gpsp        https://github.com/libretro/gpsp                6d362f608b1ea758062c8a0720f921946229ecf6
+melondsds   https://github.com/JesseTG/melonds-ds           f394adbacb5722ee97c1b37c8064da9a25818310
+melonds     https://github.com/JesseTG/melonDS             16f127dbb587a73371827ce79689c5d237c4b59b
+azahar      https://github.com/azahar-emu/azahar            47578f8e8a46557774abd4d3b50d8b60d27ba694
+dolphin     https://github.com/libretro/dolphin             e322f66d9cca0396cdfa540878f6bac3beb0d1c5
+nestopia    https://github.com/libretro/nestopia            d071ee07c39b5501bb7de5122beae05e11649fc6
+fceumm      https://github.com/libretro/libretro-fceumm     fb919fb6fa881aaa6279b765d480220579e5c606
+bsnes       https://github.com/libretro/bsnes-libretro      f9344df74b3a6de49996cd4841038443ef595502
+snes9x      https://github.com/libretro/snes9x              af870e0e46e02c64818d02db221040cc06d4aafc

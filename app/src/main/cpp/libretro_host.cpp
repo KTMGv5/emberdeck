@@ -1,0 +1,965 @@
+#include "libretro_host.h"
+#include "achievements.h"
+#include "netpacket_bridge.h"
+
+#include <android/log.h>
+#include <dlfcn.h>
+#include <EGL/egl.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <algorithm>
+
+#define LOG_TAG "Emberdeck-Host"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+
+LibretroHost gHost;
+
+LibretroHost::LibretroHost() {
+    for (int p = 0; p < kMaxPorts; ++p) {
+        buttonMasks_[p].store(0);
+        for (int idx = 0; idx < 2; ++idx) {
+            analogAxes_[p][idx][0].store(0);
+            analogAxes_[p][idx][1].store(0);
+        }
+    }
+}
+
+LibretroHost::~LibretroHost() {
+    unload();
+}
+
+void LibretroHost::setupDefaultOptions() {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    coreOptions_.clear();
+    // Sensible Android hardware OpenGL ES defaults across cores
+    // melonDS DS / melonDS
+    // melonDS DS has no OpenGL ES renderer, so on Android it always draws in software
+    coreOptions_["melonds_render_mode"] = "software";
+    coreOptions_["melonds_opengl_better_polygons"] = "disabled"; // warps floor textures in some games
+    coreOptions_["melonds_touch_mode"] = "touch";
+    coreOptions_["melonds_show_cursor"] = "disabled";
+    // Dolphin (Wii / GameCube)
+    coreOptions_["dolphin_renderer"] = "Hardware";
+    coreOptions_["dolphin_efb_scale"] = "1";
+    coreOptions_["dolphin_shader_compilation_mode"] = "0";
+    coreOptions_["dolphin_wait_for_shaders"] = "disabled";
+    coreOptions_["dolphin_osd_enabled"] = "disabled"; // its messages cover the picture
+    coreOptions_["dolphin_ir_mode"] = "2"; // the Wii pointer follows touches on the picture
+    // mGBA (GBA)
+    coreOptions_["mgba_idle_optimization"] = "Remove Known";
+    // Azahar and Citra (3DS). We offer cores OpenGL ES only
+    coreOptions_["citra_graphics_api"] = "OpenGL";
+    coreOptions_["citra_touch_touchscreen"] = "enabled";
+    coreOptions_["citra_large_screen_proportion"] = "2.50";
+    for (const auto &[key, value] : optionOverrides_) coreOptions_[key] = value;
+}
+
+bool LibretroHost::resolveSymbols() {
+#define LOAD_SYM(field, name) \
+    field = reinterpret_cast<decltype(field)>(dlsym(dlHandle_, name)); \
+    if (!field) { \
+        lastError_ = std::string("Missing libretro symbol: ") + name; \
+        LOGE("%s", lastError_.c_str()); \
+        return false; \
+    }
+
+    LOAD_SYM(fn_set_environment_, "retro_set_environment");
+    LOAD_SYM(fn_set_video_refresh_, "retro_set_video_refresh");
+    LOAD_SYM(fn_set_audio_sample_, "retro_set_audio_sample");
+    LOAD_SYM(fn_set_audio_sample_batch_, "retro_set_audio_sample_batch");
+    LOAD_SYM(fn_set_input_poll_, "retro_set_input_poll");
+    LOAD_SYM(fn_set_input_state_, "retro_set_input_state");
+    LOAD_SYM(fn_init_, "retro_init");
+    LOAD_SYM(fn_deinit_, "retro_deinit");
+    LOAD_SYM(fn_api_version_, "retro_api_version");
+    LOAD_SYM(fn_get_system_info_, "retro_get_system_info");
+    LOAD_SYM(fn_get_system_av_info_, "retro_get_system_av_info");
+    LOAD_SYM(fn_set_controller_port_device_, "retro_set_controller_port_device");
+    LOAD_SYM(fn_reset_, "retro_reset");
+    LOAD_SYM(fn_cheat_reset_, "retro_cheat_reset");
+    LOAD_SYM(fn_cheat_set_, "retro_cheat_set");
+    LOAD_SYM(fn_run_, "retro_run");
+    LOAD_SYM(fn_serialize_size_, "retro_serialize_size");
+    LOAD_SYM(fn_serialize_, "retro_serialize");
+    LOAD_SYM(fn_unserialize_, "retro_unserialize");
+    LOAD_SYM(fn_load_game_, "retro_load_game");
+    LOAD_SYM(fn_unload_game_, "retro_unload_game");
+    LOAD_SYM(fn_get_memory_data_, "retro_get_memory_data");
+    LOAD_SYM(fn_get_memory_size_, "retro_get_memory_size");
+
+#undef LOAD_SYM
+    return true;
+}
+
+bool LibretroHost::loadCoreAndGame(
+    const std::string &corePath,
+    const std::string &romPath,
+    const std::string &systemDir,
+    const std::string &saveDir,
+    bool preferHwGl
+) {
+    GLRenderer::CoreScope core(renderer_);
+    unload();
+
+    corePath_ = corePath;
+    if (const std::string other = Bench::property("debug.emberdeck.core"); !other.empty()) corePath_ = other;
+    systemDir_ = systemDir;
+    saveDir_ = saveDir;
+    preferHwGl_ = preferHwGl;
+    hwRenderRequested_ = false;
+    hwContextReady_ = false;
+    hwCb_ = {};
+    lastError_.clear();
+
+    setupDefaultOptions();
+    // Aim that puts the Wii pointer under the finger, measured in Super Mario Galaxy. Discs run in
+    // widescreen, where the same angle covers more of the picture than in 4:3 homebrew.
+    const std::string ext = romPath.substr(std::min(romPath.rfind('.'), romPath.size()));
+    const bool homebrew = ext == ".dol" || ext == ".elf";
+    coreOptions_["dolphin_ir_offset"] = "13";
+    coreOptions_["dolphin_ir_yaw"] = homebrew ? "25" : "19";
+    coreOptions_["dolphin_ir_pitch"] = "19";
+    bench_.start(saveDir, [this](const std::string &key, const std::string &value) {
+        LOGI("Bench option %s=%s", key.c_str(), value.c_str());
+        coreOptions_[key] = value;
+    });
+
+    dlHandle_ = dlopen(corePath_.c_str(), RTLD_LAZY | RTLD_LOCAL);
+    if (!dlHandle_) {
+        const char *err = dlerror();
+        lastError_ = err ? err : "dlopen failed";
+        LOGE("dlopen(%s) failed: %s", corePath_.c_str(), lastError_.c_str());
+        return false;
+    }
+
+    if (!resolveSymbols()) {
+        unload();
+        return false;
+    }
+
+    fn_set_environment_(&LibretroHost::cbEnvironment);
+    fn_init_(); // before the other callbacks, which some cores hand to objects made here
+    fn_set_video_refresh_(&LibretroHost::cbVideoRefresh);
+    fn_set_audio_sample_(&LibretroHost::cbAudioSample);
+    fn_set_audio_sample_batch_(&LibretroHost::cbAudioSampleBatch);
+    fn_set_input_poll_(&LibretroHost::cbInputPoll);
+    fn_set_input_state_(&LibretroHost::cbInputState);
+
+    coreLoaded_.store(true);
+
+    memset(&sysInfo_, 0, sizeof(sysInfo_));
+    fn_get_system_info_(&sysInfo_);
+    coreName_ = sysInfo_.library_name ? sysInfo_.library_name : "Libretro Core";
+    LOGI("Loaded core: %s %s (need_fullpath=%d)",
+         coreName_.c_str(),
+         sysInfo_.library_version ? sysInfo_.library_version : "",
+         sysInfo_.need_fullpath);
+
+    // Prepare game info
+    std::vector<uint8_t> romData;
+    retro_game_info gameInfo{};
+    gameInfo.path = romPath.c_str();
+
+    if (!sysInfo_.need_fullpath) {
+        std::ifstream ifs(romPath, std::ios::binary | std::ios::ate);
+        if (!ifs.is_open()) {
+            lastError_ = "Failed to open ROM file: " + romPath;
+            LOGE("%s", lastError_.c_str());
+            unload();
+            return false;
+        }
+        std::streamsize sz = ifs.tellg();
+        if (sz <= 0) {
+            lastError_ = "ROM file is empty";
+            unload();
+            return false;
+        }
+        ifs.seekg(0, std::ios::beg);
+        romData.resize(static_cast<size_t>(sz));
+        if (!ifs.read(reinterpret_cast<char *>(romData.data()), sz)) {
+            lastError_ = "Failed to read ROM file";
+            unload();
+            return false;
+        }
+        gameInfo.data = romData.data();
+        gameInfo.size = romData.size();
+    }
+
+    if (!fn_load_game_(&gameInfo)) {
+        if (lastError_.empty()) lastError_ = "Core rejected ROM file (missing BIOS or unsupported format?)";
+        LOGE("%s", lastError_.c_str());
+        unload();
+        return false;
+    }
+
+    memset(&avInfo_, 0, sizeof(avInfo_));
+    fn_get_system_av_info_(&avInfo_);
+    renderer_.setAspectRatio(avInfo_.geometry.aspect_ratio > 0.1f
+        ? avInfo_.geometry.aspect_ratio
+        : static_cast<float>(avInfo_.geometry.base_width) /
+              std::max(1u, avInfo_.geometry.base_height));
+
+    LOGI("Game loaded: %ux%u (max %ux%u) @ %.2f fps, %.0f Hz audio, hw=%d",
+         avInfo_.geometry.base_width, avInfo_.geometry.base_height,
+         avInfo_.geometry.max_width, avInfo_.geometry.max_height,
+         avInfo_.timing.fps, avInfo_.timing.sample_rate, hwRenderRequested_);
+
+    audio_.start(avInfo_.timing.sample_rate);
+    hasLastFrameTime_ = false;
+    frameAccumulatorSec_ = 0.0;
+    gameLoaded_.store(true);
+
+    if (glInitialized_ && hwRenderRequested_) {
+        ensureHwFboReady();
+        notifyHwContextReset();
+    }
+
+    return true;
+}
+
+void LibretroHost::unload() {
+    GLRenderer::CoreScope core(renderer_);
+    gAchievements.stop();
+    gNetpacketBridge.clearCoreInterface();
+    audio_.stop();
+    hasLastFrameTime_ = false;
+    frameAccumulatorSec_ = 0.0;
+    fastForward_.store(false);
+    rewindRequested_.store(false);
+    rewinding_ = false;
+    rewindCounter_ = 0;
+    rewind_.clear();
+    rewindTooBig_ = false;
+
+    if (hwContextReady_ && hwCb_.context_destroy && glInitialized_) {
+        hwCb_.context_destroy();
+        hwContextReady_ = false;
+    }
+
+    if (gameLoaded_.exchange(false) && fn_unload_game_) {
+        fn_unload_game_();
+    }
+    if (coreLoaded_.exchange(false) && fn_deinit_) {
+        fn_deinit_();
+    }
+
+    renderer_.destroyHwFramebuffer();
+
+    if (dlHandle_) {
+        dlclose(dlHandle_);
+        dlHandle_ = nullptr;
+    }
+
+    fn_set_environment_ = nullptr;
+    fn_set_video_refresh_ = nullptr;
+    fn_set_audio_sample_ = nullptr;
+    fn_set_audio_sample_batch_ = nullptr;
+    fn_set_input_poll_ = nullptr;
+    fn_set_input_state_ = nullptr;
+    fn_init_ = nullptr;
+    fn_deinit_ = nullptr;
+    fn_api_version_ = nullptr;
+    fn_get_system_info_ = nullptr;
+    fn_get_system_av_info_ = nullptr;
+    fn_set_controller_port_device_ = nullptr;
+    fn_reset_ = nullptr;
+    fn_cheat_reset_ = nullptr;
+    fn_cheat_set_ = nullptr;
+    fn_run_ = nullptr;
+    fn_serialize_size_ = nullptr;
+    fn_serialize_ = nullptr;
+    fn_unserialize_ = nullptr;
+    fn_load_game_ = nullptr;
+    fn_unload_game_ = nullptr;
+    fn_get_memory_data_ = nullptr;
+    fn_get_memory_size_ = nullptr;
+}
+
+bool LibretroHost::initGL() {
+    glInitialized_ = renderer_.init();
+    if (glInitialized_ && gameLoaded_.load() && hwRenderRequested_) {
+        ensureHwFboReady();
+        notifyHwContextReset();
+    }
+    return glInitialized_;
+}
+
+void LibretroHost::resizeGL(int width, int height) {
+    renderer_.resize(width, height);
+}
+
+void LibretroHost::ensureHwFboReady() {
+    if (!hwRenderRequested_ || !glInitialized_) return;
+    unsigned w = avInfo_.geometry.max_width > 0 ? avInfo_.geometry.max_width : 1280;
+    unsigned h = avInfo_.geometry.max_height > 0 ? avInfo_.geometry.max_height : 1056;
+    renderer_.setupHwFramebuffer(w, h, hwCb_.depth, hwCb_.stencil, hwCb_.bottom_left_origin);
+}
+
+void LibretroHost::notifyHwContextReset() {
+    GLRenderer::CoreScope core(renderer_);
+    if (hwRenderRequested_ && hwCb_.context_reset && !hwContextReady_) {
+        hwCb_.context_reset();
+        hwContextReady_ = true;
+        LOGI("Notified core of OpenGL ES context_reset()");
+    }
+}
+
+bool LibretroHost::canRewind() {
+    GLRenderer::CoreScope core(renderer_);
+    if (!gameLoaded_.load() || !fn_serialize_size_ || gNetpacketBridge.isSessionActive()) return false;
+    // Asking a 3D core for its state size is not free: Dolphin pauses the game and flushes its
+    // GPU caches to measure it, many times a second. Their states never fit anyway.
+    if (hwRenderRequested_ || rewindTooBig_) return false;
+    const size_t sz = fn_serialize_size_();
+    if (sz > kMaxRewindStateBytes) {
+        rewindTooBig_ = true; // don't ask again for this game
+        LOGI("Rewind off: save state is %zu bytes", sz);
+    }
+    return sz > 0 && !rewindTooBig_;
+}
+
+void LibretroHost::setRewinding(bool enabled) {
+    rewindRequested_.store(enabled);
+}
+
+void LibretroHost::runCoreFrame() {
+    if (bench_.on()) bench_.time(fn_run_);
+    else fn_run_();
+    gAchievements.frame();
+    if (++rewindCounter_ < kRewindInterval) return;
+    rewindCounter_ = 0;
+    if (!canRewind()) return;
+    rewindScratch_.resize(fn_serialize_size_());
+    if (fn_serialize_(rewindScratch_.data(), rewindScratch_.size())) rewind_.push(rewindScratch_);
+}
+
+void LibretroHost::runRewindStep() {
+    const auto now = std::chrono::steady_clock::now();
+    if (hasLastFrameTime_ &&
+        std::chrono::duration<double>(now - lastFrameTime_).count() < kRewindStepSec * 0.9) {
+        return;
+    }
+    lastFrameTime_ = now;
+    hasLastFrameTime_ = true;
+    if (!rewind_.stepBack(rewindScratch_)) return; // start of history: hold the oldest frame
+    if (fn_unserialize_(rewindScratch_.data(), rewindScratch_.size())) {
+        fn_run_(); // redraws the picture; its audio is dropped while rewinding_
+    }
+}
+
+void LibretroHost::runFrame() {
+    if (!gameLoaded_.load() || !fn_run_) return;
+    GLRenderer::CoreScope core(renderer_);
+    gNetpacketBridge.poll();
+
+    const bool wantRewind = rewindRequested_.load() && !gNetpacketBridge.isSessionActive();
+    if (wantRewind != rewinding_) {
+        rewinding_ = wantRewind;
+        hasLastFrameTime_ = false;
+        frameAccumulatorSec_ = 0.0;
+        if (!wantRewind) {
+            audio_.flush();
+            gAchievements.forgetProgress();
+        }
+    }
+    if (rewinding_) {
+        runRewindStep();
+        return;
+    }
+
+    if (bench_.uncapped()) {
+        const auto start = std::chrono::steady_clock::now();
+        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(200)) runCoreFrame();
+        return;
+    }
+
+    if (fastForward_.load()) {
+        hasLastFrameTime_ = false;
+        frameAccumulatorSec_ = 0.0;
+        runCoreFrame();
+        runCoreFrame();
+        return;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (!hasLastFrameTime_) {
+        lastFrameTime_ = now;
+        hasLastFrameTime_ = true;
+        runCoreFrame();
+        return;
+    }
+
+    double dt = std::chrono::duration<double>(now - lastFrameTime_).count();
+    lastFrameTime_ = now;
+    dt = std::clamp(dt, 0.0, 0.1);
+    frameAccumulatorSec_ += dt;
+
+    const double step = 1.0 / getFps();
+    int framesToRun = 0;
+    while (frameAccumulatorSec_ >= step && framesToRun < 2) {
+        runCoreFrame();
+        frameAccumulatorSec_ -= step;
+        ++framesToRun;
+    }
+    // Prevent runaway catch-up bursts after hitches or app pauses
+    if (frameAccumulatorSec_ > step * 2.0) {
+        frameAccumulatorSec_ = step;
+    }
+}
+
+void LibretroHost::renderFrame() {
+    if (!glInitialized_) return;
+    renderer_.render();
+}
+
+void LibretroHost::destroyGL() {
+    if (hwContextReady_ && hwCb_.context_destroy) {
+        GLRenderer::CoreScope core(renderer_);
+        hwCb_.context_destroy();
+        hwContextReady_ = false;
+    }
+    renderer_.destroy();
+    glInitialized_ = false;
+}
+
+void LibretroHost::reset() {
+    GLRenderer::CoreScope core(renderer_);
+    if (!gameLoaded_.load() || !fn_reset_) return;
+    fn_reset_();
+    gAchievements.consoleReset();
+}
+
+void LibretroHost::startAchievements(const std::string &user, const std::string &token, const std::string &romPath,
+                                     unsigned console, const std::string &server) {
+    if (gameLoaded_.load()) gAchievements.start(user, token, romPath, console, server, fn_get_memory_data_, fn_get_memory_size_);
+}
+
+void LibretroHost::setCheats(const std::vector<std::string> &codes) {
+    GLRenderer::CoreScope core(renderer_);
+    if (!gameLoaded_.load()) return;
+    fn_cheat_reset_();
+    for (size_t i = 0; i < codes.size(); ++i) fn_cheat_set_(static_cast<unsigned>(i), true, codes[i].c_str());
+}
+
+void LibretroHost::setCoreOption(const std::string &key, const std::string &value, bool live) {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    optionOverrides_[key] = value;
+    if (live && gameLoaded_.load()) {
+        coreOptions_[key] = value;
+        varsUpdated_.store(true);
+    }
+}
+
+void LibretroHost::setControllerDevice(unsigned device) {
+    if (!gameLoaded_.load() || !fn_set_controller_port_device_) return;
+    GLRenderer::CoreScope core(renderer_);
+    fn_set_controller_port_device_(0, device);
+    for (unsigned port = 1; port < kMaxPorts; ++port) fn_set_controller_port_device_(port, RETRO_DEVICE_NONE);
+    LOGI("Controller in port 1: device 0x%x", device);
+}
+
+void LibretroHost::setButtonState(int port, int id, bool pressed) {
+    if (port < 0 || port >= kMaxPorts || id < 0 || id >= 16) return;
+    uint32_t bit = (1u << id);
+    uint32_t cur = buttonMasks_[port].load(std::memory_order_relaxed);
+    if (pressed) cur |= bit;
+    else cur &= ~bit;
+    buttonMasks_[port].store(cur, std::memory_order_relaxed);
+}
+
+void LibretroHost::setAnalogState(int port, int index, int axisId, int16_t value) {
+    if (port < 0 || port >= kMaxPorts || index < 0 || index > 1 || axisId < 0 || axisId > 1) return;
+    analogAxes_[port][index][axisId].store(value, std::memory_order_relaxed);
+}
+
+void LibretroHost::setPointerState(int16_t x, int16_t y, bool pressed) {
+    pointerX_.store(x, std::memory_order_relaxed);
+    pointerY_.store(y, std::memory_order_relaxed);
+    pointerPressed_.store(pressed, std::memory_order_relaxed);
+}
+
+void LibretroHost::setShaderMode(int mode) {
+    renderer_.setShaderMode(static_cast<ShaderMode>(std::clamp(mode, 0, 5)));
+}
+
+void LibretroHost::setFastForward(bool enabled) {
+    bool wasEnabled = fastForward_.exchange(enabled);
+    if (wasEnabled && !enabled) {
+        audio_.flush();
+        hasLastFrameTime_ = false;
+        frameAccumulatorSec_ = 0.0;
+    }
+}
+
+void LibretroHost::setMuted(bool muted) {
+    audio_.setMuted(muted);
+}
+
+bool LibretroHost::saveState(const std::string &path) {
+    GLRenderer::CoreScope core(renderer_);
+    if (!gameLoaded_.load() || !fn_serialize_size_ || !fn_serialize_) return false;
+    size_t sz = fn_serialize_size_();
+    if (sz == 0) return false;
+    std::vector<uint8_t> buf(sz);
+    if (!fn_serialize_(buf.data(), sz)) return false;
+    // Write to a temp file first so an interrupted save never destroys the previous one
+    const std::string tmpPath = path + ".tmp";
+    std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+    if (!ofs.is_open()) return false;
+    ofs.write(reinterpret_cast<const char *>(buf.data()), static_cast<std::streamsize>(sz));
+    ofs.close();
+    if (!ofs.good() || std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool LibretroHost::loadState(const std::string &path) {
+    GLRenderer::CoreScope core(renderer_);
+    if (!gameLoaded_.load() || !fn_unserialize_) return false;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) return false;
+    std::streamsize sz = ifs.tellg();
+    if (sz <= 0) return false;
+    ifs.seekg(0, std::ios::beg);
+    std::vector<uint8_t> buf(static_cast<size_t>(sz));
+    if (!ifs.read(reinterpret_cast<char *>(buf.data()), sz)) return false;
+    gAchievements.forgetProgress();
+    return fn_unserialize_(buf.data(), buf.size());
+}
+
+/** Goes through a temporary file, so that a crash can't leave half a save. */
+static bool writeFile(const std::string &path, const void *data, size_t size) {
+    const std::string tmpPath = path + ".tmp";
+    std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
+    ofs.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
+    ofs.close();
+    if (!ofs || std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+        std::remove(tmpPath.c_str());
+        LOGE("Writing %s failed", path.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool LibretroHost::saveSRAM(const std::string &path) {
+    if (!gameLoaded_.load() || !fn_get_memory_data_ || !fn_get_memory_size_) return false;
+    const size_t clockSize = fn_get_memory_size_(RETRO_MEMORY_RTC);
+    const void *clock = fn_get_memory_data_(RETRO_MEMORY_RTC);
+    if (clock && clockSize) writeFile(clockPath(path), clock, clockSize);
+
+    const size_t sz = fn_get_memory_size_(RETRO_MEMORY_SAVE_RAM);
+    const void *ptr = fn_get_memory_data_(RETRO_MEMORY_SAVE_RAM);
+    if (!ptr || sz == 0) {
+        LOGI("saveSRAM skipped: no SRAM exposed by core");
+        return false;
+    }
+    if (!writeFile(path, ptr, sz)) return false;
+    LOGI("Saved SRAM (%zu bytes) -> %s", sz, path.c_str());
+    return true;
+}
+
+bool LibretroHost::loadSRAM(const std::string &path) {
+    if (!gameLoaded_.load() || !fn_get_memory_data_ || !fn_get_memory_size_) return false;
+    const auto clockSize = static_cast<std::streamsize>(fn_get_memory_size_(RETRO_MEMORY_RTC));
+    if (void *clock = fn_get_memory_data_(RETRO_MEMORY_RTC); clock && clockSize) {
+        std::ifstream file(clockPath(path), std::ios::binary | std::ios::ate);
+        if (file && file.tellg() == clockSize) {
+            file.seekg(0);
+            file.read(static_cast<char *>(clock), clockSize);
+            LOGI("Loaded the cartridge clock");
+        }
+    }
+
+    size_t sz = fn_get_memory_size_(RETRO_MEMORY_SAVE_RAM);
+    void *ptr = fn_get_memory_data_(RETRO_MEMORY_SAVE_RAM);
+    if (!ptr || sz == 0) return false;
+    std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+    if (!ifs.is_open()) {
+        LOGI("No existing SRAM file at %s", path.c_str());
+        return false;
+    }
+    std::streamsize fsz = ifs.tellg();
+    if (fsz <= 0) return false;
+    ifs.seekg(0, std::ios::beg);
+    const std::streamsize toRead = std::min<std::streamsize>(fsz, static_cast<std::streamsize>(sz));
+    ifs.read(static_cast<char *>(ptr), toRead);
+    LOGI("Loaded SRAM (%lld bytes) <- %s", static_cast<long long>(toRead), path.c_str());
+    return true;
+}
+
+bool LibretroHost::hasNetpacketInterface() const {
+    return gNetpacketBridge.hasInterface();
+}
+
+/* ---- Static Libretro Callbacks ---- */
+
+void LibretroHost::cbLog(enum retro_log_level level, const char *fmt, ...) {
+    int prio = ANDROID_LOG_INFO;
+    switch (level) {
+        case RETRO_LOG_DEBUG: prio = ANDROID_LOG_DEBUG; break;
+        case RETRO_LOG_INFO:  prio = ANDROID_LOG_INFO;  break;
+        case RETRO_LOG_WARN:  prio = ANDROID_LOG_WARN;  break;
+        case RETRO_LOG_ERROR: prio = ANDROID_LOG_ERROR; break;
+        default: break;
+    }
+    va_list ap;
+    va_start(ap, fmt);
+    __android_log_vprint(prio, "LibretroCore", fmt, ap);
+    va_end(ap);
+}
+
+uintptr_t LibretroHost::cbHwGetCurrentFramebuffer() {
+    return gHost.renderer_.getCurrentFramebuffer();
+}
+
+retro_proc_address_t LibretroHost::cbHwGetProcAddress(const char *sym) {
+    return reinterpret_cast<retro_proc_address_t>(eglGetProcAddress(sym));
+}
+
+bool LibretroHost::cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
+    if (port != 0 || effect > RETRO_RUMBLE_WEAK) return false;
+    int send = -1;
+    {
+        std::lock_guard<std::mutex> lock(gHost.rumbleMutex_);
+        gHost.rumbleMotors_[effect] = strength;
+        // In quarters, as some cores change it a little on every frame
+        const int peak = std::max(gHost.rumbleMotors_[0], gHost.rumbleMotors_[1]);
+        const int level = (peak + 0x3FFF) / 0x4000;
+        const auto now = std::chrono::steady_clock::now();
+        if (level != gHost.rumbleLevel_ || (level && now - gHost.rumbleSent_ > std::chrono::milliseconds(500))) {
+            gHost.rumbleLevel_ = level;
+            gHost.rumbleSent_ = now;
+            send = std::min(level * 64, 255);
+        }
+    }
+    if (send >= 0 && gHost.rumbleCallback_) gHost.rumbleCallback_(send);
+    return true;
+}
+
+void LibretroHost::declareOption(const std::string &key, const std::string &defaultValue,
+                                 const std::vector<std::string> &values) {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    auto it = coreOptions_.find(key);
+    if (it == coreOptions_.end()) {
+        coreOptions_[key] = defaultValue;
+    } else if (!values.empty() && std::find(values.begin(), values.end(), it->second) == values.end()) {
+        // Some cores spell a scale "3x" or "1x (Native)" where others say "3"
+        const std::string scale = it->second + "x";
+        for (const auto &v : values) {
+            if (v == scale || v.rfind(scale + " ", 0) == 0) {
+                it->second = v;
+                return;
+            }
+        }
+        LOGW("Option %s has no value \"%s\", using \"%s\"", key.c_str(), it->second.c_str(), defaultValue.c_str());
+        it->second = defaultValue;
+    }
+}
+
+// Versions 1 and 2 of the option structures share the fields used here
+template <typename Definition>
+static void declareOptions(const Definition *def) {
+    for (; def && def->key; ++def) {
+        std::vector<std::string> values;
+        for (const auto &v : def->values) {
+            if (!v.value) break;
+            values.emplace_back(v.value);
+        }
+        const char *fallback = def->default_value ? def->default_value : values.empty() ? "" : values.front().c_str();
+        gHost.declareOption(def->key, fallback, values);
+    }
+}
+
+bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
+    switch (cmd) {
+        case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+            if (!data) return false;
+            auto *cb = static_cast<retro_log_callback *>(data);
+            cb->log = &LibretroHost::cbLog;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY: {
+            if (!data) return false;
+            *static_cast<const char **>(data) = gHost.systemDir_.c_str();
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: {
+            if (!data) return false;
+            *static_cast<const char **>(data) = gHost.saveDir_.c_str();
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY: {
+            if (!data) return false;
+            *static_cast<const char **>(data) = gHost.systemDir_.c_str();
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_LIBRETRO_PATH: {
+            if (!data) return false;
+            *static_cast<const char **>(data) = gHost.corePath_.c_str();
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
+            if (!data) return false;
+            auto fmt = *static_cast<const retro_pixel_format *>(data);
+            gHost.renderer_.setPixelFormat(fmt);
+            return fmt == RETRO_PIXEL_FORMAT_0RGB1555 ||
+                   fmt == RETRO_PIXEL_FORMAT_XRGB8888 ||
+                   fmt == RETRO_PIXEL_FORMAT_RGB565;
+        }
+        case RETRO_ENVIRONMENT_GET_CAN_DUPE: {
+            if (data) *static_cast<bool *>(data) = true;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: {
+            if (data) *static_cast<bool *>(data) = true;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_INPUT_DEVICE_CAPABILITIES: {
+            if (!data) return false;
+            *static_cast<uint64_t *>(data) =
+                (1ULL << RETRO_DEVICE_JOYPAD) |
+                (1ULL << RETRO_DEVICE_ANALOG) |
+                (1ULL << RETRO_DEVICE_POINTER);
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_INPUT_MAX_USERS: {
+            if (!data) return false;
+            *static_cast<unsigned *>(data) = 4;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE: {
+            if (!data) return false;
+            auto *cb = static_cast<retro_rumble_interface *>(data);
+            cb->set_rumble_state = &cbRumble;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: {
+            if (!data) return false;
+            *static_cast<unsigned *>(data) = 0;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_FASTFORWARDING: {
+            if (!data) return false;
+            *static_cast<bool *>(data) = gHost.fastForward_.load();
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_USERNAME: {
+            if (!data) return false;
+            *static_cast<const char **>(data) = "Player";
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_LANGUAGE: {
+            if (!data) return false;
+            *static_cast<unsigned *>(data) = 0; // RETRO_LANGUAGE_ENGLISH
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_OVERSCAN: {
+            if (!data) return false;
+            *static_cast<bool *>(data) = false;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: {
+            if (!gHost.preferHwGl_ || !data) return false;
+            *static_cast<unsigned *>(data) = RETRO_HW_CONTEXT_OPENGLES3;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_HW_RENDER: {
+            if (!gHost.preferHwGl_) return false;
+            auto *hw = static_cast<retro_hw_render_callback *>(data);
+            if (!hw) return false;
+            if (hw->context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
+                hw->context_type == RETRO_HW_CONTEXT_OPENGLES3 ||
+                hw->context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION) {
+                GLint major = 3, minor = 0;
+                glGetIntegerv(GL_MAJOR_VERSION, &major);
+                glGetIntegerv(GL_MINOR_VERSION, &minor);
+                if (hw->version_major * 10 + hw->version_minor > static_cast<unsigned>(major * 10 + minor)) {
+                    // Cores call missing functions regardless and crash
+                    LOGW("Core needs OpenGL ES %u.%u, this device has %d.%d", hw->version_major, hw->version_minor, major, minor);
+                    gHost.lastError_ = "This core needs OpenGL ES " + std::to_string(hw->version_major) + "." +
+                                       std::to_string(hw->version_minor) + ", which this device does not support";
+                    return false;
+                }
+                hw->get_current_framebuffer = &LibretroHost::cbHwGetCurrentFramebuffer;
+                hw->get_proc_address = &LibretroHost::cbHwGetProcAddress;
+                gHost.hwCb_ = *hw;
+                gHost.hwRenderRequested_ = true;
+                LOGI("Core requested HW OpenGL ES context type=%d (v%u.%u, depth=%d, stencil=%d)",
+                     hw->context_type, hw->version_major, hw->version_minor, hw->depth, hw->stencil);
+                return true;
+            }
+            LOGW("Unsupported HW context type %d requested; declining", hw->context_type);
+            return false;
+        }
+        case RETRO_ENVIRONMENT_SET_GEOMETRY: {
+            auto *geo = static_cast<const retro_game_geometry *>(data);
+            if (geo && geo->aspect_ratio > 0.1f) {
+                gHost.renderer_.setAspectRatio(geo->aspect_ratio);
+            } else if (geo && geo->base_width > 0 && geo->base_height > 0) {
+                gHost.renderer_.setAspectRatio(
+                    static_cast<float>(geo->base_width) / static_cast<float>(geo->base_height));
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO: {
+            auto *info = static_cast<const retro_system_av_info *>(data);
+            if (info) {
+                gHost.avInfo_ = *info;
+                if (info->geometry.aspect_ratio > 0.1f) {
+                    gHost.renderer_.setAspectRatio(info->geometry.aspect_ratio);
+                }
+                gHost.audio_.start(info->timing.sample_rate);
+                if (gHost.hwRenderRequested_ && gHost.glInitialized_) {
+                    gHost.ensureHwFboReady();
+                }
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE: {
+            auto *var = static_cast<retro_variable *>(data);
+            if (!var || !var->key) return false;
+            std::lock_guard<std::mutex> lock(gHost.optionsMutex_);
+            auto it = gHost.coreOptions_.find(var->key);
+            if (it != gHost.coreOptions_.end()) {
+                var->value = it->second.c_str();
+                return true;
+            }
+            var->value = nullptr;
+            return false;
+        }
+        case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: {
+            if (!data) return false;
+            bool updated = gHost.varsUpdated_.exchange(false);
+            *static_cast<bool *>(data) = updated;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_VARIABLES: {
+            // "Description; default|other|other"
+            for (auto *v = static_cast<const retro_variable *>(data); v && v->key; ++v) {
+                std::string text = v->value ? v->value : "";
+                size_t at = text.find("; ");
+                if (at == std::string::npos) continue;
+                std::vector<std::string> values;
+                std::stringstream list(text.substr(at + 2));
+                for (std::string item; std::getline(list, item, '|');) values.push_back(item);
+                if (!values.empty()) gHost.declareOption(v->key, values.front(), values);
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+            declareOptions(static_cast<const retro_core_option_definition *>(data));
+            return true;
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+            if (data) declareOptions(static_cast<const retro_core_options_intl *>(data)->us);
+            return true;
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+            if (data) declareOptions(static_cast<const retro_core_options_v2 *>(data)->definitions);
+            return true;
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL: {
+            auto *us = data ? static_cast<const retro_core_options_v2_intl *>(data)->us : nullptr;
+            if (us) declareOptions(us->definitions);
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+        case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+        case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+        case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+        case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
+        case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:
+        case RETRO_ENVIRONMENT_SET_MESSAGE:
+        case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+        case RETRO_ENVIRONMENT_SET_ROTATION:
+        case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+            return true;
+        case RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
+            gAchievements.setMemoryMap(static_cast<const retro_memory_map *>(data));
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: {
+            if (!data) return false;
+            *static_cast<unsigned *>(data) = 2;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE: {
+            auto *cb = static_cast<const retro_netpacket_callback *>(data);
+            if (!cb) return false;
+            gNetpacketBridge.setCoreInterface(cb);
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_JIT_CAPABLE: {
+            if (data) *static_cast<bool *>(data) = true;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT: {
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void LibretroHost::cbVideoRefresh(const void *data, unsigned width, unsigned height, size_t pitch) {
+    if (!data) return; // duplicate frame
+    if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        gHost.renderer_.markHwFrameReady(width, height);
+    } else {
+        gHost.renderer_.setHwEnabled(false);
+        gHost.renderer_.uploadSoftwareFrame(data, width, height, pitch);
+    }
+}
+
+void LibretroHost::cbAudioSample(int16_t left, int16_t right) {
+    if (gHost.rewinding_ || gHost.bench_.uncapped()) return;
+    int16_t frame[2] = {left, right};
+    gHost.audio_.pushSamples(frame, 1);
+}
+
+size_t LibretroHost::cbAudioSampleBatch(const int16_t *data, size_t frames) {
+    if (!gHost.rewinding_ && !gHost.bench_.uncapped()) gHost.audio_.pushSamples(data, frames);
+    return frames;
+}
+
+void LibretroHost::cbInputPoll() {
+    // State is updated asynchronously from Java UI/Gamepad threads via atomics
+}
+
+int16_t LibretroHost::cbInputState(unsigned port, unsigned device, unsigned index, unsigned id) {
+    if (port >= kMaxPorts) return 0;
+
+    if (device == RETRO_DEVICE_JOYPAD) {
+        uint32_t mask = gHost.buttonMasks_[port].load(std::memory_order_relaxed);
+        if (id == RETRO_DEVICE_ID_JOYPAD_MASK) {
+            return static_cast<int16_t>(mask & 0xFFFF);
+        }
+        return (mask & (1u << id)) ? 1 : 0;
+    }
+
+    if (device == RETRO_DEVICE_ANALOG) {
+        if (index <= 1 && id <= 1) {
+            return gHost.analogAxes_[port][index][id].load(std::memory_order_relaxed);
+        }
+        if (index == RETRO_DEVICE_INDEX_ANALOG_BUTTON && id < 16) { // e.g. analog triggers
+            return (gHost.buttonMasks_[port].load(std::memory_order_relaxed) >> id) & 1 ? 0x7FFF : 0;
+        }
+        return 0;
+    }
+
+    if (device == RETRO_DEVICE_POINTER && port == 0) {
+        switch (id) {
+            case RETRO_DEVICE_ID_POINTER_X: return gHost.pointerX_.load(std::memory_order_relaxed);
+            case RETRO_DEVICE_ID_POINTER_Y: return gHost.pointerY_.load(std::memory_order_relaxed);
+            case RETRO_DEVICE_ID_POINTER_PRESSED: return gHost.pointerPressed_.load(std::memory_order_relaxed) ? 1 : 0;
+            default: return 0;
+        }
+    }
+
+    return 0;
+}

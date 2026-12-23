@@ -1,0 +1,136 @@
+package com.emberdeck.emu.core
+
+object NativeEmulator {
+    // Libretro joypad IDs
+    const val BTN_B = 0
+    const val BTN_Y = 1
+    const val BTN_SELECT = 2
+    const val BTN_START = 3
+    const val BTN_UP = 4
+    const val BTN_DOWN = 5
+    const val BTN_LEFT = 6
+    const val BTN_RIGHT = 7
+    const val BTN_A = 8
+    const val BTN_X = 9
+    const val BTN_L = 10
+    const val BTN_R = 11
+    const val BTN_L2 = 12
+    const val BTN_R2 = 13
+    const val BTN_L3 = 14
+    const val BTN_R3 = 15
+
+    const val ANALOG_LEFT = 0
+    const val ANALOG_RIGHT = 1
+    const val AXIS_X = 0
+    const val AXIS_Y = 1
+
+    const val SHADER_NEAREST = 0
+    const val SHADER_LINEAR = 1
+    const val SHADER_SCANLINES = 2
+    const val SHADER_CRT = 3
+    const val SHADER_LCD = 4
+    const val SHADER_GAMEBOY = 5
+
+    const val NETPACKET_BROADCAST = 0xFFFF
+
+    init {
+        System.loadLibrary("emberfiles") // must come first, see linked_files.cpp
+        System.loadLibrary("emberdeck")
+    }
+
+    @Volatile
+    var packetSendListener: ((flags: Int, clientId: Int, data: ByteArray) -> Unit)? = null
+
+    @JvmStatic
+    fun onNativePacketSend(flags: Int, clientId: Int, data: ByteArray) {
+        packetSendListener?.invoke(flags, clientId, data)
+    }
+
+    /** 0 (still) to 255. Repeated about twice a second for as long as a game rumbles. Any thread. */
+    @Volatile
+    var rumbleListener: ((strength: Int) -> Unit)? = null
+
+    @JvmStatic
+    fun onNativeRumble(strength: Int) {
+        rumbleListener?.invoke(strength)
+    }
+
+    /** GL thread. A request to RetroAchievements, to be answered with [nativeAnswerAchievementRequest]. */
+    @Volatile
+    var achievementRequestListener: ((request: Long, url: String, post: String) -> Unit)? = null
+
+    @JvmStatic
+    fun onAchievementRequest(request: Long, url: ByteArray, post: ByteArray) {
+        achievementRequestListener?.invoke(request, url.decodeToString(), post.decodeToString())
+    }
+
+    /** GL thread. See the native Achievements::Event. */
+    @Volatile
+    var achievementEventListener: ((event: Int, title: String, text: String, picture: String) -> Unit)? = null
+
+    @JvmStatic
+    fun onAchievementEvent(event: Int, title: ByteArray, text: ByteArray, picture: ByteArray) {
+        achievementEventListener?.invoke(event, title.decodeToString(), text.decodeToString(), picture.decodeToString())
+    }
+
+    /* GL thread only, all four */
+    external fun nativeStartAchievements(user: String, token: String, romPath: String, console: Int, server: String)
+    external fun nativeAnswerAchievementRequest(request: Long, status: Int, body: ByteArray)
+    external fun nativeIdleAchievements()
+    external fun nativeListAchievements(): ByteArray
+
+    external fun nativeLoadGame(
+        corePath: String,
+        romPath: String,
+        systemDir: String,
+        saveDir: String,
+        preferHwGl: Boolean
+    ): Boolean
+
+    external fun nativeUnload()
+    external fun nativeInitGL(): Boolean
+    external fun nativeResizeGL(width: Int, height: Int)
+    external fun nativeRunFrame()
+    external fun nativeRender()
+    external fun nativeDestroyGL()
+    external fun nativeReset()
+    /** GL thread only. Turns off all others. */
+    external fun nativeSetCheats(codes: Array<String>)
+
+    /** Overrides a core option, right away if [live], otherwise for games loaded from now on. */
+    external fun nativeSetCoreOption(key: String, value: String, live: Boolean)
+    /** GL thread only, once a game is loaded. */
+    external fun nativeSetControllerDevice(device: Int)
+    external fun nativeSetButtonState(port: Int, id: Int, pressed: Boolean)
+    external fun nativeSetAnalogState(port: Int, index: Int, axisId: Int, value: Short)
+    external fun nativeSetPointerState(x: Short, y: Short, pressed: Boolean)
+    external fun nativeSetShaderMode(mode: Int)
+    external fun nativeSetFastForward(enabled: Boolean)
+    external fun nativeSetMuted(muted: Boolean)
+    external fun nativeSetAmbient(enabled: Boolean)
+    /** Keeps the picture out of the top/bottom [top]/[bottom] pixels of the surface. */
+    external fun nativeSetPictureInsets(top: Int, bottom: Int)
+    /** The picture's [x, y, width, height] on the surface, from the top left. */
+    external fun nativeGetViewport(): IntArray
+    external fun nativeSetRewinding(enabled: Boolean)
+    /** GL thread only. */
+    external fun nativeCanRewind(): Boolean
+    external fun nativeIsLinkActive(): Boolean
+    /** GL thread only. Returns [width, height, ARGB pixels...]. */
+    external fun nativeCaptureFrame(): IntArray?
+
+    external fun nativeSaveState(path: String): Boolean
+    external fun nativeLoadState(path: String): Boolean
+    external fun nativeSaveSRAM(path: String): Boolean
+    external fun nativeLoadSRAM(path: String): Boolean
+
+    external fun nativeGetLastError(): String
+    external fun nativeGetCoreName(): String
+
+    external fun nativeHasNetpacket(): Boolean
+    external fun nativeStartNetpacket(localClientId: Int)
+    external fun nativeStopNetpacket()
+    external fun nativeOnPeerConnected(clientId: Int)
+    external fun nativeOnPeerDisconnected(clientId: Int)
+    external fun nativeOnNetpacketReceived(clientId: Int, data: ByteArray)
+}

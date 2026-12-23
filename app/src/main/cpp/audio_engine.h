@@ -1,0 +1,50 @@
+#ifndef AUDIO_ENGINE_H
+#define AUDIO_ENGINE_H
+
+#include "decimator.h"
+#include <aaudio/AAudio.h>
+#include <atomic>
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+
+class AudioEngine {
+public:
+    AudioEngine();
+    ~AudioEngine();
+
+    bool start(double inputSampleRate);
+    void stop();
+    void flush();
+    void pushSamples(const int16_t *data, size_t frames);
+    void setMuted(bool muted) { muted_.store(muted); }
+
+private:
+    static aaudio_data_callback_result_t dataCallback(
+        AAudioStream *stream, void *userData, void *audioData, int32_t numFrames);
+
+    AAudioStream *stream_ = nullptr;
+    double inputSampleRate_ = 48000.0;
+    int outputSampleRate_ = 48000;
+    std::atomic<bool> muted_{false};
+
+    Decimator decimator_; // producer thread only
+
+    // Continuous linear resampler state (producer thread only)
+    double resamplePhase_ = 0.0;
+    int16_t prevL_ = 0;
+    int16_t prevR_ = 0;
+    bool hasPrevSample_ = false;
+
+    // Last rendered sample for smooth underrun decay (consumer thread only)
+    int16_t lastOutL_ = 0;
+    int16_t lastOutR_ = 0;
+
+    // Lock-free SPSC ring buffer of stereo int16 samples (~340 ms at 48 kHz)
+    static constexpr size_t kRingCapacitySamples = 32768 * 2;
+    std::vector<int16_t> ring_;
+    std::atomic<size_t> readPos_{0};
+    std::atomic<size_t> writePos_{0};
+};
+
+#endif

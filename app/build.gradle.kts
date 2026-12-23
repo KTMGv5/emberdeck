@@ -1,0 +1,126 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "com.emberdeck.emu"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.emberdeck.emu"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17", "-O2", "-fvisibility=hidden")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                )
+            }
+        }
+    }
+
+    // The release key lives outside the project, so that it can't end up in git. See ./dev release.
+    val keyInfo = File(System.getProperty("user.home"), "Emberdeck-Release-Key/key.properties")
+    if (keyInfo.exists()) signingConfigs.create("release") {
+        val info = Properties().apply { keyInfo.inputStream().use { load(it) } }
+        storeFile = File(keyInfo.parentFile, info.getProperty("file"))
+        storePassword = info.getProperty("password")
+        keyAlias = info.getProperty("alias")
+        keyPassword = info.getProperty("password")
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+        debug {
+            isDebuggable = true
+            externalNativeBuild { cmake { cppFlags += "-DEMBERDECK_BENCH" } }
+        }
+    }
+
+    // full: all cores, and may download and import others. play: only what is built in, as Google Play
+    // asks, and without Snes9x and Gambatte (see the end of this file).
+    flavorDimensions += "store"
+    productFlavors {
+        create("full") {
+            dimension = "store"
+            isDefault = true
+        }
+        create("play") {
+            dimension = "store"
+            applicationIdSuffix = ".play" // so that both fit on one phone
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    buildFeatures {
+        viewBinding = true
+        buildConfig = true
+    }
+
+    // Cores built by cores/build.sh. Any that are missing can be downloaded in the full version instead.
+    sourceSets["main"].jniLibs.srcDir("../cores/out")
+    sourceSets["main"].assets.srcDirs("../cores/assets", "../docs") // docs: the privacy policy, also on the website
+
+    packaging {
+        jniLibs {
+            // Cores are opened by path, so they have to be unpacked at install
+            useLegacyPackaging = true
+        }
+    }
+}
+
+// Snes9x forbids commercial use and Gambatte is GPL v2 only, which don't go with the GPL v3 of other
+// parts. bsnes, SameBoy and mGBA play the same games.
+androidComponents {
+    onVariants(selector().withFlavor("store" to "play")) {
+        it.packaging.jniLibs.excludes.addAll("**/libsnes9x_*.so", "**/libgambatte_*.so")
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation("junit:junit:4.13.2")
+}

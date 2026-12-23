@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Quiet dev helper: prints only what matters (errors / one-line results).
+#   ./dev build | test | install | run | shot [file] | log [n] | crash | emu | check
+#   ./dev release   signed files: a bundle for Google Play and the full version
+#   ./dev controls <system> [wii controller]   preview a touch layout without a game
+#   ./dev bench max|paced|profile|waits|off [key=value,..] [core path]   time the next game (tag Emberdeck-Bench)
+# FLAVOR=play ./dev ... works on the Google Play version instead of the full one.
+# Targets the Android emulator. Use DEV_SERIAL=<serial> to target a real phone.
+set -uo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+SDK=$(sed -n 's/^sdk.dir=//p' local.properties)
+ADB="$SDK/platform-tools/adb"
+FLAVOR=${FLAVOR:-full}
+PKG=com.emberdeck.emu; [ "$FLAVOR" = full ] || PKG+=.$FLAVOR
+OUT=${DEV_OUT:-${TMPDIR:-/tmp}/emberdeck-dev}; mkdir -p "$OUT"
+
+serial() {
+  if [ -n "${DEV_SERIAL:-}" ]; then echo "$DEV_SERIAL"; return; fi
+  local s; s=$("$ADB" devices | awk '/^emulator-.*device$/{print $1; exit}')
+  [ -n "$s" ] || { echo "no emulator running (try: ./dev emu)" >&2; exit 1; }
+  echo "$s"
+}
+gradle_q() {
+  if ./gradlew "$@" -q --console=plain >"$OUT/gradle.log" 2>&1; then echo "ok: $*"
+  else grep -E '^e: |error:|FAILED|AssertionError|What went wrong|^> |AAPT' "$OUT/gradle.log" | sort -u | head -40
+       echo "FAILED: $* (full log: $OUT/gradle.log)"; return 1; fi
+}
+native_test() {
+  local t pids=()
+  for t in rewind_buffer decimator; do
+    ( g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=address,undefined -Iapp/src/main/cpp \
+      "app/src/test/cpp/${t}_test.cpp" -o "$OUT/${t}_test" && "$OUT/${t}_test" ) & pids+=($!)
+  done
+  for t in "${pids[@]}"; do wait "$t" || return 1; done
+}
+case "${1:-help}" in
+  build)   gradle_q ":app:assemble${FLAVOR^}Debug" ;;
+  release) [ -f "$HOME/Emberdeck-Release-Key/key.properties" ] || { echo "the release key is missing: ~/Emberdeck-Release-Key"; exit 1; }
+           gradle_q :app:bundlePlayRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/full/release/*.apk ;;
+  test)    native_test && gradle_q :app:testFullDebugUnitTest :app:testPlayDebugUnitTest ;;
+  install) s=$(serial) || exit 1; "$ADB" -s "$s" install -r "app/build/outputs/apk/$FLAVOR/debug/app-$FLAVOR-debug.apk" 2>&1 | tail -1 ;;
+  run)     s=$(serial) || exit 1; "$ADB" -s "$s" shell am start -n $PKG/com.emberdeck.emu.ui.MainActivity | tail -1 ;;
+  shot)    s=$(serial) || exit 1; f=${2:-$OUT/shot.png}; "$ADB" -s "$s" exec-out screencap -p >"$f"
+           python3 -c "import sys;from PIL import Image;p=sys.argv[1];i=Image.open(p).convert('RGB');i.thumbnail((900,900));i.save(p)" "$f" 2>/dev/null; echo "$f" ;;
+  log)     s=$(serial) || exit 1; "$ADB" -s "$s" logcat -d -v brief | grep -E 'Emberdeck|AndroidRuntime' | tail -n "${2:-25}" ;;
+  crash)   s=$(serial) || exit 1; "$ADB" -s "$s" logcat -d -b crash -v brief | tail -n "${2:-30}" ;;
+  emu)     avd=$("$SDK/emulator/emulator" -list-avds | head -1)
+           setsid nohup "$SDK/emulator/emulator" -avd "$avd" -no-snapshot-save -no-audio ${DEV_EMU_FLAGS:-} >"$OUT/emu.log" 2>&1 &
+           for _ in $(seq 90); do s=$("$ADB" devices | awk '/^emulator-.*device$/{print $1; exit}')
+             [ -n "$s" ] && [ "$("$ADB" -s "$s" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && { echo "booted $s"; exit 0; }; sleep 2; done
+           echo "emulator did not boot (see $OUT/emu.log)"; exit 1 ;;
+  controls) s=$(serial) || exit 1; "$ADB" -s "$s" shell am start -S -n $PKG/com.emberdeck.emu.debug.ControlsPreviewActivity --es system "${2:-gba}" ${3:+--es wii "$3"} | tail -1 ;;
+  bench)   s=$(serial) || exit 1; m=0; case "${2:-off}" in paced) m=1 ;; max) m=2 ;; profile) m=3 ;; waits) m=4 ;; esac
+           "$ADB" -s "$s" shell "setprop debug.emberdeck.bench $m; setprop debug.emberdeck.opts '${3:-}'; setprop debug.emberdeck.core '${4:-}'" ;;
+  check)   "$0" build && "$0" test && "$0" install && "$0" run ;;
+  *)       sed -n '2,8p' "$0" ;;
+esac

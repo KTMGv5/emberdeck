@@ -1,0 +1,80 @@
+diff --git a/Core/cheats.c b/Core/cheats.c
+index 8b5a7a0..50402b2 100644
+--- a/Core/cheats.c
++++ b/Core/cheats.c
+@@ -116,7 +116,7 @@ void GB_remove_cheat(GB_gameboy_t *gb, const GB_cheat_t *cheat)
+                 *hash = NULL;
+             }
+             else {
+-                *hash = malloc(sizeof(GB_cheat_hash_t) + sizeof(cheat) * (*hash)->size);
++                *hash = realloc(*hash, sizeof(GB_cheat_hash_t) + sizeof(cheat) * (*hash)->size);
+             }
+             break;
+         }
+diff --git a/libretro/Makefile.common b/libretro/Makefile.common
+index bac4b0f..85f5cc6 100644
+--- a/libretro/Makefile.common
++++ b/libretro/Makefile.common
+@@ -7,6 +7,7 @@ INCFLAGS := \
+    -I$(LIBRETRO_COMM_DIR)/include
+ 
+ SOURCES_C := \
++   $(CORE_DIR)/Core/cheats.c \
+    $(CORE_DIR)/Core/gb.c \
+    $(CORE_DIR)/Core/sgb.c \
+    $(CORE_DIR)/Core/apu.c \
+@@ -45,6 +46,6 @@ ifneq ($(STATIC_LINKING), 1)
+       $(LIBRETRO_COMM_DIR)/vfs/vfs_implementation.c
+ endif
+ 
+-CFLAGS += -DGB_DISABLE_TIMEKEEPING -DGB_DISABLE_REWIND -DGB_DISABLE_DEBUGGER -DGB_DISABLE_CHEATS
++CFLAGS += -DGB_DISABLE_TIMEKEEPING -DGB_DISABLE_REWIND -DGB_DISABLE_DEBUGGER
+ 
+ SOURCES_CXX :=	
+diff --git a/libretro/jni/Android.mk b/libretro/jni/Android.mk
+index 0a967b1..13416ba 100644
+--- a/libretro/jni/Android.mk
++++ b/libretro/jni/Android.mk
+@@ -20,6 +20,8 @@ LOCAL_MODULE    := retro
+ LOCAL_SRC_FILES := $(SOURCES_C)
+ LOCAL_CFLAGS    := -std=c99 $(COREFLAGS) $(CFLAGS)
+ LOCAL_LDFLAGS   := -Wl,-version-script=$(CORE_DIR)/libretro/link.T
++# Link-time optimisation skips one unroll hint, which the NDK would otherwise treat as an error
++LOCAL_DISABLE_FATAL_LINKER_WARNINGS := true
+ include $(BUILD_SHARED_LIBRARY)
+ 
+ $(CORE_DIR)/libretro/%_boot.c: $(CORE_DIR)/BootROMs/prebuilt/%_boot.bin
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 134f3cf..9d89089 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1846,11 +1846,26 @@ size_t retro_get_memory_size(unsigned type)
+ }
+ 
+ void retro_cheat_reset(void)
+-{}
++{
++    size_t count = 0;
++    const GB_cheat_t *const *cheats;
++    while ((cheats = GB_get_cheats(&gameboy[0], &count)) && count) {
++        GB_remove_cheat(&gameboy[0], cheats[0]);
++    }
++}
+ 
+ void retro_cheat_set(unsigned index, bool enabled, const char *code)
+ {
++    // One code per call. GameShark: type or bank, value, low byte of the address, high byte
++    unsigned bank, value, low, high;
++    char rest;
+     (void)index;
+-    (void)enabled;
+-    (void)code;
++    if (!code) return;
++    GB_set_cheats_enabled(&gameboy[0], true);
++    if (sscanf(code, "%2x%2x%2x%2x%c", &bank, &value, &low, &high, &rest) == 4 && strlen(code) == 8) {
++        GB_add_cheat(&gameboy[0], "", high << 8 | low, bank >= 0x80 ? bank & 0xF : GB_CHEAT_ANY_BANK, value, 0, false, enabled);
++    }
++    else {
++        GB_import_cheat(&gameboy[0], code, "", enabled);
++    }
+ }

@@ -1,0 +1,187 @@
+#ifndef LIBRETRO_HOST_H
+#define LIBRETRO_HOST_H
+
+#include "bench.h"
+#include "libretro.h"
+#include "gl_renderer.h"
+#include "audio_engine.h"
+#include "rewind_buffer.h"
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include <mutex>
+
+class LibretroHost {
+public:
+    LibretroHost();
+    ~LibretroHost();
+
+    bool loadCoreAndGame(
+        const std::string &corePath,
+        const std::string &romPath,
+        const std::string &systemDir,
+        const std::string &saveDir,
+        bool preferHwGl
+    );
+    void unload();
+
+    // Must be called on the OpenGL ES thread
+    bool initGL();
+    void resizeGL(int width, int height);
+    void runFrame();
+    void renderFrame();
+    void destroyGL();
+
+    void reset();
+    /** GL thread. [console] is one of RetroAchievements' numbers, [server] is empty but for tests. */
+    void startAchievements(const std::string &user, const std::string &token, const std::string &romPath, unsigned console, const std::string &server);
+    /** GL thread. Replaces all cheats that are on. */
+    void setCheats(const std::vector<std::string> &codes);
+    /** Takes the place of our default for a core option, right away if [live], else from the next game. */
+    void setCoreOption(const std::string &key, const std::string &value, bool live);
+    /** A setting the core offers: fills in its default, and replaces a value it does not know. */
+    void declareOption(const std::string &key, const std::string &defaultValue, const std::vector<std::string> &values);
+    // GL thread. Ports other than the first are left unplugged.
+    void setControllerDevice(unsigned device);
+    void setButtonState(int port, int id, bool pressed);
+    void setAnalogState(int port, int index, int axisId, int16_t value);
+    void setPointerState(int16_t x, int16_t y, bool pressed);
+    void setShaderMode(int mode);
+    void setFastForward(bool enabled);
+    void setMuted(bool muted);
+    void setAmbient(bool enabled) { renderer_.setAmbientEnabled(enabled); }
+    void setPictureInsets(int top, int bottom) { renderer_.setPictureInsets(top, bottom); }
+    void getViewport(int out[4]) const { renderer_.getViewport(out); }
+    void setRewinding(bool enabled);
+    bool canRewind();
+    /** Gets 0 to 255 when the strength changes, and again now and then while it stays above 0. */
+    void setRumbleCallback(void (*callback)(int)) { rumbleCallback_ = callback; }
+    bool captureFrame(std::vector<uint32_t> &argb, unsigned &w, unsigned &h) {
+        return renderer_.captureFrame(argb, w, h);
+    }
+
+    bool saveState(const std::string &path);
+    bool loadState(const std::string &path);
+    bool saveSRAM(const std::string &path);
+    bool loadSRAM(const std::string &path);
+    /** The clock some cartridges have. Cores store it differently, so each gets its own file. */
+    std::string clockPath(const std::string &sramPath) const { return sramPath + "." + coreName_ + ".rtc"; }
+
+    bool isLoaded() const { return gameLoaded_.load(); }
+    bool isHwRender() const { return hwRenderRequested_; }
+    bool hasNetpacketInterface() const;
+    double getFps() const { return avInfo_.timing.fps > 1.0 ? avInfo_.timing.fps : 60.0; }
+    std::string getCoreName() const { return coreName_; }
+    std::string getLastError() const { return lastError_; }
+
+    // Libretro static callbacks
+    static bool cbEnvironment(unsigned cmd, void *data);
+    static void cbVideoRefresh(const void *data, unsigned width, unsigned height, size_t pitch);
+    static void cbAudioSample(int16_t left, int16_t right);
+    static size_t cbAudioSampleBatch(const int16_t *data, size_t frames);
+    static void cbInputPoll();
+    static bool cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength);
+    static int16_t cbInputState(unsigned port, unsigned device, unsigned index, unsigned id);
+    static uintptr_t cbHwGetCurrentFramebuffer();
+    static retro_proc_address_t cbHwGetProcAddress(const char *sym);
+    static void cbLog(enum retro_log_level level, const char *fmt, ...);
+
+private:
+    bool resolveSymbols();
+    void runCoreFrame();
+    void runRewindStep();
+    void setupDefaultOptions();
+    void ensureHwFboReady();
+    void notifyHwContextReset();
+
+    void *dlHandle_ = nullptr;
+
+    // Resolved libretro functions
+    retro_set_environment_t fn_set_environment_ = nullptr;
+    retro_set_video_refresh_t fn_set_video_refresh_ = nullptr;
+    retro_set_audio_sample_t fn_set_audio_sample_ = nullptr;
+    retro_set_audio_sample_batch_t fn_set_audio_sample_batch_ = nullptr;
+    retro_set_input_poll_t fn_set_input_poll_ = nullptr;
+    retro_set_input_state_t fn_set_input_state_ = nullptr;
+    retro_init_t fn_init_ = nullptr;
+    retro_deinit_t fn_deinit_ = nullptr;
+    retro_api_version_t fn_api_version_ = nullptr;
+    retro_get_system_info_t fn_get_system_info_ = nullptr;
+    retro_get_system_av_info_t fn_get_system_av_info_ = nullptr;
+    retro_set_controller_port_device_t fn_set_controller_port_device_ = nullptr;
+    retro_reset_t fn_reset_ = nullptr;
+    retro_cheat_reset_t fn_cheat_reset_ = nullptr;
+    retro_cheat_set_t fn_cheat_set_ = nullptr;
+    retro_run_t fn_run_ = nullptr;
+    retro_serialize_size_t fn_serialize_size_ = nullptr;
+    retro_serialize_t fn_serialize_ = nullptr;
+    retro_unserialize_t fn_unserialize_ = nullptr;
+    retro_load_game_t fn_load_game_ = nullptr;
+    retro_unload_game_t fn_unload_game_ = nullptr;
+    retro_get_memory_data_t fn_get_memory_data_ = nullptr;
+    retro_get_memory_size_t fn_get_memory_size_ = nullptr;
+
+    GLRenderer renderer_;
+    AudioEngine audio_;
+
+    std::string systemDir_;
+    std::string saveDir_;
+    std::string corePath_;
+    std::string coreName_;
+    std::string lastError_;
+
+    retro_system_info sysInfo_{};
+    retro_system_av_info avInfo_{};
+    retro_hw_render_callback hwCb_{};
+    bool hwRenderRequested_ = false;
+    bool hwContextReady_ = false;
+    bool preferHwGl_ = true;
+    bool glInitialized_ = false;
+
+    std::atomic<bool> coreLoaded_{false};
+    std::atomic<bool> gameLoaded_{false};
+    std::atomic<bool> fastForward_{false};
+    Bench bench_;
+    std::atomic<bool> varsUpdated_{false};
+
+    // Frame-rate pacing for high-refresh-rate displays (e.g., 120 Hz)
+    std::chrono::steady_clock::time_point lastFrameTime_{};
+    bool hasLastFrameTime_ = false;
+    double frameAccumulatorSec_ = 0.0;
+
+    // Rewind (GL thread only, except the request flag)
+    static constexpr size_t kMaxRewindStateBytes = 4u << 20;
+    static constexpr int kRewindInterval = 4;      // frames between snapshots
+    static constexpr double kRewindStepSec = 1.0 / 30.0; // => plays back at about 2x
+    RewindBuffer rewind_{48u << 20};
+    std::vector<uint8_t> rewindScratch_;
+    std::atomic<bool> rewindRequested_{false};
+    bool rewinding_ = false;
+    int rewindCounter_ = 0;
+    bool rewindTooBig_ = false; // this game's states are over the limit
+
+    std::unordered_map<std::string, std::string> coreOptions_;
+    std::unordered_map<std::string, std::string> optionOverrides_;
+    std::mutex optionsMutex_;
+
+    void (*rumbleCallback_)(int) = nullptr;
+    std::mutex rumbleMutex_;
+    uint16_t rumbleMotors_[2] = {};
+    int rumbleLevel_ = 0;
+    std::chrono::steady_clock::time_point rumbleSent_{};
+
+    // Input state for up to 4 ports
+    static constexpr int kMaxPorts = 4;
+    std::atomic<uint32_t> buttonMasks_[kMaxPorts];
+    std::atomic<int16_t> analogAxes_[kMaxPorts][2][2];
+    std::atomic<int16_t> pointerX_{0};
+    std::atomic<int16_t> pointerY_{0};
+    std::atomic<bool> pointerPressed_{false};
+};
+
+extern LibretroHost gHost;
+
+#endif

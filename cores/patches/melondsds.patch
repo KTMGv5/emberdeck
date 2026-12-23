@@ -1,0 +1,351 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 30aefe1..6a53d75 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -77,8 +77,8 @@ set(ENABLE_OGLRENDERER ${ENABLE_OPENGL})
+ set(OPENGL_PROFILE ${DEFAULT_OPENGL_PROFILE} CACHE STRING "OpenGL profile to use if OpenGL is enabled. Valid values are 'OpenGL', 'OpenGLES2', 'OpenGLES3', 'OpenGLES31', and 'OpenGLES32'.")
+ set_property(CACHE OPENGL_PROFILE PROPERTY STRINGS OpenGL OpenGLES2 OpenGLES3)
+ 
+-if (ENABLE_OPENGL AND (NOT OPENGL_PROFILE STREQUAL "OpenGL"))
+-    message(FATAL_ERROR "melonDS does not support OpenGL ES yet")
++if (ENABLE_OPENGL AND (NOT OPENGL_PROFILE STREQUAL "OpenGL") AND (NOT OPENGL_PROFILE STREQUAL "OpenGLES32"))
++    message(FATAL_ERROR "melonDS needs OpenGL ES 3.2")
+ endif()
+ 
+ if (APPLE)
+diff --git a/cmake/ConfigureFeatures.cmake b/cmake/ConfigureFeatures.cmake
+index 0cff7ea..db59104 100644
+--- a/cmake/ConfigureFeatures.cmake
++++ b/cmake/ConfigureFeatures.cmake
+@@ -62,7 +62,11 @@ if (ENABLE_OPENGL)
+     elseif (OPENGL_PROFILE STREQUAL "OpenGLES31")
+         find_package(OpenGLES OPTIONAL_COMPONENTS V31)
+     elseif (OPENGL_PROFILE STREQUAL "OpenGLES32")
+-        find_package(OpenGLES OPTIONAL_COMPONENTS V32)
++        # The code is written against desktop OpenGL's headers and loads all functions at runtime;
++        # src/libretro/gles.cpp provides what OpenGL ES doesn't have.
++        # Set OPENGL_INCLUDE_DIR to a folder with GL/gl.h and GL/glext.h if the platform has none.
++        set(OpenGL_OpenGL_FOUND ON)
++        set(HAVE_GLES_WRAPPER ON)
+     else()
+         get_property(OpenGLProfiles CACHE OPENGL_PROFILE PROPERTY STRINGS)
+         message(FATAL_ERROR "Expected an OpenGL profile in '${OpenGLProfiles}', got '${OPENGL_PROFILE}'")
+@@ -233,6 +237,10 @@ function(add_common_definitions TARGET)
+         target_compile_definitions(${TARGET} PUBLIC HAVE_OPENGL OGLRENDERER_ENABLED CORE ENABLE_OGLRENDERER)
+     endif ()
+ 
++    if (HAVE_GLES_WRAPPER)
++        target_compile_definitions(${TARGET} PUBLIC HAVE_GLES_WRAPPER)
++    endif ()
++
+     if (HAVE_OPENGL_MODERN)
+         target_compile_definitions(${TARGET} PUBLIC HAVE_OPENGL_MODERN)
+     endif ()
+diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
+index d8b1062..e3054fd 100644
+--- a/src/libretro/CMakeLists.txt
++++ b/src/libretro/CMakeLists.txt
+@@ -219,6 +219,9 @@ if (HAVE_OPENGL OR HAVE_OPENGLES)
+         render/opengl.cpp
+         render/opengl.hpp
+     )
++    if (HAVE_GLES_WRAPPER)
++        target_sources(melondsds_libretro PRIVATE gles.cpp gles.hpp)
++    endif()
+ endif()
+ 
+ if (HAVE_OPENGL)
+diff --git a/src/libretro/gles.cpp b/src/libretro/gles.cpp
+new file mode 100644
+index 0000000..f82097b
+--- /dev/null
++++ b/src/libretro/gles.cpp
+@@ -0,0 +1,193 @@
++/*
++    melonDS's OpenGL renderer on OpenGL ES 3.2.
++
++    The core looks up every OpenGL function by name, so desktop functions that OpenGL ES lacks or
++    that behave differently there are swapped at that point for the equivalents in this file.
++    Shaders are written for "#version 140" and get an OpenGL ES header when they're compiled.
++
++    melonDS DS is free software: you can redistribute it and/or modify it under
++    the terms of the GNU General Public License as published by the Free
++    Software Foundation, either version 3 of the License, or (at your option)
++    any later version.
++*/
++
++#include "gles.hpp"
++
++#include <GLES3/gl32.h>
++
++#include <cstdint>
++#include <cstring>
++#include <string>
++#include <vector>
++
++namespace {
++    constexpr GLenum UNSIGNED_SHORT_1_5_5_5_REV = 0x8366;
++    constexpr GLenum WRITE_ONLY = 0x88B9;
++
++    MelonDsDs::GlProcAddress frontendProc = nullptr;
++
++    // The real functions, each looked up the first time it's used
++    template<typename F>
++    F Real(F& function, const char* name) noexcept {
++        if (!function) function = reinterpret_cast<F>(frontendProc(name));
++        return function;
++    }
++#define REAL(type, name) ([] { static type function = nullptr; return Real(function, name); }())
++
++    // A1BGR5 as the DS has it, to the RGB5A1 that OpenGL ES takes
++    const void* ConvertPixels(const void* pixels, size_t count) {
++        thread_local std::vector<uint16_t> converted;
++        if (!pixels) return nullptr;
++        converted.resize(count);
++        auto* source = static_cast<const uint16_t*>(pixels);
++        for (size_t i = 0; i < count; ++i) {
++            uint16_t c = source[i];
++            converted[i] = (c & 0x1F) << 11 | (c & 0x3E0) << 1 | (c >> 9 & 0x3E) | c >> 15;
++        }
++        return converted.data();
++    }
++
++    void TexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format, GLenum type, const void* pixels) {
++        if (type == UNSIGNED_SHORT_1_5_5_5_REV) {
++            pixels = ConvertPixels(pixels, size_t(w) * h);
++            type = GL_UNSIGNED_SHORT_5_5_5_1;
++        }
++        REAL(PFNGLTEXIMAGE2DPROC, "glTexImage2D")(target, level, internal, w, h, border, format, type, pixels);
++    }
++
++    void TexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, const void* pixels) {
++        if (type == UNSIGNED_SHORT_1_5_5_5_REV) {
++            pixels = ConvertPixels(pixels, size_t(w) * h);
++            type = GL_UNSIGNED_SHORT_5_5_5_1;
++        }
++        REAL(PFNGLTEXSUBIMAGE2DPROC, "glTexSubImage2D")(target, level, x, y, w, h, format, type, pixels);
++    }
++
++    void TexImage3D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLsizei d, GLint border, GLenum format, GLenum type, const void* pixels) {
++        if (type == UNSIGNED_SHORT_1_5_5_5_REV) {
++            pixels = ConvertPixels(pixels, size_t(w) * h * d);
++            type = GL_UNSIGNED_SHORT_5_5_5_1;
++        }
++        REAL(PFNGLTEXIMAGE3DPROC, "glTexImage3D")(target, level, internal, w, h, d, border, format, type, pixels);
++    }
++
++    void TexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d, GLenum format, GLenum type, const void* pixels) {
++        if (type == UNSIGNED_SHORT_1_5_5_5_REV) {
++            pixels = ConvertPixels(pixels, size_t(w) * h * d);
++            type = GL_UNSIGNED_SHORT_5_5_5_1;
++        }
++        REAL(PFNGLTEXSUBIMAGE3DPROC, "glTexSubImage3D")(target, level, x, y, z, w, h, d, format, type, pixels);
++    }
++
++    void ReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void* pixels) {
++        auto* real = REAL(PFNGLREADPIXELSPROC, "glReadPixels");
++        if (type != UNSIGNED_SHORT_1_5_5_5_REV) {
++            real(x, y, w, h, format, type, pixels);
++            return;
++        }
++        // Reading bytes is the only combination that OpenGL ES guarantees for this
++        thread_local std::vector<uint8_t> bytes;
++        size_t count = size_t(w) * h;
++        bytes.resize(count * 4);
++        real(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
++        auto* out = static_cast<uint16_t*>(pixels);
++        for (size_t i = 0; i < count; ++i) {
++            const uint8_t* p = &bytes[i * 4];
++            out[i] = p[0] >> 3 | (p[1] >> 3) << 5 | (p[2] >> 3) << 10 | (p[3] >> 7) << 15;
++        }
++    }
++
++    void ClearDepth(double depth) {
++        REAL(PFNGLCLEARDEPTHFPROC, "glClearDepthf")(static_cast<GLfloat>(depth));
++    }
++
++    void DepthRange(double n, double f) {
++        REAL(PFNGLDEPTHRANGEFPROC, "glDepthRangef")(static_cast<GLfloat>(n), static_cast<GLfloat>(f));
++    }
++
++    void DrawBuffer(GLenum buffer) {
++        REAL(PFNGLDRAWBUFFERSPROC, "glDrawBuffers")(1, &buffer);
++    }
++
++    void* MapBuffer(GLenum target, GLenum access) {
++        GLint size = 0;
++        REAL(PFNGLGETBUFFERPARAMETERIVPROC, "glGetBufferParameteriv")(target, GL_BUFFER_SIZE, &size);
++        // melonDS only maps buffers to replace all of what's in them
++        GLbitfield bits = access == WRITE_ONLY ? GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT : GL_MAP_READ_BIT;
++        return REAL(PFNGLMAPBUFFERRANGEPROC, "glMapBufferRange")(target, 0, size, bits);
++    }
++
++    // ShaderSource numbers the outputs instead
++    void BindFragDataLocation(GLuint, GLuint, const char*) {}
++
++    // Never used by the renderer, but the core insists that they exist
++    void GetTexImage(GLenum, GLint, GLenum, GLenum, void*) {}
++    void PolygonMode(GLenum, GLenum) {}
++
++    void ShaderSource(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* lengths) {
++        std::string source;
++        for (GLsizei i = 0; i < count; ++i) {
++            if (lengths && lengths[i] >= 0) source.append(strings[i], lengths[i]);
++            else source.append(strings[i]);
++        }
++
++        constexpr const char* DESKTOP_VERSION = "#version 140";
++        if (size_t version = source.find(DESKTOP_VERSION); version != std::string::npos) {
++            GLint type = 0;
++            REAL(PFNGLGETSHADERIVPROC, "glGetShaderiv")(shader, GL_SHADER_TYPE, &type);
++            if (type == GL_FRAGMENT_SHADER) {
++                // Every shader declares its outputs in the order of the buffers they go to
++                constexpr const char* OUTPUT = "\nout vec4 ";
++                int location = 0;
++                for (size_t at = source.find(OUTPUT); at != std::string::npos; at = source.find(OUTPUT, at)) {
++                    std::string layout = "layout(location = " + std::to_string(location++) + ") ";
++                    source.insert(at + 1, layout);
++                    at += layout.size() + 1;
++                }
++            }
++            source.replace(version, strlen(DESKTOP_VERSION),
++                "#version 320 es\n"
++                "precision highp float;\n"
++                "precision highp int;\n"
++                "precision highp sampler2D;\n"
++                "precision highp sampler2DArray;\n"
++                "precision highp isampler2D;\n"
++                "precision highp usampler2D;\n"
++                "precision highp usampler2DArray;"
++            );
++        }
++
++        const GLchar* text = source.c_str();
++        auto length = static_cast<GLint>(source.size());
++        REAL(PFNGLSHADERSOURCEPROC, "glShaderSource")(shader, 1, &text, &length);
++    }
++
++    struct Replacement { const char* Name; void* Function; };
++    const Replacement REPLACEMENTS[] = {
++        {"glTexImage2D", reinterpret_cast<void*>(TexImage2D)},
++        {"glTexSubImage2D", reinterpret_cast<void*>(TexSubImage2D)},
++        {"glTexImage3D", reinterpret_cast<void*>(TexImage3D)},
++        {"glTexSubImage3D", reinterpret_cast<void*>(TexSubImage3D)},
++        {"glReadPixels", reinterpret_cast<void*>(ReadPixels)},
++        {"glClearDepth", reinterpret_cast<void*>(ClearDepth)},
++        {"glDepthRange", reinterpret_cast<void*>(DepthRange)},
++        {"glDrawBuffer", reinterpret_cast<void*>(DrawBuffer)},
++        {"glMapBuffer", reinterpret_cast<void*>(MapBuffer)},
++        {"glBindFragDataLocation", reinterpret_cast<void*>(BindFragDataLocation)},
++        {"glGetTexImage", reinterpret_cast<void*>(GetTexImage)},
++        {"glPolygonMode", reinterpret_cast<void*>(PolygonMode)},
++        {"glShaderSource", reinterpret_cast<void*>(ShaderSource)},
++    };
++
++    MelonDsDs::GlFunction ProcAddress(const char* name) {
++        for (const Replacement& r : REPLACEMENTS) {
++            if (!strcmp(r.Name, name)) return reinterpret_cast<MelonDsDs::GlFunction>(r.Function);
++        }
++        return frontendProc(name);
++    }
++}
++
++MelonDsDs::GlProcAddress MelonDsDs::WrapProcAddressForGles(GlProcAddress frontend) noexcept {
++    frontendProc = frontend;
++    return ProcAddress;
++}
+diff --git a/src/libretro/gles.hpp b/src/libretro/gles.hpp
+new file mode 100644
+index 0000000..1d81e95
+--- /dev/null
++++ b/src/libretro/gles.hpp
+@@ -0,0 +1,12 @@
++#ifndef MELONDSDS_GLES_HPP
++#define MELONDSDS_GLES_HPP
++
++namespace MelonDsDs {
++    using GlFunction = void (*)();
++    using GlProcAddress = GlFunction (*)(const char* name);
++
++    /// Returns a lookup that finds desktop OpenGL functions on top of the frontend's OpenGL ES 3.2 ones.
++    GlProcAddress WrapProcAddressForGles(GlProcAddress frontend) noexcept;
++}
++
++#endif //MELONDSDS_GLES_HPP
+diff --git a/src/libretro/glsl/melondsds.vert b/src/libretro/glsl/melondsds.vert
+index b7a6e16..5419015 100644
+--- a/src/libretro/glsl/melondsds.vert
++++ b/src/libretro/glsl/melondsds.vert
+@@ -14,7 +14,7 @@ void main()
+ {
+     vec4 fpos;
+     fpos.xy = ((vPosition * 2.0) / uScreenSize) - 1.0;
+-    fpos.y *= -1;
++    fpos.y *= -1.0;
+     fpos.z = 0.0;
+     fpos.w = 1.0;
+     gl_Position = fpos;
+diff --git a/src/libretro/render/opengl.cpp b/src/libretro/render/opengl.cpp
+index d2aec34..d380578 100644
+--- a/src/libretro/render/opengl.cpp
++++ b/src/libretro/render/opengl.cpp
+@@ -37,6 +37,7 @@
+ #include "../core/core.hpp"
+ #include "exceptions.hpp"
+ #include "format.hpp"
++#include "gles.hpp"
+ #include "screenlayout.hpp"
+ #include "tracy.hpp"
+ 
+@@ -188,6 +189,11 @@ MelonDsDs::OpenGLRenderState::OpenGLRenderState(RenderMode mode) : _mode(mode) {
+         _hw_render.version_major = COMPUTE_GL_VERSION.first;
+         _hw_render.version_minor = COMPUTE_GL_VERSION.second;
+     }
++#endif
++#ifdef HAVE_GLES_WRAPPER
++    _hw_render.context_type = RETRO_HW_CONTEXT_OPENGLES_VERSION;
++    _hw_render.version_major = 3;
++    _hw_render.version_minor = 2;
+ #endif
+     _hw_render.context_reset = HardwareContextReset;
+     _hw_render.context_destroy = HardwareContextDestroyed;
+@@ -207,7 +213,11 @@ MelonDsDs::OpenGLRenderState::OpenGLRenderState(RenderMode mode) : _mode(mode) {
+ 
+     retro_assert(_hw_render.debug_context == wantsDebugContext);
+ 
++    #ifdef HAVE_GLES_WRAPPER
++    gl_query_core_context_set(true); // As in a core context, extensions are listed one by one
++#else
+     gl_query_core_context_set(_hw_render.context_type == RETRO_HW_CONTEXT_OPENGL_CORE);
++#endif
+ }
+ 
+ MelonDsDs::OpenGLRenderState::~OpenGLRenderState() noexcept {
+@@ -247,12 +257,17 @@ void MelonDsDs::OpenGLRenderState::ContextReset(melonDS::NDS& nds, const CoreCon
+         throw opengl_not_initialized_exception();
+     }
+ 
++    auto getProcAddress = _hw_render.get_proc_address;
++#ifdef HAVE_GLES_WRAPPER
++    getProcAddress = WrapProcAddressForGles(getProcAddress);
++#endif
++
+     // The core doesn't link against OpenGL,
+     // so the OpenGL 1.0/1.1 functions that glsym doesn't cover
+     // must be resolved before we make our first OpenGL call
+     // (see PlatformOGLPrivate.h)
+     rglgen_resolve_symbols_custom(
+-        reinterpret_cast<rglgen_proc_address_t>(_hw_render.get_proc_address),
++        reinterpret_cast<rglgen_proc_address_t>(getProcAddress),
+         melondsds_base_gl_symbol_map
+     );
+ 
+@@ -272,7 +287,7 @@ void MelonDsDs::OpenGLRenderState::ContextReset(melonDS::NDS& nds, const CoreCon
+     }
+ 
+     // Now resolve everything else that glsym knows about
+-    rglgen_resolve_symbols(_hw_render.get_proc_address);
++    rglgen_resolve_symbols(getProcAddress);
+     TracyGpuContext; // Must be called AFTER the function pointers are bound!
+ 
+     const char *vendor   = (const char*)glGetString(GL_VENDOR);
