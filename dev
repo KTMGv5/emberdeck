@@ -36,7 +36,7 @@ native_test() {
 case "${1:-help}" in
   build)   gradle_q ":app:assemble${FLAVOR^}Debug" ;;
   sources) # the source of the cores in the Google Play version, to attach to a release
-           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --sort=name -cf - cores/versions.txt cores/build.sh cores/patches cores/include \
+           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --sort=name -cf - cores/versions.txt cores/build.sh cores/patches cores/include cores/link \
              cores/src/{sameboy,mgba,gpsp,melondsds,melonds,azahar,dolphin,nestopia,fceumm,bsnes} cores/build/melondsds-arm64-v8a/_deps/*-src |
              zstd -T8 -12 -q -f -o app/build/beta/emberdeck-core-sources.tar.zst && ls -1 app/build/beta/*.zst ;;
   release) [ -f "$HOME/Emberdeck-Release-Key/key.properties" ] || { echo "the release key is missing: ~/Emberdeck-Release-Key"; exit 1; }

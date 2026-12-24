@@ -2,6 +2,7 @@
 #define NETPACKET_BRIDGE_H
 
 #include "libretro.h"
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 #include <mutex>
@@ -25,7 +26,8 @@ public:
     bool hasInterface() const { return hasInterface_; }
     bool isSessionActive() const { return sessionActive_; }
 
-    void startSession(uint16_t localClientId);
+    // [tellBoth]: libretro only tells the host about its guests, but our own link play wants to know on both sides
+    void startSession(uint16_t localClientId, bool tellBoth);
     void stopSession();
     void poll();
 
@@ -42,7 +44,8 @@ private:
 
     retro_netpacket_callback coreCb_{};
     bool hasInterface_ = false;
-    bool sessionActive_ = false;
+    std::atomic<bool> sessionActive_{false}; // the UI reads it
+    bool tellsPeers_ = false;
     SendCallback sendCb_;
 
     std::mutex mutex_;

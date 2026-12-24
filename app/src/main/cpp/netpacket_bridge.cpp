@@ -24,11 +24,13 @@ void NetpacketBridge::clearCoreInterface() {
     hasInterface_ = false;
 }
 
-void NetpacketBridge::startSession(uint16_t localClientId) {
+void NetpacketBridge::startSession(uint16_t localClientId, bool tellBoth) {
     if (!hasInterface_ || !coreCb_.start) {
         LOGI("Netpacket start skipped (core does not expose netpacket interface)");
         return;
     }
+    if (sessionActive_) stopSession();
+    tellsPeers_ = tellBoth || localClientId == 0;
     sessionActive_ = true;
     coreCb_.start(localClientId, &NetpacketBridge::staticSend, &NetpacketBridge::staticPollReceive);
     LOGI("Netpacket session started (localClientId=%u)", localClientId);
@@ -87,7 +89,7 @@ void NetpacketBridge::drainIncoming() {
     while (!connects.empty()) {
         uint16_t cid = connects.front();
         connects.pop();
-        if (coreCb_.connected) coreCb_.connected(cid);
+        if (tellsPeers_ && coreCb_.connected) coreCb_.connected(cid);
     }
 
     while (!pkts.empty()) {

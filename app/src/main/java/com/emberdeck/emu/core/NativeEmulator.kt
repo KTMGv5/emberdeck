@@ -129,8 +129,17 @@ object NativeEmulator {
     external fun nativeGetCoreName(): String
 
     external fun nativeHasNetpacket(): Boolean
+
+    /* GL thread only, all five */
     external fun nativeStartNetpacket(localClientId: Int)
     external fun nativeStopNetpacket()
+    /** What the core reports, see LinkManager, or -1 if it links in its own way. */
+    external fun nativeLinkStatus(): Int
+    /** Frames between pressing a button and its effect. */
+    external fun nativeLinkDelay(): Int
+    /** The other phone's game if it's a different one, or "". Before [nativeStartNetpacket]. */
+    external fun nativeSetLinkPartnerGame(path: String): Boolean
+
     external fun nativeOnPeerConnected(clientId: Int)
     external fun nativeOnPeerDisconnected(clientId: Int)
     external fun nativeOnNetpacketReceived(clientId: Int, data: ByteArray)

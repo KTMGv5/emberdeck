@@ -2,60 +2,72 @@ package com.emberdeck.emu.netplay
 
 import java.io.DataInputStream
 import java.io.DataOutputStream
-import java.io.InputStream
-import java.io.OutputStream
+import java.io.IOException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
-/**
- * Shared binary framing codec used by both Wi-Fi LAN (GBA/NDS/3DS) and
- * Bluetooth Classic RFCOMM (NDS/GBA local trading) transports.
- *
- * Frame layout:
- *   uint16 clientId (big-endian)
- *   int32  flags    (big-endian)
- *   int32  length   (big-endian)
- *   byte[] payload
- */
-data class NetpacketFrame(
-    val clientId: Int,
-    val flags: Int,
-    val payload: ByteArray
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is NetpacketFrame) return false
-        return clientId == other.clientId && flags == other.flags && payload.contentEquals(other.payload)
-    }
-
-    override fun hashCode(): Int {
-        var result = clientId
-        result = 31 * result + flags
-        result = 31 * result + payload.contentHashCode()
-        return result
+/** One message between two linked phones. */
+class NetpacketFrame(val kind: Int, val payload: ByteArray) {
+    companion object {
+        /** From the emulator core on one phone to the one on the other. */
+        const val CORE = 0
+        /** Between the two apps, as text. */
+        const val APP = 1
     }
 }
 
+/** On the wire: a byte with the kind, the length as four bytes, the content. Long content is compressed. */
 object NetpacketCodec {
-    private const val MAX_PACKET_SIZE = 2 * 1024 * 1024 // 2 MB sanity limit
+    private const val COMPRESSED = 0x80
+    private const val COMPRESS_FROM = 4096
+    private const val MAX_SIZE = 8 * 1024 * 1024
 
-    fun encode(frame: NetpacketFrame, out: OutputStream) {
-        val dos = DataOutputStream(out)
-        dos.writeShort(frame.clientId and 0xFFFF)
-        dos.writeInt(frame.flags)
-        dos.writeInt(frame.payload.size)
-        dos.write(frame.payload)
-        dos.flush()
+    fun encode(frame: NetpacketFrame, out: DataOutputStream) {
+        if (frame.payload.size < COMPRESS_FROM) {
+            out.writeByte(frame.kind)
+            out.writeInt(frame.payload.size)
+            out.write(frame.payload)
+            return
+        }
+        val deflater = Deflater(Deflater.BEST_SPEED)
+        try {
+            deflater.setInput(frame.payload)
+            deflater.finish()
+            val buffer = ByteArray(frame.payload.size + frame.payload.size / 100 + 64)
+            var size = 0
+            while (!deflater.finished()) size += deflater.deflate(buffer, size, buffer.size - size)
+            out.writeByte(frame.kind or COMPRESSED)
+            out.writeInt(size + 4)
+            out.writeInt(frame.payload.size)
+            out.write(buffer, 0, size)
+        } finally {
+            deflater.end()
+        }
     }
 
-    fun decode(input: InputStream): NetpacketFrame {
-        val dis = DataInputStream(input)
-        val clientId = dis.readUnsignedShort()
-        val flags = dis.readInt()
-        val len = dis.readInt()
-        if (len < 0 || len > MAX_PACKET_SIZE) {
-            throw IllegalStateException("Invalid netpacket frame length: $len")
+    fun decode(input: DataInputStream): NetpacketFrame {
+        val kind = input.readUnsignedByte()
+        val length = input.readInt()
+        if (length !in 0..MAX_SIZE) throw IOException("Bad message length $length")
+        if (kind and COMPRESSED == 0) return NetpacketFrame(kind, ByteArray(length).also(input::readFully))
+        val size = input.readInt()
+        if (size !in 0..MAX_SIZE || length < 4) throw IOException("Bad message length $size")
+        val packed = ByteArray(length - 4).also(input::readFully)
+        val inflater = Inflater()
+        try {
+            inflater.setInput(packed)
+            val payload = ByteArray(size)
+            var done = 0
+            while (done < size) {
+                val n = inflater.inflate(payload, done, size - done)
+                if (n == 0) throw IOException("Broken message")
+                done += n
+            }
+            return NetpacketFrame(kind and COMPRESSED.inv(), payload)
+        } catch (e: java.util.zip.DataFormatException) {
+            throw IOException(e)
+        } finally {
+            inflater.end()
         }
-        val payload = ByteArray(len)
-        dis.readFully(payload)
-        return NetpacketFrame(clientId = clientId, flags = flags, payload = payload)
     }
 }

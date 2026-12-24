@@ -36,7 +36,7 @@ PLAY YOUR WAY
 • Cheat codes
 • Screen filters, from sharp pixels to an old TV
 • Six themes and six app icons
-• Link play over Wi-Fi or Bluetooth for some systems
+• Link two phones over Wi-Fi or Bluetooth to race, battle or trade in games with multiplayer (not every system)
 • Optional achievements with a free RetroAchievements account
 • Optional box art
 

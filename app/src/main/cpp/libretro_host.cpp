@@ -152,6 +152,9 @@ bool LibretroHost::loadCoreAndGame(
     fn_set_input_state_(&LibretroHost::cbInputState);
 
     coreLoaded_.store(true);
+    fn_link_status_ = reinterpret_cast<int (*)()>(dlsym(dlHandle_, "emberdeck_link_status"));
+    fn_link_delay_ = reinterpret_cast<int (*)()>(dlsym(dlHandle_, "emberdeck_link_delay"));
+    fn_link_partner_game_ = reinterpret_cast<void (*)(const void *, size_t)>(dlsym(dlHandle_, "emberdeck_link_partner_game"));
 
     memset(&sysInfo_, 0, sizeof(sysInfo_));
     fn_get_system_info_(&sysInfo_);
@@ -279,6 +282,10 @@ void LibretroHost::unload() {
     fn_unload_game_ = nullptr;
     fn_get_memory_data_ = nullptr;
     fn_get_memory_size_ = nullptr;
+    fn_link_status_ = nullptr;
+    fn_link_delay_ = nullptr;
+    fn_link_partner_game_ = nullptr;
+    linkPartner_ = {};
 }
 
 bool LibretroHost::initGL() {
@@ -379,7 +386,7 @@ void LibretroHost::runFrame() {
         return;
     }
 
-    if (fastForward_.load()) {
+    if (fastForward_.load() && !gNetpacketBridge.isSessionActive()) {
         hasLastFrameTime_ = false;
         frameAccumulatorSec_ = 0.0;
         runCoreFrame();
@@ -592,6 +599,25 @@ bool LibretroHost::loadSRAM(const std::string &path) {
     const std::streamsize toRead = std::min<std::streamsize>(fsz, static_cast<std::streamsize>(sz));
     ifs.read(static_cast<char *>(ptr), toRead);
     LOGI("Loaded SRAM (%lld bytes) <- %s", static_cast<long long>(toRead), path.c_str());
+    return true;
+}
+
+int LibretroHost::linkStatus() { return fn_link_status_ ? fn_link_status_() : -1; }
+
+int LibretroHost::linkDelay() { return fn_link_delay_ ? fn_link_delay_() : 0; }
+
+bool LibretroHost::setLinkPartnerGame(const std::string &path) {
+    if (!fn_link_partner_game_) return true;
+    fn_link_partner_game_(nullptr, 0);
+    linkPartner_ = {};
+    if (path.empty()) return true;
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    const std::streamsize size = file.is_open() ? static_cast<std::streamsize>(file.tellg()) : 0;
+    if (size <= 0) return false;
+    linkPartner_.resize(static_cast<size_t>(size));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char *>(linkPartner_.data()), size)) return false;
+    fn_link_partner_game_(linkPartner_.data(), linkPartner_.size());
     return true;
 }
 

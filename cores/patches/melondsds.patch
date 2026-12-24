@@ -285,6 +285,165 @@ index b7a6e16..5419015 100644
      fpos.z = 0.0;
      fpos.w = 1.0;
      gl_Position = fpos;
+diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
+index b56f23a..0676305 100644
+--- a/src/libretro/libretro.cpp
++++ b/src/libretro/libretro.cpp
+@@ -405,6 +405,10 @@ u16 Platform::MP_RecvReplies(u8* packets, u64 timestamp, u16 aidmask, void*) {
+         if(p.PacketType() != MelonDsDs::Packet::Type::Reply) {
+             continue;
+         }
++        if(p.Aid() == 0 || p.Length() == 0) {
++            // The other console heard us and has nothing to send. There are only two of us, so don't wait on.
++            return ret;
++        }
+         ret |= 1<<p.Aid();
+         memcpy(&packets[(p.Aid()-1)*1024], p.Data(), std::min(p.Length(), (uint64_t)1024));
+         loops++;
+diff --git a/src/libretro/net/mp.cpp b/src/libretro/net/mp.cpp
+index caa185d..cac0f66 100644
+--- a/src/libretro/net/mp.cpp
++++ b/src/libretro/net/mp.cpp
+@@ -15,7 +15,9 @@
+ */
+ #include "mp.hpp"
+ #include "environment.hpp"
+-#include <ctime>
++#include <algorithm>
++#include <chrono>
++#include <thread>
+ #include <libretro.h>
+ #include <retro_assert.h>
+ #include <retro_endianness.h>
+@@ -24,7 +26,14 @@ using namespace MelonDsDs;
+ // How many successive timeouts before
+ // the player gets notified they are not supposed to use a VPN.
+ constexpr int SUCCESSIVE_TIMEOUTS_WARNING = 6;
+-constexpr long RECV_TIMEOUT_MS = 25;
++constexpr long RECV_TIMEOUT_MS = 80;
++// Once the other console has gone quiet, waiting that long every time would only slow this one down
++constexpr long RECV_TIMEOUT_QUIET_MS = 8;
++constexpr int QUIET_AFTER = 4;
++// Frames that arrive while the game isn't listening are out of date by the time it does
++constexpr size_t MAX_WAITING_PACKETS = 64;
++// Type of the packet that carries a console's address
++constexpr uint8_t INTRODUCTION = 3;
+ 
+ uint64_t swapToNetwork(uint64_t n) {
+     return swap_if_little64(n);
+@@ -103,9 +112,51 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
+     _pollFn = pollFn;
+ }
+ 
++void MpState::Introduce(const std::array<uint8_t, 6>& mac) noexcept {
++    retro_assert(IsReady());
++    _mac = mac;
++    _sameMac = true; // until we hear otherwise
++    _timeoutCount = 0;
++    receivedPackets = {};
++    std::vector<uint8_t> packet(HeaderSize, 0);
++    packet[9] = INTRODUCTION;
++    packet.insert(packet.end(), mac.begin(), mac.end());
++    _sendFn(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet.data(), packet.size(), RETRO_NETPACKET_BROADCAST);
++}
++
++// Consoles drop frames from their own address, so if both have the same one, each sees the other under
++// a made-up address. Applied to everything we receive: "from you" becomes "from the made-up one",
++// and "to the made-up one" becomes "to you".
++void MpState::SwapAddresses(uint8_t* data, size_t len) const noexcept {
++    std::array<uint8_t, 6> alias = _mac;
++    alias[5] ^= 0x5A;
++    for (size_t i = 0; i + 6 <= len;) {
++        if (std::equal(_mac.begin(), _mac.end(), data + i)) {
++            std::copy(alias.begin(), alias.end(), data + i);
++            i += 6;
++        } else if (std::equal(alias.begin(), alias.end(), data + i)) {
++            std::copy(_mac.begin(), _mac.end(), data + i);
++            i += 6;
++        } else {
++            ++i;
++        }
++    }
++}
++
+ void MpState::PacketReceived(const void *buf, size_t len, uint16_t client_id) noexcept {
+     retro_assert(IsReady());
+-    Packet p = Packet::parsePk(buf, len);
++    if (len < HeaderSize) return;
++    if (static_cast<const uint8_t*>(buf)[9] == INTRODUCTION) {
++        if (len >= HeaderSize + 6)
++            _sameMac = std::equal(_mac.begin(), _mac.end(), static_cast<const uint8_t*>(buf) + HeaderSize);
++        return;
++    }
++    std::vector<uint8_t> copy(static_cast<const uint8_t*>(buf), static_cast<const uint8_t*>(buf) + len);
++    if (_sameMac) SwapAddresses(copy.data() + HeaderSize, len - HeaderSize);
++    // The Wi-Fi hardware's buffer has 2048 bytes, and only numbers up to 15 exist
++    if (len - HeaderSize > 2048 || copy[8] > 15) return;
++    if (receivedPackets.size() >= MAX_WAITING_PACKETS) receivedPackets.pop();
++    Packet p = Packet::parsePk(copy.data(), len);
+     if(p.PacketType() == Packet::Type::Cmd) {
+         _hostId = client_id;
+         //retro::debug("Host client id is {}", client_id);
+@@ -132,12 +183,16 @@ std::optional<Packet> MpState::NextPacket() noexcept {
+ std::optional<Packet> MpState::NextPacketBlock() noexcept {
+     retro_assert(IsReady());
+     if (receivedPackets.empty()) {
+-        for(std::clock_t start = std::clock(); std::clock() < (start + (RECV_TIMEOUT_MS * CLOCKS_PER_SEC / 1000));) {
++        // Real time, not std::clock(), which counts the work of all threads
++        const auto end = std::chrono::steady_clock::now() +
++            std::chrono::milliseconds(_timeoutCount >= QUIET_AFTER ? RECV_TIMEOUT_QUIET_MS : RECV_TIMEOUT_MS);
++        while (std::chrono::steady_clock::now() < end) {
+             _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
+             _pollFn();
+             if(!receivedPackets.empty()) {
+                 return NextPacket();
+             }
++            std::this_thread::sleep_for(std::chrono::microseconds(150));
+         }
+     } else {
+         return NextPacket();
+diff --git a/src/libretro/net/mp.hpp b/src/libretro/net/mp.hpp
+index f6b5dfc..bef6a6e 100644
+--- a/src/libretro/net/mp.hpp
++++ b/src/libretro/net/mp.hpp
+@@ -14,6 +14,7 @@
+     with melonDS DS. If not, see http://www.gnu.org/licenses/.
+ */
+ #pragma once
++#include <array>
+ #include <cstdint>
+ #include <queue>
+ #include <optional>
+@@ -63,10 +64,15 @@ public:
+     void SetSendFn(retro_netpacket_send_t sendFn) noexcept;
+     void SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept;
+     bool IsReady() const noexcept;
++    // Tells the other console our address. Two emulated consoles usually have the same one.
++    void Introduce(const std::array<uint8_t, 6>& mac) noexcept;
+     void SendPacket(const Packet &p) noexcept;
+     std::optional<Packet> NextPacket() noexcept;
+     std::optional<Packet> NextPacketBlock() noexcept;
+ private:
++    void SwapAddresses(uint8_t* data, size_t len) const noexcept;
++    std::array<uint8_t, 6> _mac {};
++    bool _sameMac = false;
+     bool _warnedHighLatency = false;
+     int _timeoutCount = 0;
+     retro_netpacket_send_t _sendFn;
+diff --git a/src/libretro/platform/mp.cpp b/src/libretro/platform/mp.cpp
+index 30ee4c2..fa16853 100644
+--- a/src/libretro/platform/mp.cpp
++++ b/src/libretro/platform/mp.cpp
+@@ -34,6 +34,9 @@ void MelonDsDs::CoreState::MpStarted(retro_netpacket_send_t send, retro_netpacke
+     ZoneScopedN(TracyFunction);
+     _mpState.SetSendFn(send);
+     _mpState.SetPollFn(poll_receive);
++    if (Console) {
++        _mpState.Introduce(Console->GetFirmware().GetHeader().MacAddr);
++    }
+     if (retro::set_fastforwarding_override(FASTFORWARD_OVERRIDE_FORBIDDEN)) {
+         retro::info("Disabled fastforwarding for multiplayer");
+     }
 diff --git a/src/libretro/render/opengl.cpp b/src/libretro/render/opengl.cpp
 index d2aec34..d380578 100644
 --- a/src/libretro/render/opengl.cpp

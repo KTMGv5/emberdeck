@@ -343,7 +343,22 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeHasNetpacket(JNIEnv * /*env*/, 
 JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeStartNetpacket(
     JNIEnv * /*env*/, jobject /*thiz*/, jint localClientId) {
-    gNetpacketBridge.startSession(static_cast<uint16_t>(localClientId));
+    gNetpacketBridge.startSession(static_cast<uint16_t>(localClientId), gHost.linkStatus() >= 0);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeLinkStatus(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.linkStatus();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeLinkDelay(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.linkDelay();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetLinkPartnerGame(JNIEnv *env, jobject /*thiz*/, jstring path) {
+    return gHost.setLinkPartnerGame(jstringToString(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

@@ -99,7 +99,7 @@
                 android:layout_width="112dp"
                 android:layout_height="72dp"
                 android:maxLines="2"
-                android:text="Link &amp; trade"
+                android:text="Link phones"
                 app:icon="@drawable/ic_link" />
 
             <com.google.android.material.button.MaterialButton

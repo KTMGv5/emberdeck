@@ -74,6 +74,11 @@ public:
     bool isLoaded() const { return gameLoaded_.load(); }
     bool isHwRender() const { return hwRenderRequested_; }
     bool hasNetpacketInterface() const;
+    // What cores/link/linkplay.h reports, or -1 if the core links in its own way. GL thread only.
+    int linkStatus();
+    int linkDelay();
+    // The other phone's game, for cores that run both consoles. An empty path means it's the same game.
+    bool setLinkPartnerGame(const std::string &path);
     double getFps() const { return avInfo_.timing.fps > 1.0 ? avInfo_.timing.fps : 60.0; }
     std::string getCoreName() const { return coreName_; }
     std::string getLastError() const { return lastError_; }
@@ -124,6 +129,10 @@ private:
     retro_unload_game_t fn_unload_game_ = nullptr;
     retro_get_memory_data_t fn_get_memory_data_ = nullptr;
     retro_get_memory_size_t fn_get_memory_size_ = nullptr;
+    int (*fn_link_status_)() = nullptr;
+    int (*fn_link_delay_)() = nullptr;
+    void (*fn_link_partner_game_)(const void *, size_t) = nullptr;
+    std::vector<uint8_t> linkPartner_;
 
     GLRenderer renderer_;
     AudioEngine audio_;

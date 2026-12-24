@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.emberdeck.emu.model.ConsoleSystem
+import com.emberdeck.emu.netplay.LinkManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -118,6 +119,12 @@ class RomLibrary(private val context: Context) {
     }
 
     fun find(id: String): RomEntry? = readAll().firstOrNull { it.id == id }
+
+    /** The path of a game with exactly this content, ready to be opened, or null. */
+    fun findCopy(system: ConsoleSystem, size: Long, sum: Long): String? =
+        readAll().filter { it.system == system && !it.missing && it.sizeBytes == size }
+            .firstOrNull { runCatching { LinkManager.sumOf(open(it)) }.getOrNull() == sum }
+            ?.also { game -> game.address?.let { LinkedFiles.register(context, game.path, Uri.parse(it)) } }?.path
 
     fun hide(id: String) = update(id) { it.copy(hidden = true) }
 

@@ -13,7 +13,7 @@ NINJA=$SDK/cmake/3.22.1/bin/ninja
 API=26
 JOBS=${JOBS:-$(nproc)}
 # The NDK's own release setting is -O2 without link-time optimisation
-OPT="-O3 -flto=thin -fno-semantic-interposition -fno-plt ${EXTRA_FLAGS:-}"
+OPT="-I$ROOT/link -O3 -flto=thin -fno-semantic-interposition -fno-plt ${EXTRA_FLAGS:-}"
 LINK="-flto=thin -Wl,-O2 -Wl,--gc-sections -Wl,--icf=safe -Wl,-z,max-page-size=16384 ${EXTRA_FLAGS:-}"
 
 pins() { grep -v '^#' versions.txt; }

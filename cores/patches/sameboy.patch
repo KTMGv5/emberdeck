@@ -45,10 +45,81 @@ index 0a967b1..13416ba 100644
  
  $(CORE_DIR)/libretro/%_boot.c: $(CORE_DIR)/BootROMs/prebuilt/%_boot.bin
 diff --git a/libretro/libretro.c b/libretro/libretro.c
-index 134f3cf..9d89089 100644
+index 134f3cf..a0e9df1 100644
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
-@@ -1846,11 +1846,26 @@ size_t retro_get_memory_size(unsigned type)
+@@ -1374,8 +1374,14 @@ void retro_set_video_refresh(retro_video_refresh_t cb)
+     video_cb = cb;
+ }
+ 
++static bool link_on(void);
++
+ void retro_reset(void)
+ {
++    if (link_on()) {
++        return;
++    }
++
+     check_variables();
+ 
+     for (int i = 0; i < emulated_devices; i++) {
+@@ -1386,6 +1392,8 @@ void retro_reset(void)
+     geometry_updated = true;
+ }
+ 
++static bool link_run(void);
++
+ void retro_run(void)
+ {
+ 
+@@ -1410,6 +1418,10 @@ void retro_run(void)
+         check_variables();
+     }
+ 
++    if (link_run()) {
++        return;
++    }
++
+     if (emulated_devices == 2) {
+         GB_update_keys_status(&gameboy[0], 0);
+         GB_update_keys_status(&gameboy[1], 1);
+@@ -1496,6 +1508,8 @@ static enum rom_type check_rom_header(const uint8_t *data, size_t size)
+     return type;
+ }
+ 
++#include "sameboy_link.h"
++
+ bool retro_load_game(const struct retro_game_info *info)
+ {
+     enum rom_type content_type  = ROM_TYPE_INVALID;
+@@ -1555,6 +1569,7 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+     check_variables();
+ 
++    link_setup(content_data, content_size);
+     retro_set_memory_maps();
+ 
+     return true;
+@@ -1562,6 +1577,7 @@ bool retro_load_game(const struct retro_game_info *info)
+ 
+ void retro_unload_game(void)
+ {
++    lp_stop();
+     for (int i = 0; i < emulated_devices; i++) {
+         log_cb(RETRO_LOG_INFO, "Unloading GB: %d\n", emulated_devices);
+         GB_free(&gameboy[i]);
+@@ -1687,6 +1703,10 @@ bool retro_serialize(void *data, size_t size)
+ 
+ bool retro_unserialize(const void *data, size_t size)
+ {
++    if (linkplay_active()) {
++        return false;
++    }
++
+     for (int i = 0; i < emulated_devices; i++) {
+         size_t state_size = GB_get_save_state_size(&gameboy[i]);
+         if (state_size > size) {
+@@ -1846,11 +1866,26 @@ size_t retro_get_memory_size(unsigned type)
  }
  
  void retro_cheat_reset(void)
@@ -70,7 +141,7 @@ index 134f3cf..9d89089 100644
 -    (void)enabled;
 -    (void)code;
 +    if (!code) return;
-+    GB_set_cheats_enabled(&gameboy[0], true);
++    GB_set_cheats_enabled(&gameboy[0], !linkplay_active());
 +    if (sscanf(code, "%2x%2x%2x%2x%c", &bank, &value, &low, &high, &rest) == 4 && strlen(code) == 8) {
 +        GB_add_cheat(&gameboy[0], "", high << 8 | low, bank >= 0x80 ? bank & 0xF : GB_CHEAT_ANY_BANK, value, 0, false, enabled);
 +    }
@@ -78,3 +149,14 @@ index 134f3cf..9d89089 100644
 +        GB_import_cheat(&gameboy[0], code, "", enabled);
 +    }
  }
+diff --git a/libretro/link.T b/libretro/link.T
+index b0c262d..3535746 100644
+--- a/libretro/link.T
++++ b/libretro/link.T
+@@ -1,5 +1,5 @@
+ {
+-   global: retro_*;
++   global: retro_*; emberdeck_*;
+    local: *;
+ };
+ 

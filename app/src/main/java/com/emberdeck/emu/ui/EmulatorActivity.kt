@@ -1,6 +1,9 @@
 package com.emberdeck.emu.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
@@ -18,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.core.graphics.Insets
@@ -46,14 +50,20 @@ import com.emberdeck.emu.library.LinkedFiles
 import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleSystem
+import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.WiiController
-import com.emberdeck.emu.netplay.LinkTransportManager
+import com.emberdeck.emu.netplay.LinkFinder
+import com.emberdeck.emu.netplay.LinkGame
+import com.emberdeck.emu.netplay.LinkManager
+import com.emberdeck.emu.netplay.WifiPhone
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
@@ -61,7 +71,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityEmulatorBinding
     private lateinit var coreManager: CoreManager
-    private lateinit var linkManager: LinkTransportManager
+    private lateinit var linkManager: LinkManager
 
     private lateinit var system: ConsoleSystem
     private lateinit var romPath: String
@@ -117,12 +127,12 @@ class EmulatorActivity : AppCompatActivity() {
             return
         }
 
-        linkManager = LinkTransportManager(this) { _, status ->
-            runOnUiThread {
-                binding.tvLinkBadge.visibility = View.VISIBLE
-                binding.tvLinkBadge.text = status
-            }
-        }
+        linkManager = LinkManager(
+            this,
+            inGame = { action -> binding.glSurfaceView.withGame(action) },
+            findGame = { library.findCopy(system, it.size, it.sum) },
+            onChanged = ::linkChanged
+        )
 
         binding.glSurfaceView.touchPointerEnabled = system.hasTouchPointer
         if (system == ConsoleSystem.WII) {
@@ -250,7 +260,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         autoSaveJob?.cancel()
-        if (::linkManager.isInitialized) linkManager.release()
+        if (::linkManager.isInitialized) linkManager.stop()
         NativeEmulator.rumbleListener = null
         NativeEmulator.achievementRequestListener = null
         NativeEmulator.achievementEventListener = null
@@ -300,6 +310,12 @@ class EmulatorActivity : AppCompatActivity() {
         val margin = spot?.y?.toInt() ?: barTop
         if ((bar.layoutParams as ViewGroup.MarginLayoutParams).topMargin != margin) {
             bar.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = margin }
+        }
+        val below = margin + bar.height + (6 * resources.displayMetrics.density).toInt()
+        val badge = binding.tvLinkBadge
+        badge.translationX = bar.translationX
+        if ((badge.layoutParams as ViewGroup.MarginLayoutParams).topMargin != below) {
+            badge.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = below }
         }
     }
 
@@ -557,8 +573,9 @@ class EmulatorActivity : AppCompatActivity() {
         menu.tvMenuTitle.text = romTitle
         menu.btnResume.setOnClickListener { closeMenu() }
         menu.btnExit.setOnClickListener { finish() }
-        menu.btnLink.setOnClickListener { showLinkTradeDialog() }
+        menu.btnLink.setOnClickListener { showLinkDialog() }
         menu.btnReset.setOnClickListener {
+            if (refusedWhileLinked()) return@setOnClickListener
             MaterialAlertDialogBuilder(this)
                 .setTitle("Reset console?")
                 .setMessage("Progress since your last save will be lost.")
@@ -759,6 +776,7 @@ class EmulatorActivity : AppCompatActivity() {
             }
             if (!used) b.cardThumb.setOnClickListener { b.btnSave.performClick() }
             b.btnLoad.setOnClickListener {
+                if (refusedWhileLinked()) return@setOnClickListener
                 binding.glSurfaceView.withGame({ NativeEmulator.nativeLoadState(file.path) }) { ok ->
                     if (ok == true) closeMenu()
                     else Toast.makeText(this, "Couldn't load slot $slot", Toast.LENGTH_SHORT).show()
@@ -767,81 +785,169 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun showLinkTradeDialog() {
-        val hasNetpacket = NativeEmulator.nativeHasNetpacket()
-        val note = when {
-            hasNetpacket -> "Play or trade with someone near you. Both phones need Emberdeck and the same game or its partner."
-            system == ConsoleSystem.GBA -> "The core you are using can't link. Pick gpSP under \"Core for this game\" and start the game again."
-            else -> "The core you are using can't link."
-        }
-        ActionSheet.show(this, "Link & trade", listOf(
-            SheetRow.heading("Wi-Fi"),
-            SheetRow(R.drawable.ic_wifi, "Wait for another phone", "This phone's address: ${linkManager.wifiTransport.getLocalIpAddress()}") {
-                linkManager.startWifiHost(android.os.Build.MODEL, system.id)
-            },
-            SheetRow(R.drawable.ic_search, "Find a waiting phone") { discoverWifiHosts() },
-            SheetRow(R.drawable.ic_edit, "Join by address") { promptJoinWifiIp() },
-            SheetRow.heading("Bluetooth"),
-            SheetRow(R.drawable.ic_bluetooth, "Wait for a paired phone") { linkManager.startBluetoothHost() },
-            SheetRow(R.drawable.ic_link, "Join a paired phone") { pickPairedBluetoothDevice() },
-            SheetRow.heading("Connection"),
-            SheetRow(R.drawable.ic_exit, "Disconnect") { linkManager.stop() }
-        ), note)
-    }
+    /* ---- Linking two phones ---- */
 
-    private fun discoverWifiHosts() {
-        Toast.makeText(this, "Scanning LAN for hosts...", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            val hosts = linkManager.wifiTransport.discoverHosts()
-            if (hosts.isEmpty()) {
-                Toast.makeText(this@EmulatorActivity, "No Wi-Fi hosts found on LAN", Toast.LENGTH_SHORT).show()
-                return@launch
+    private val askForBluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { afterBluetooth?.invoke() }
+    private val turnBluetoothOn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { afterBluetooth?.invoke() }
+    private var afterBluetooth: (() -> Unit)? = null
+
+    private fun showLinkDialog() {
+        val title = if (system == ConsoleSystem.NDS) "Local wireless" else "Link cable"
+        if (linkManager.isActive) {
+            ActionSheet.show(this, title, listOf(
+                SheetRow(R.drawable.ic_exit, if (linkManager.state == LinkManager.State.LINKED) "End the link" else "Cancel") { linkManager.stop() }
+            ), linkManager.message)
+            return
+        }
+        // The core with the link cable, if this game runs on another one
+        val better = if (coreId in LinkManager.RUNS_BOTH) null else system.cores.firstOrNull { it.id in LinkManager.RUNS_BOTH && coreManager.isCoreInstalled(it) }
+        val change = better?.let { core ->
+            SheetRow(R.drawable.ic_chip, "Change to ${core.displayName}", "It has the link cable. The game starts again from your last save.") { restartOn(core) }
+        }
+        binding.glSurfaceView.withGame({ NativeEmulator.nativeHasNetpacket() }) { possible ->
+            if (possible != true) {
+                ActionSheet.show(this, title, listOfNotNull(change),
+                    if (change == null) "Emberdeck can't link two phones in ${system.shortName} games yet."
+                    else "The core this game is running on can't link. Both phones need the same core, so change it on both.")
+                return@withGame
             }
-            val labels = hosts.map { "${it.hostName} [${it.systemId.uppercase()}] (${it.ipAddress})" }.toTypedArray()
-            MaterialAlertDialogBuilder(this@EmulatorActivity)
-                .setTitle("Select Wi-Fi Host")
-                .setItems(labels) { _, idx ->
-                    val h = hosts[idx]
-                    linkManager.joinWifiHost(h.ipAddress, h.port)
-                }
-                .show()
+            val note = when {
+                system == ConsoleSystem.NDS -> "Both phones run the same game and use its local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
+                coreId in LinkManager.RUNS_BOTH -> "Start the game on both phones. One waits, the other joins, then use the game's own multiplayer menu. For two different games, like two versions that trade, both phones need both games."
+                else -> "This core only stands in for the wireless adapter, which few games use. For all the others, change the core on both phones."
+            }
+            ActionSheet.show(this, title, listOfNotNull(
+                change,
+                SheetRow(R.drawable.ic_wifi, "Wait for the other phone", "Over Wi-Fi or Bluetooth, whichever the other one uses") {
+                    withBluetooth(ask = linkManager.finder.wifiAddress() == null) {
+                        closeMenu()
+                        linkManager.wait(::ownGame, romTitle)
+                    }
+                },
+                SheetRow(R.drawable.ic_link, "Join the other phone", "It has to be waiting already") { withBluetooth(ask = false, ::searchForPhones) }
+            ), note)
         }
     }
 
-    private fun promptJoinWifiIp() {
+    private fun restartOn(core: CoreSpec) {
+        settings.setCore(romId, core.id)
+        val again = Intent(intent)
+            .putExtra(EXTRA_CORE_ID, core.id)
+            .putExtra(EXTRA_CORE_PATH, coreManager.getCoreFile(core).absolutePath)
+            .putExtra(EXTRA_RESUME, false)
+        finish()
+        startActivity(again)
+    }
+
+    /** Gets the permission, and with [ask] also Bluetooth itself turned on. Goes on either way, as there is Wi-Fi too. */
+    @SuppressLint("MissingPermission")
+    private fun withBluetooth(ask: Boolean, next: () -> Unit) {
+        val finder = linkManager.finder
+        if (!finder.hasBluetooth) return next()
+        if (!finder.bluetoothAllowed) {
+            afterBluetooth = { afterBluetooth = null; if (finder.bluetoothAllowed) withBluetooth(ask, next) else next() }
+            askForBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        } else if (ask && !finder.bluetoothOn) {
+            afterBluetooth = { afterBluetooth = null; next() }
+            runCatching { turnBluetoothOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }.onFailure { next() }
+        } else next()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun searchForPhones() {
+        showBadge("Looking for the other phone…")
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) { linkManager.finder.search(4000) }
+            if (!linkManager.isActive) binding.tvLinkBadge.visibility = View.GONE
+            val rows = mutableListOf<SheetRow>()
+            if (found.isNotEmpty()) rows += SheetRow.heading("Waiting on this Wi-Fi")
+            for (phone in found) rows += SheetRow(R.drawable.ic_wifi, phone.name, phone.game) {
+                closeMenu()
+                linkManager.join(phone, ::ownGame)
+            }
+            val paired = linkManager.finder.pairedPhones()
+            if (paired.isNotEmpty()) rows += SheetRow.heading("Paired over Bluetooth")
+            for (device in paired) {
+                val name = device.name ?: "Phone"
+                rows += SheetRow(R.drawable.ic_bluetooth, name) {
+                    closeMenu()
+                    linkManager.join(device, name, ::ownGame)
+                }
+            }
+            rows += SheetRow.heading("Not in the list?")
+            rows += SheetRow(R.drawable.ic_search, "Look again") { searchForPhones() }
+            rows += SheetRow(R.drawable.ic_edit, "Type the other phone's Wi-Fi address") { askForAddress() }
+            if (!linkManager.finder.bluetoothOn && linkManager.finder.hasBluetooth) {
+                rows += SheetRow(R.drawable.ic_bluetooth, "Use Bluetooth") { withBluetooth(ask = true, ::searchForPhones) }
+            } else if (paired.isEmpty()) {
+                rows += SheetRow(R.drawable.ic_bluetooth, "Pair the phones over Bluetooth", "Once, in Android's settings") {
+                    runCatching { startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                }
+            }
+            ActionSheet.show(this@EmulatorActivity, "Join the other phone", rows,
+                if (found.isEmpty()) "No phone is waiting on this Wi-Fi. On the other phone, choose \"Wait for the other phone\" first." else "")
+        }
+    }
+
+    private fun askForAddress() {
         val input = EditText(this).apply {
             hint = "192.168.1.42"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("Enter Host Wi-Fi IP")
+            .setTitle("The other phone's address")
+            .setMessage("It's shown there while it waits.")
             .setView(input)
-            .setPositiveButton("Connect") { _, _ ->
-                val ip = input.text.toString().trim()
-                if (ip.isNotEmpty()) linkManager.joinWifiHost(ip)
+            .setPositiveButton("Join") { _, _ ->
+                val address = input.text.toString().trim()
+                if (address.isEmpty()) return@setPositiveButton
+                closeMenu()
+                linkManager.join(WifiPhone(address, address, LinkFinder.WIFI_PORT, ""), ::ownGame)
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    @SuppressLint("MissingPermission")
-    private fun pickPairedBluetoothDevice() {
-        val devices = linkManager.btTransport.getPairedDevices()
-        if (devices.isEmpty()) {
-            Toast.makeText(
-                this,
-                "No paired Bluetooth devices found. Enable Bluetooth & pair devices in Android Settings first.",
-                Toast.LENGTH_LONG
-            ).show()
-            return
-        }
-        val names = devices.map { "${it.name ?: "Device"} (${it.address})" }.toTypedArray()
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Select Paired Bluetooth Device")
-            .setItems(names) { _, idx ->
-                linkManager.joinBluetoothDevice(devices[idx])
+    private fun ownGame(): LinkGame {
+        val runsBoth = coreId in LinkManager.RUNS_BOTH
+        val size = LinkedFiles.openStream(romPath).use { it.channel.size() }
+        return LinkGame(system.id, coreId, romTitle, size, if (runsBoth) LinkManager.sumOf(LinkedFiles.openStream(romPath)) else 0L)
+    }
+
+    private fun linkChanged(link: LinkManager) {
+        val address = if (link.state == LinkManager.State.WAITING) link.finder.wifiAddress()?.let { "\nThis phone's address: $it" }.orEmpty() else ""
+        if (link.message.isEmpty()) binding.tvLinkBadge.visibility = View.GONE
+        else showBadge(link.message + address, passing = link.state == LinkManager.State.IDLE || link.message.startsWith("Linked"))
+        if (link.state != LinkManager.State.LINKED) {
+            linkWatch?.cancel()
+            linkWatch = null
+        } else if (linkWatch == null) {
+            // A linked game can't stand still, or the other phone would have to wait
+            if (!menuOpen) binding.glSurfaceView.paused = false
+            linkWatch = lifecycleScope.launch {
+                while (isActive) {
+                    delay(400L)
+                    binding.glSurfaceView.withGame({ NativeEmulator.nativeLinkStatus() }) { status -> status?.let(link::report) }
+                }
             }
-            .show()
+        }
+    }
+
+    private var linkWatch: Job? = null
+    private val hideBadge = Runnable { binding.tvLinkBadge.visibility = View.GONE }
+
+    private fun showBadge(text: String, passing: Boolean = false) {
+        binding.tvLinkBadge.removeCallbacks(hideBadge)
+        binding.tvLinkBadge.text = text
+        binding.tvLinkBadge.visibility = View.VISIBLE
+        if (passing) binding.tvLinkBadge.postDelayed(hideBadge, 2000L + 60L * text.length)
+    }
+
+    /** True, with a word to the player, if a linked game forbids what they are about to do. */
+    private fun refusedWhileLinked(): Boolean {
+        if (!NativeEmulator.nativeIsLinkActive()) return false
+        Toast.makeText(this, "Not while two phones are linked", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     /* ---- Physical Gamepad & Keyboard Input ---- */

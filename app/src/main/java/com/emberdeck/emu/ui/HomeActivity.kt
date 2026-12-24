@@ -107,8 +107,8 @@ class HomeActivity : AppCompatActivity() {
         val granted = results.values.all { it }
         Toast.makeText(
             this,
-            if (granted) "Bluetooth permissions granted for DS/GBA local trading!"
-            else "Some Bluetooth permissions were denied.",
+            if (granted) "Bluetooth is allowed. Link phones from the menu inside a game."
+            else "Bluetooth stays off. Linking still works over Wi-Fi.",
             Toast.LENGTH_SHORT
         ).show()
     }

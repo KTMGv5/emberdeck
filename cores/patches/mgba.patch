@@ -1,0 +1,121 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 7be060a..04068a7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1035,6 +1035,7 @@ endif()
+ if(BUILD_LIBRETRO)
+ 	file(GLOB RETRO_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/libretro/*.c)
+ 	set(LIBRETRO_CORE_SRC ${CORE_SRC})
++	list(APPEND LIBRETRO_CORE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/gba/sio/lockstep.c)
+ 	list(APPEND LIBRETRO_CORE_SRC ${VFS_SRC})
+ 	list(FILTER LIBRETRO_CORE_SRC EXCLUDE REGEX "/core/(scripting|library|mem-search|rewind|input)\\.c$")
+ 	list(FILTER LIBRETRO_CORE_SRC EXCLUDE REGEX "/util/(audio-resampler|interpolator)\\.c$")
+diff --git a/src/platform/libretro/libretro.c b/src/platform/libretro/libretro.c
+index abed4cc..e8fc041 100644
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -1278,6 +1278,8 @@ static void _doDeferredSetup(void) {
+ 	deferredSetup = false;
+ }
+ 
++#include "mgba_link.h"
++
+ unsigned retro_api_version(void) {
+ 	return RETRO_API_VERSION;
+ }
+@@ -1592,6 +1594,8 @@ void retro_run(void) {
+ 	}
+ 	core->setKeys(core, keys);
+ 
++	int linked = linkplay_active() ? linkplay_frame(keys) : LINKPLAY_IDLE;
++
+ 	if (!luxSensorUsed) {
+ 		static bool wasAdjustingLux = false;
+ 		if (wasAdjustingLux) {
+@@ -1669,9 +1673,20 @@ void retro_run(void) {
+       updateAudioLatency = false;
+    }
+ 
+-	core->runFrame(core);
++	if (linked == LINKPLAY_IDLE) {
++		core->runFrame(core);
++	}
+ 	unsigned width, height;
+ 	core->currentVideoSize(core, &width, &height);
++	if (linked == LINKPLAY_STALLED) {
++		videoCallback(NULL, width, height, VIDEO_WIDTH_MAX * sizeof(mColor));
++		return;
++	}
++	mColor* const drawing = outputBuffer;
++	if (linked == LINKPLAY_ADVANCED) {
++		skipFrame = false;
++		outputBuffer = linkFrame;
++	}
+ 
+ 	/* If using 'Fixed Interval' frameskipping, check
+ 	 * whether a frame is currently available  */
+@@ -1703,6 +1718,7 @@ void retro_run(void) {
+ 	} else {
+ 		videoCallback(NULL, width, height, VIDEO_WIDTH_MAX * sizeof(mColor));
+ 	}
++	outputBuffer = drawing;
+ 
+ 	/* Check whether audio sample rate has changed */
+ 	if (updateAudioRate) {
+@@ -1931,6 +1947,9 @@ static void _setupMaps(struct mCore* core) {
+ }
+ 
+ void retro_reset(void) {
++	if (linkplay_active()) {
++		return;
++	}
+ 	core->reset(core);
+ 	mRumbleIntegratorReset(&rumble);
+ 	_setupMaps(core);
+@@ -2066,7 +2085,7 @@ bool retro_load_game(const struct retro_game_info* game) {
+ 	if (core->platform(core) == mPLATFORM_GBA) {
+ 		core->setPeripheral(core, mPERIPH_GBA_LUMINANCE, &lux);
+ 		biosName = "gba_bios.bin";
+-
++		_linkSetup();
+ 	}
+ #endif
+ 
+@@ -2124,6 +2143,7 @@ void retro_unload_game(void) {
+ 	if (!core) {
+ 		return;
+ 	}
++	lp_stop();
+ 	mCoreConfigDeinit(&core->config);
+ 	core->deinit(core);
+ 	mappedMemoryFree(data, dataSize);
+@@ -2162,6 +2182,9 @@ bool retro_serialize(void* data, size_t size) {
+ }
+ 
+ bool retro_unserialize(const void* data, size_t size) {
++	if (linkplay_active()) {
++		return false;
++	}
+ 	if (deferredSetup) {
+ 		_doDeferredSetup();
+ 	}
+@@ -2229,6 +2252,9 @@ void retro_cheat_set(unsigned index, bool enabled, const char* code) {
+ 		}
+ 	}
+ #endif
++	if (linkplay_active()) {
++		cheatSet->enabled = false;
++	}
+ 	if (cheatSet->refresh) {
+ 		cheatSet->refresh(cheatSet, device);
+ 	}
+diff --git a/src/platform/libretro/link.T b/src/platform/libretro/link.T
+index 9e82b5d..e4fcde0 100644
+--- a/src/platform/libretro/link.T
++++ b/src/platform/libretro/link.T
+@@ -1,4 +1,4 @@
+ {
+-   global: retro_*;
++   global: retro_*; emberdeck_*;
+    local: *;
+ };

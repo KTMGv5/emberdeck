@@ -19,7 +19,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Save states, rewind, fast forward, cheats and screen filters
 - Backs up saves to your games folder
 - Optional box art and [RetroAchievements](https://retroachievements.org)
-- Link play over Wi-Fi or Bluetooth for some systems
+- Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 
 It needs Android 8 or newer. 3DS, GameCube and Wii games need a fast phone.

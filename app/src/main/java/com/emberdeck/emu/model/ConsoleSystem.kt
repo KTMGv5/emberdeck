@@ -19,7 +19,6 @@ enum class ConsoleSystem(
     val defaultHwGl: Boolean,
     val hasTouchPointer: Boolean,
     val hasAnalogStick: Boolean,
-    val linkModeLabel: String,
     val accentColorHex: Long
 ) {
     NES(
@@ -34,7 +33,6 @@ enum class ConsoleSystem(
         defaultHwGl = false,
         hasTouchPointer = false,
         hasAnalogStick = false,
-        linkModeLabel = "Local Netplay (Wi-Fi)",
         accentColorHex = 0xFFE53935
     ),
     SNES(
@@ -49,7 +47,6 @@ enum class ConsoleSystem(
         defaultHwGl = false,
         hasTouchPointer = false,
         hasAnalogStick = false,
-        linkModeLabel = "Local Netplay (Wi-Fi)",
         accentColorHex = 0xFF7E57C2
     ),
     GBC(
@@ -58,14 +55,13 @@ enum class ConsoleSystem(
         shortName = "GBC",
         extensions = listOf("gb", "gbc", "sgb"),
         cores = listOf(
-            CoreSpec("sameboy", "SameBoy", note = "Most accurate"),
+            CoreSpec("sameboy", "SameBoy", supportsLink = true, note = "Most accurate, with link cable"),
             CoreSpec("mgba", "mGBA", note = "Fast"),
             CoreSpec("gambatte", "Gambatte", note = "Fast") // not in the Play version
         ),
         defaultHwGl = false,
         hasTouchPointer = false,
         hasAnalogStick = false,
-        linkModeLabel = "Link Cable (Wi-Fi / BT)",
         accentColorHex = 0xFF43A047
     ),
     GBA(
@@ -74,13 +70,12 @@ enum class ConsoleSystem(
         shortName = "GBA",
         extensions = listOf("gba"),
         cores = listOf(
-            CoreSpec("mgba", "mGBA", note = "Best compatibility"),
-            CoreSpec("gpsp", "gpSP", supportsLink = true, note = "Fast + Wireless Link / Trade")
+            CoreSpec("mgba", "mGBA", supportsLink = true, note = "Best compatibility, with link cable"),
+            CoreSpec("gpsp", "gpSP", supportsLink = true, note = "Fast, with wireless adapter")
         ),
         defaultHwGl = false,
         hasTouchPointer = false,
         hasAnalogStick = false,
-        linkModeLabel = "GBA Local Link (Wi-Fi / BT)",
         accentColorHex = 0xFF5C6BC0
     ),
     NDS(
@@ -89,12 +84,11 @@ enum class ConsoleSystem(
         shortName = "NDS",
         extensions = listOf("nds", "dsi", "ids"),
         cores = listOf(
-            CoreSpec("melondsds", "melonDS DS", supportsHwGl = true, supportsLink = true, note = "Accurate, with local trade")
+            CoreSpec("melondsds", "melonDS DS", supportsHwGl = true, supportsLink = true, note = "Accurate, with local wireless")
         ),
         defaultHwGl = true,
         hasTouchPointer = true,
         hasAnalogStick = false,
-        linkModeLabel = "DS Local Trade (BT / Wi-Fi)",
         accentColorHex = 0xFF00ACC1
     ),
     N3DS(
@@ -103,13 +97,12 @@ enum class ConsoleSystem(
         shortName = "3DS",
         extensions = listOf("3ds", "3dsx", "cia", "cci", "cxi", "app"),
         cores = listOf(
-            CoreSpec("azahar", "Azahar", supportsHwGl = true, supportsLink = true, note = "Actively developed Citra successor"),
-            CoreSpec("citra", "Citra", supportsHwGl = true, supportsLink = true, note = "OpenGL ES 3.0 HW 3D")
+            CoreSpec("azahar", "Azahar", supportsHwGl = true, note = "Actively developed Citra successor"),
+            CoreSpec("citra", "Citra", supportsHwGl = true, note = "OpenGL ES 3.0 HW 3D")
         ),
         defaultHwGl = true,
         hasTouchPointer = true,
         hasAnalogStick = true,
-        linkModeLabel = "3DS Local Room (Wi-Fi / BT)",
         accentColorHex = 0xFFD81B60
     ),
     WII(
@@ -123,7 +116,6 @@ enum class ConsoleSystem(
         defaultHwGl = true,
         hasTouchPointer = true,
         hasAnalogStick = true,
-        linkModeLabel = "Wi-Fi LAN (Core Support)",
         accentColorHex = 0xFF1E88E5
     );
 

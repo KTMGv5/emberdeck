@@ -20,13 +20,14 @@
         android:id="@+id/tvLinkBadge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|start"
+        android:layout_gravity="top|center_horizontal"
         android:layout_margin="12dp"
         android:background="#CC150C15"
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
         android:textColor="#FFD35C"
-        android:textSize="11sp"
+        android:gravity="center"
+        android:textSize="12sp"
         android:visibility="gone" />
 
     <LinearLayout
