@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.model.ConsoleSystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -17,16 +18,18 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
+ * Only in the full version, as the pictures belong to the games' makers.
+ *
  * Pictures of game boxes from the libretro thumbnails project on GitHub. The list of a console's
  * pictures is matched on the phone, so only the names of pictures that exist are asked for.
  */
 class BoxArt(private val context: Context) {
-    private val dir = File(context.filesDir, "boxart").apply { mkdirs() }
+    private val dir = File(context.filesDir, "boxart").apply { if (ALLOWED) mkdirs() else deleteRecursively() }
     private val prefs = context.getSharedPreferences("box_art", Context.MODE_PRIVATE)
 
     /** Null until the player was asked. */
     var wanted: Boolean?
-        get() = if (prefs.contains("wanted")) prefs.getBoolean("wanted", false) else null
+        get() = if (!ALLOWED) false else if (prefs.contains("wanted")) prefs.getBoolean("wanted", false) else null
         set(v) = prefs.edit().putBoolean("wanted", v == true).apply()
 
     fun file(game: RomEntry) = File(dir, "${game.id}.jpg")
@@ -123,6 +126,7 @@ class BoxArt(private val context: Context) {
     private fun isFresh(file: File) = System.currentTimeMillis() - file.lastModified() < TimeUnit.DAYS.toMillis(30)
 
     companion object {
+        const val ALLOWED = BuildConfig.DOWNLOADS_BOX_ART
         private const val MAX_SIDE = 480f
         private val lock = Mutex()
         private val FOLDERS = mapOf(

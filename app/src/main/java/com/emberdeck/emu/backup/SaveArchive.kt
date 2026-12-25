@@ -17,7 +17,7 @@ object SaveArchive {
 
     /** Paths relative to [filesDir] of all progress, but for [bigStates]. */
     fun collect(filesDir: File): List<String> =
-        (File(filesDir, "saves").walkTopDown() + File(filesDir, "states").walkTopDown() + File(filesDir, "screenshots").walkTopDown() + File(filesDir, "cheats").walkTopDown())
+        (File(filesDir, "saves").walkTopDown() + File(filesDir, "states").walkTopDown() + File(filesDir, "screenshots").walkTopDown() + File(filesDir, "cheats").walkTopDown() + File(filesDir, "covers").walkTopDown())
             .filter { it.isFile }
             .map { it.relativeTo(filesDir).invariantSeparatorsPath }
             .filter { isProgress(it) && !(it.startsWith("states/") && File(filesDir, it).length() > BIG_STATE) }
@@ -30,9 +30,10 @@ object SaveArchive {
     fun isProgress(path: String): Boolean {
         val parts = path.split('/')
         if (parts.any { it == ".." || it.isEmpty() } || parts.last().endsWith(".tmp")) return false
-        if (parts[0] in setOf("states", "screenshots", "cheats")) return parts.size == 2
+        if (parts[0] in setOf("states", "screenshots", "cheats", "covers")) return parts.size == 2
         if (parts[0] != "saves" || parts.size < 2) return false
         if (parts.size == 2) return true
+        if (parts.last() in setOf("keys.txt", "aes_keys.txt", "keys.bin")) return false // see ConsoleKeys
         if (parts[1] == "3ds-replaced" || parts.last().startsWith("dldi_sd_card")) return false
         val wanted = folders[parts[1]] ?: return true
         // title/<high id>/<low id>/content holds the program, data next to it the save

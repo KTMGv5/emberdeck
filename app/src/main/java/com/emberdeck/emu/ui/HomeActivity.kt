@@ -2,6 +2,7 @@ package com.emberdeck.emu.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.text.Html
@@ -16,6 +17,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -24,9 +27,11 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.chip.Chip
+import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.R
 import com.emberdeck.emu.achievements.RetroAchievements
 import com.emberdeck.emu.backup.SaveBackups
+import com.emberdeck.emu.core.ConsoleKeys
 import com.emberdeck.emu.core.CoreManager
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.ExternalCores
@@ -34,13 +39,20 @@ import com.emberdeck.emu.databinding.ActivityMainBinding
 import com.emberdeck.emu.library.BoxArt
 import com.emberdeck.emu.library.GameFolder
 import com.emberdeck.emu.library.GameSorter
+import com.emberdeck.emu.library.LinkedFiles
 import com.emberdeck.emu.library.RomEntry
 import com.emberdeck.emu.library.RomLibrary
+import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.library.formatPlayTime
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
+import com.emberdeck.emu.model.WiiController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 class HomeActivity : AppCompatActivity() {
 
@@ -101,6 +113,25 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    /** Set while the player is away choosing. */
+    private var pictureFor: String? = null
+    private val pickPictureLauncher = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val id = pictureFor ?: return@registerForActivityResult
+        if (uri != null) lifecycleScope.launch {
+            withContext(Dispatchers.IO) { runCatching { Screenshots.adopt(contentResolver, uri, romLibrary.coverFile(id)) } }
+                .onSuccess { refreshLibrary() }
+                .onFailure { toast("That picture can't be used. Try another one.") }
+        }
+    }
+
+    private val pickWiiKeyLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) addKeys(uri, keys::addWii, "Your Wii key is ready", "There is no Wii key in this file. Choose the keys.bin that BootMii made on your Wii.")
+    }
+    private val pick3dsKeysLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) addKeys(uri, keys::add3ds, "Your 3DS keys are ready", "There are no 3DS keys in this file. It has to be a text file with lines like name=key.")
+    }
+    private val keys by lazy { ConsoleKeys(coreManager.savesDir) }
+
     private val btPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -125,13 +156,14 @@ class HomeActivity : AppCompatActivity() {
         gameFolder = GameFolder(this)
         backups = SaveBackups(this, gameFolder)
         boxArt = BoxArt(this)
+        pictureFor = savedInstanceState?.getString("pictureFor")
         if (savedInstanceState == null && !WelcomeActivity.wasSeen(this)) {
             startActivity(Intent(this, WelcomeActivity::class.java))
         }
 
         adapter = LibraryAdapter(
             screenshotOf = { romLibrary.screenshotFile(it.id) },
-            boxArtOf = { if (boxArt.wanted == true) boxArt.file(it) else null },
+            boxArtOf = { game -> romLibrary.coverFile(game.id).takeIf(File::exists) ?: if (boxArt.wanted == true) boxArt.file(game) else null },
             onPlay = { launchRom(it) },
             onFavorite = {
                 romLibrary.setFavorite(it.id, !it.favorite)
@@ -154,6 +186,11 @@ class HomeActivity : AppCompatActivity() {
 
         binding.fabAddRom.setOnClickListener { showAddGames() }
         binding.btnMainMenu.setOnClickListener { showSettings() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pictureFor", pictureFor)
     }
 
     override fun onResume() {
@@ -207,6 +244,7 @@ class HomeActivity : AppCompatActivity() {
 
     /** For games that are new, or for all that have none if the player [asked]. */
     private fun getBoxArt(asked: Boolean = false) {
+        if (!BoxArt.ALLOWED) return
         val games = romLibrary.getAllRoms()
         when (boxArt.wanted) {
             null -> if (games.isNotEmpty() && WelcomeActivity.wasSeen(this)) offerBoxArt()
@@ -221,6 +259,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun offerBoxArt() {
+        if (!BoxArt.ALLOWED) return
         if (askingAboutArt) return
         askingAboutArt = true
         MaterialAlertDialogBuilder(this)
@@ -241,11 +280,11 @@ class HomeActivity : AppCompatActivity() {
     private fun showSettings() {
         val settings = EmuSettings(this)
         val account = RetroAchievements(this)
-        ActionSheet.show(this, "Settings", listOf(
+        ActionSheet.show(this, "Settings", listOfNotNull(
             SheetRow(R.drawable.ic_palette, "Style", "Themes, button skins and app icons") { startActivity(Intent(this, StyleActivity::class.java)) },
             SheetRow.heading("Games"),
             SheetRow(R.drawable.ic_folder, "Games folder", if (gameFolder.isSet) gameFolder.label else "Not chosen yet") { showAddGames() },
-            SheetRow(R.drawable.ic_image, "Box art", if (boxArt.wanted == true) "On" else "Off") { offerBoxArt() },
+            if (!BoxArt.ALLOWED) null else SheetRow(R.drawable.ic_image, "Box art", if (boxArt.wanted == true) "On" else "Off") { offerBoxArt() },
             SheetRow(R.drawable.ic_backup, "Save backups", if (backups.isPossible) "After every game" else "Needs a games folder") { showBackups() },
             SheetRow.heading("Playing"),
             SheetRow(R.drawable.ic_vibration, "Vibration", on = settings.haptics) { settings.haptics = it },
@@ -253,7 +292,7 @@ class HomeActivity : AppCompatActivity() {
             SheetRow(R.drawable.ic_trophy, "RetroAchievements", if (account.isSignedIn) "Signed in as ${account.user}" else "Not signed in") { showAchievementAccount() },
             SheetRow(R.drawable.ic_bluetooth, "Bluetooth link play", "Allow it for trading between phones") { requestMultiplayerPermissions() },
             SheetRow.heading("App"),
-            SheetRow(R.drawable.ic_chip, "Cores & BIOS files", "What runs the games") { showCoreManager() },
+            SheetRow(R.drawable.ic_chip, CORES_TITLE, "What runs the games") { showCoreManager() },
             SheetRow(R.drawable.ic_help, "Tutorial") { startActivity(Intent(this, WelcomeActivity::class.java)) },
             SheetRow(R.drawable.ic_info, "About & legal") { showAbout() }
         ))
@@ -454,13 +493,22 @@ class HomeActivity : AppCompatActivity() {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun showGameOptions(entry: RomEntry) {
-        ActionSheet.show(this, entry.label, listOf(
+        val hasPicture = romLibrary.coverFile(entry.id).exists()
+        ActionSheet.show(this, entry.label, listOfNotNull(
             SheetRow(R.drawable.ic_play, "Start from the title screen") { launchRom(entry, resume = false) },
             SheetRow(R.drawable.ic_heart, if (entry.favorite) "Remove from favorites" else "Add to favorites") {
                 romLibrary.setFavorite(entry.id, !entry.favorite)
                 refreshLibrary()
             },
             SheetRow(R.drawable.ic_edit, "Rename") { showRename(entry) },
+            SheetRow(R.drawable.ic_image, if (hasPicture) "Change the picture" else "Choose a picture", if (hasPicture) "" else "From your photos") {
+                pictureFor = entry.id
+                pickPictureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            if (!hasPicture) null else SheetRow(R.drawable.ic_reset, "Go back to the automatic picture") {
+                romLibrary.coverFile(entry.id).delete()
+                refreshLibrary()
+            },
             if (entry.address == null) SheetRow(R.drawable.ic_delete, "Delete game") { confirmDelete(entry) }
             else SheetRow(R.drawable.ic_eye, "Hide from the library", "The file stays in your games folder") {
                 romLibrary.hide(entry.id)
@@ -553,7 +601,7 @@ class HomeActivity : AppCompatActivity() {
         }
         group.addView(favoritesChip)
 
-        for (sys in ConsoleSystem.entries) {
+        for (sys in ConsoleSystem.available) {
             val chip = Chip(this).apply {
                 text = sys.shortName
                 isCheckable = true
@@ -590,6 +638,23 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun launchRom(entry: RomEntry, resume: Boolean = true) {
+        if (entry.system == ConsoleSystem.WII) {
+            entry.address?.let { LinkedFiles.register(this, entry.path, Uri.parse(it)) }
+            val type = File(entry.path).extension
+            val open = { LinkedFiles.openStream(entry.path) }
+            if (!BuildConfig.HAS_3DS_AND_WII && WiiController.isWiiDisc(type, open) == true) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("This is a Wii game")
+                    .setMessage("This version of Emberdeck plays GameCube games, but not Wii games.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return
+            }
+            if (!keys.hasWii && WiiController.needsKey(type, open)) {
+                showWiiKey("${entry.label} is encrypted, so it needs your Wii key.\n\n")
+                return
+            }
+        }
         val core = coreManager.getCoreForGame(entry.system, entry.path, EmuSettings(this).getCore(entry.id))
         val coreFile = core?.let(coreManager::getCoreFile)
         if (coreFile == null) {
@@ -619,7 +684,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun showCoreManager() {
         val rows = mutableListOf<SheetRow>()
-        for (system in ConsoleSystem.entries) {
+        for (system in ConsoleSystem.available) {
             for (core in system.cores) {
                 if (!ExternalCores.ALLOWED && !coreManager.isBundled(core)) continue
                 val status = when {
@@ -641,8 +706,56 @@ class HomeActivity : AppCompatActivity() {
                 downloadDolphinSysWithDialog {}
             }
         }
+        if (BuildConfig.HAS_3DS_AND_WII) {
+            rows += SheetRow(R.drawable.ic_key, "Wii key", if (keys.hasWii) "Added" else "Needed for most Wii games") { showWiiKey() }
+            rows += SheetRow(R.drawable.ic_key, "3DS keys", if (keys.has3ds) "Added" else "Optional") { show3dsKeys() }
+        }
         rows += SheetRow(R.drawable.ic_folder, "Import a BIOS file", "Optional, for GB, GBA and DS") { pickBiosLauncher.launch(arrayOf("*/*")) }
-        ActionSheet.show(this, "Cores & BIOS files", rows)
+        ActionSheet.show(this, CORES_TITLE, rows)
+    }
+
+    private fun showWiiKey(reason: String = "") = showKeys(
+        "Your Wii key",
+        reason + "Emberdeck comes without keys, so you add the one from your own Wii. It's in the keys.bin file that BootMii " +
+            "saves when you back up your console.\n\nGames in RVZ files and GameCube games don't need a key.",
+        keys.hasWii, pickWiiKeyLauncher, keys::removeWii
+    )
+
+    private fun show3dsKeys() = showKeys(
+        "Your 3DS keys",
+        "Decrypted 3DS games play without keys. A few extras, like Amiibo, need the keys of your own 3DS, in a keys.txt file.\n\n" +
+            "Encrypted 3DS games don't work, even with keys.",
+        keys.has3ds, pick3dsKeysLauncher, keys::remove3ds
+    )
+
+    private fun showKeys(title: String, text: String, added: Boolean, picker: ActivityResultLauncher<Array<String>>, remove: () -> Unit) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage("$text\n\nKeys stay on this phone and aren't in your save backups.")
+            .setPositiveButton(if (added) "Replace" else "Add your keys") { _, _ -> picker.launch(arrayOf("*/*")) }
+            .setNegativeButton("Close", null)
+            .apply { if (added) setNeutralButton("Remove") { _, _ -> remove(); toast("Removed") } }
+            .show()
+    }
+
+    private fun addKeys(uri: Uri, add: (ByteArray) -> Boolean, done: String, wrong: String) {
+        lifecycleScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val buffer = ByteArrayOutputStream()
+                    contentResolver.openInputStream(uri)!!.use { input ->
+                        val part = ByteArray(8192)
+                        while (buffer.size() <= ConsoleKeys.MAX_SIZE) {
+                            val n = input.read(part)
+                            if (n < 0) break
+                            buffer.write(part, 0, n)
+                        }
+                    }
+                    buffer.size() <= ConsoleKeys.MAX_SIZE && add(buffer.toByteArray()) // not a whole game by mistake
+                }.getOrDefault(false)
+            }
+            toast(if (ok) done else wrong)
+        }
     }
 
     private fun showCoreActions(system: ConsoleSystem, core: CoreSpec) {
@@ -655,7 +768,7 @@ class HomeActivity : AppCompatActivity() {
         val tvStatus = view.findViewById<TextView>(R.id.tvDownloadStatus)
         val progressBar = view.findViewById<ProgressBar>(R.id.progressBar)
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Getting Wii games ready")
+            .setTitle("Getting ${ConsoleSystem.WII.shortName} games ready")
             .setView(view)
             .setCancelable(false)
             .show()
@@ -672,7 +785,7 @@ class HomeActivity : AppCompatActivity() {
                 onComplete()
             }.onFailure { err ->
                 MaterialAlertDialogBuilder(this@HomeActivity)
-                    .setTitle("Wii support couldn't be set up")
+                    .setTitle("${ConsoleSystem.WII.shortName} support couldn't be set up")
                     .setMessage(err.message ?: "Network error")
                     .setPositiveButton("OK", null)
                     .show()
@@ -684,5 +797,9 @@ class HomeActivity : AppCompatActivity() {
         // Only paired phones are used, so nothing has to be searched for. Older versions don't ask.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) btPermissionLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
         else toast("Bluetooth is already allowed.")
+    }
+
+    private companion object {
+        val CORES_TITLE = if (BuildConfig.HAS_3DS_AND_WII) "Cores, BIOS & keys" else "Cores & BIOS files"
     }
 }

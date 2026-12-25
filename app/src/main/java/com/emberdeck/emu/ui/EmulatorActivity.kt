@@ -33,6 +33,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.chip.Chip
+import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.R
 import com.emberdeck.emu.achievements.Achievement
 import com.emberdeck.emu.achievements.RetroAchievements
@@ -165,7 +166,11 @@ class EmulatorActivity : AppCompatActivity() {
             if (!ok) {
                 MaterialAlertDialogBuilder(this)
                     .setTitle("Failed to Start ${system.shortName}")
-                    .setMessage(err)
+                    .setMessage(
+                        if (BuildConfig.HAS_3DS_AND_WII && system == ConsoleSystem.WII && detectedWiiController != WiiController.GAMECUBE)
+                            "This game can't be read. The file may be damaged, or your Wii key is missing or doesn't fit it. You can add the key in Settings, under Cores, BIOS & keys."
+                        else err
+                    )
                     .setPositiveButton("Close") { _, _ -> finish() }
                     .setCancelable(false)
                     .show()

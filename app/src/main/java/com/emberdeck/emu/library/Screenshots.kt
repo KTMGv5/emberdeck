@@ -1,7 +1,11 @@
 package com.emberdeck.emu.library
 
 import android.graphics.Bitmap
+import android.content.ContentResolver
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import com.emberdeck.emu.core.NativeEmulator
 import java.io.File
@@ -25,6 +29,28 @@ object Screenshots {
         } catch (_: Exception) {
             false
         }
+    }
+
+    /** Copies a picture the player chose, no larger than it is shown. Throws if it isn't one. */
+    fun adopt(resolver: ContentResolver, picture: Uri, dest: File) {
+        val full = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, picture)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val side = maxOf(info.size.width, info.size.height)
+                if (side > MAX_WIDTH) decoder.setTargetSize(
+                    (info.size.width * MAX_WIDTH / side).coerceAtLeast(1), (info.size.height * MAX_WIDTH / side).coerceAtLeast(1)
+                )
+            }
+        } else {
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(picture).use { BitmapFactory.decodeStream(it, null, size) }
+            val options = BitmapFactory.Options().apply { inSampleSize = maxOf(size.outWidth, size.outHeight) / MAX_WIDTH }
+            checkNotNull(resolver.openInputStream(picture).use { BitmapFactory.decodeStream(it, null, options) }) { "Not a picture" }
+        }
+        dest.parentFile?.mkdirs()
+        val next = File(dest.path + ".tmp")
+        next.outputStream().use { full.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        check(next.renameTo(dest)) { "Couldn't save the picture" }
     }
 
     fun load(file: File): Bitmap? {

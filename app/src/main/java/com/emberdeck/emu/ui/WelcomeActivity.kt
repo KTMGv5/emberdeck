@@ -22,6 +22,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.R
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.databinding.ActivityWelcomeBinding
@@ -120,7 +121,7 @@ class WelcomeActivity : AppCompatActivity() {
             2 -> {
                 b.tvPageTitle.text = "Controls for each console"
                 b.tvPageBody.text = "The buttons on screen change to match the game. Hold the phone upright or " +
-                    "sideways, or connect a Bluetooth controller.\n\nOn DS, 3DS and Wii you can also touch the picture."
+                    "sideways, or connect a Bluetooth controller.\n\nOn ${if (BuildConfig.HAS_3DS_AND_WII) "DS, 3DS and Wii" else "DS"} you can also touch the picture."
                 b.art.addView(controllerPicture(), FrameLayout.LayoutParams(-1, -1))
             }
             else -> {
@@ -137,7 +138,7 @@ class WelcomeActivity : AppCompatActivity() {
         background = card()
         setPadding(dp(18), dp(12), dp(18), dp(12))
         addView(row(R.drawable.ic_folder, if (folder.isSet) folder.label else "Emberdeck", R.attr.ember, 0))
-        for (system in ConsoleSystem.entries) {
+        for (system in ConsoleSystem.available) {
             val row = row(R.drawable.ic_folder, system.shortName, 0, dp(24))
             (row.getChildAt(0) as ImageView).imageTintList = ColorStateList.valueOf(system.accentColorHex.toInt())
             if (folder.isSet) (row.getChildAt(1) as TextView).append("  ✓")

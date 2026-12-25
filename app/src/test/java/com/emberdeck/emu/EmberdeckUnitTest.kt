@@ -24,15 +24,17 @@ import kotlin.random.Random
 class EmberdeckUnitTest {
 
     @Test
-    fun detectAllSevenConsolesByExtension() {
+    fun detectConsolesByExtension() {
         assertEquals(ConsoleSystem.NES, ConsoleSystem.detectFromFileName("mario.nes"))
         assertEquals(ConsoleSystem.SNES, ConsoleSystem.detectFromFileName("zelda.sfc"))
         assertEquals(ConsoleSystem.GBC, ConsoleSystem.detectFromFileName("pokemon_crystal.gbc"))
         assertEquals(ConsoleSystem.GBA, ConsoleSystem.detectFromFileName("emerald.gba"))
         assertEquals(ConsoleSystem.NDS, ConsoleSystem.detectFromFileName("platinum.nds"))
-        assertEquals(ConsoleSystem.N3DS, ConsoleSystem.detectFromFileName("ocarina.3ds"))
         assertEquals(ConsoleSystem.WII, ConsoleSystem.detectFromFileName("galaxy.rvz"))
-        assertEquals(ConsoleSystem.WII, ConsoleSystem.detectFromFileName("brawl.wbfs"))
+        // The Play version plays GameCube, but neither 3DS nor Wii
+        val more = BuildConfig.HAS_3DS_AND_WII
+        assertEquals(ConsoleSystem.N3DS.takeIf { more }, ConsoleSystem.detectFromFileName("ocarina.3ds"))
+        assertEquals(ConsoleSystem.WII.takeIf { more }, ConsoleSystem.detectFromFileName("brawl.wbfs"))
         assertNull(ConsoleSystem.detectFromFileName("readme.txt"))
     }
 

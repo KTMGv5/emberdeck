@@ -29,7 +29,7 @@ object GameSorter {
         systemOfFolder(documentId.substringAfter(':').substringAfterLast('/')) != null
 
     fun systemOfFolder(name: String): ConsoleSystem? =
-        folderNames.entries.firstOrNull { name.trim().lowercase() in it.value }?.key
+        folderNames.entries.firstOrNull { name.trim().lowercase() in it.value && it.key in ConsoleSystem.available }?.key
 
     /** The nearest console folder above decides if the type fits it, otherwise the type alone. */
     fun systemOf(file: FoundFile): ConsoleSystem? {

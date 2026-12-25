@@ -3,5 +3,7 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="achievements.xml" />
+        <exclude domain="file" path="saves/User/Wii/keys.txt" />
+        <exclude domain="file" path="saves/Azahar/sysdata/keys.txt" />
     </cloud-backup>
 </data-extraction-rules>

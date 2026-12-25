@@ -12,7 +12,7 @@ Play your own classic handheld and console games, with saves, cheats and more.
 
 ## Full description (4000)
 
-Emberdeck plays the classic games you own, from 8-bit consoles to 3D handhelds, in one tidy library. No games are included, so you need your own game files.
+Emberdeck plays the classic games you own, from 8-bit consoles to disc games, in one tidy library. No games are included, so you need your own game files.
 
 GETTING STARTED
 Choose a folder and Emberdeck makes a place in it for each console. Copy your games there and they show up by themselves. Games are recognised by their content, so the file names don't matter.
@@ -20,9 +20,9 @@ Choose a folder and Emberdeck makes a place in it for each console. Copy your ga
 SUPPORTED SYSTEMS
 • 8-bit and 16-bit consoles (NES, SNES)
 • Handhelds (GB, GBC, GBA)
-• Dual-screen and 3D handhelds (DS, 3DS)
-• Disc consoles (GameCube, Wii)
-3DS, GameCube and Wii games need a fast phone.
+• Dual-screen handheld (DS)
+• Disc console (GameCube)
+GameCube games need a fast phone.
 
 MADE FOR TOUCH
 • Buttons styled after each system, upright or sideways
@@ -38,7 +38,7 @@ PLAY YOUR WAY
 • Six themes and six app icons
 • Link two phones over Wi-Fi or Bluetooth to race, battle or trade in games with multiplayer (not every system)
 • Optional achievements with a free RetroAchievements account
-• Optional box art
+• Give any game a picture of your own
 
 YOUR SAVES ARE SAFE
 Emberdeck backs up your saves to your games folder, so you can bring them back on a new phone.
@@ -62,6 +62,7 @@ Only free games are shown, with their credits in the pictures: µCity by Antonio
 
 - Type: App. Category: Entertainment.
 - Price: free, without ads. The description and the privacy policy say so. Snes9x, which forbids commercial use, isn't in this version.
+- 3DS and Wii aren't in this version, and it holds no console keys. Don't name them in the listing or in pictures. Box art downloads are left out too, as Google counts game covers as a copyright violation.
 - Contact email: emberdeckemu@gmail.com. It is shown to everyone, and is also in the privacy policy.
 - Privacy policy: https://ktmgv5.github.io/emberdeck/privacy.html (made from `docs/privacy.html`).
 
@@ -87,16 +88,16 @@ These are suggestions. Read each question as it is worded in the console, since 
 | --- | --- |
 | Does the app collect or share user data? | Yes. Sending data to someone else's server counts, even though we receive nothing. |
 | Personal info: User IDs | Collected, optional, for app functionality (the RetroAchievements name) |
-| App activity: App interactions | Collected, optional, for app functionality (the game being played and achievements earned; which box art is downloaded) |
-| Shared with others? | No. Google leaves out transfers that the user starts or agrees to, and both features are off until then. |
+| App activity: App interactions | Collected, optional, for app functionality (the game being played and achievements earned) |
+| Shared with others? | No. Google leaves out transfers that the user starts or agrees to, and achievements are off until then. |
 | Encrypted in transit? | Yes, for everything sent to a server. Wi-Fi link play goes straight to the other phone without encryption, and sends the phone's model name and game data. |
 | Can users create an account in the app? | No. RetroAchievements accounts are made on its website. |
 | Can users ask for their data to be deleted? | No. We hold none. RetroAchievements handles its own. |
 
 ## Before the first upload
 
-1. The source code has to be public, or offered to everyone who gets the app: Dolphin, bsnes, melonDS DS, Azahar and others are under the GNU GPL. This already applies to a closed test.
-2. The app ID is `com.emberdeck.app`. It can never change after the first upload. The full version has its own, `com.emberdeck.emu`, so both fit on one phone.
+1. The source code has to be public, or offered to everyone who gets the app: Dolphin, bsnes, melonDS DS and others are under the GNU GPL. This already applies to a closed test.
+2. The app ID is `com.emberdeck.app`. It can never change after the first upload. The full version has its own, `com.emberdeck.emu`, so both fit on one phone. The GitHub version shares the Play version's ID and key, so one replaces the other and saves stay. Going from GitHub to Play takes 3DS and Wii away.
 3. New personal developer accounts need a closed test first: at least 12 testers, opted in for 14 days in a row.
 4. When setting up the app, choose to use our own app signing key (`~/Emberdeck-Release-Key`), not one made by Google. Otherwise people with the GitHub beta have to uninstall it first.
-5. `./dev release` makes the file to upload: `app/build/outputs/bundle/playRelease/app-play-release.aab`. The GitHub beta already used `versionCode` 1, so start at 2. Every later upload needs a higher `versionCode` in `app/build.gradle.kts`.
+5. `./dev release` makes the file to upload: `app/build/outputs/bundle/playRelease/app-play-release.aab`. The GitHub betas used `versionCode` 1 to 3, so start at 4. Every later upload needs a higher `versionCode` in `app/build.gradle.kts`.

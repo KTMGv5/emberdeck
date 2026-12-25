@@ -70,7 +70,7 @@ class StyleActivity : AppCompatActivity() {
         }
         val played = RomLibrary(this).getAllRoms().maxByOrNull { it.lastPlayedAt }?.system
         console = ConsoleSystem.fromId(savedInstanceState?.getString(CONSOLE)) ?: played ?: ConsoleSystem.GBC
-        for (system in ConsoleSystem.entries) binding.consoles.addView(Chip(this).apply {
+        for (system in ConsoleSystem.available) binding.consoles.addView(Chip(this).apply {
             id = View.generateViewId()
             text = system.shortName
             isCheckable = true

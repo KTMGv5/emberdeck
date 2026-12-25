@@ -33,7 +33,9 @@ fetch() {
       [ "$(git rev-parse HEAD 2>/dev/null)" = "$commit" ] || { git fetch -q --depth 1 origin "$commit"; git checkout -q "$commit"; }
       git submodule update -q --init --recursive --depth 1 --jobs 8
       patch=$ROOT/patches/$name.patch
-      [ ! -f "$patch" ] || git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" ); echo "ready: $name"
+      [ ! -f "$patch" ] || git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" )
+    case $name in dolphin|azahar|melonds) python3 strip_keys.py $name src/$name ;; esac # no keys of any console in our builds
+    echo "ready: $name"
   done < <(pins)
 }
 
@@ -89,7 +91,7 @@ build() {
     dolphin) cmakebuild dolphin_libretro -DLIBRETRO=ON -DENABLE_NOGUI=OFF -DENABLE_QT=OFF -DENABLE_TESTS=OFF -DENABLE_CLI_TOOL=OFF -DENABLE_LLVM=OFF \
       -DUSE_DISCORD_PRESENCE=OFF -DUSE_UPNP=OFF -DENABLE_ANALYTICS=OFF -DENABLE_AUTOUPDATE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENCODE_FRAMEDUMPS=OFF ;;
     # Its own builds target API 21 and rely on that C library
-    azahar) API=21 cmakebuild azahar_libretro -DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF ;;
+    azahar) API=21 cmakebuild azahar_libretro -DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF -DENABLE_BUILTIN_KEYBLOB=OFF ;;
     *) echo "unknown core $core"; return 1 ;;
   esac
   [ -f "$built" ] || return 1

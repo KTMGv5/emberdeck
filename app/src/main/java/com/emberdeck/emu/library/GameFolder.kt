@@ -44,7 +44,7 @@ class GameFolder(private val context: Context) {
         // Someone's "Roms/3DS" only holds games for one console
         if (!GameSorter.isConsoleFolder(root)) {
             val present = children(picked, root).filter { it.isFolder }
-            for (system in ConsoleSystem.entries) {
+            for (system in ConsoleSystem.available) {
                 if (present.none { GameSorter.systemOfFolder(it.name) == system }) create(picked, root, system.shortName)
             }
         }

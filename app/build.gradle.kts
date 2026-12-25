@@ -13,8 +13,8 @@ android {
         applicationId = "com.emberdeck.emu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.0-beta.2"
+        versionCode = 3
+        versionName = "1.0.0-beta.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -46,7 +46,7 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true // Google Play asks for it, see proguard-rules.pro
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -58,17 +58,29 @@ android {
         }
     }
 
-    // full: all cores, and may download and import others. play: only what is built in, as Google Play
-    // asks, and without Snes9x and Gambatte (see the end of this file).
+    // full: all cores, may download and import others, and downloads box art.
+    // play: only what is built in, as Google Play asks. No box art downloads, no 3DS and no Wii (GameCube stays).
+    // github: like play, but with 3DS and Wii. The same app to a phone, so one can replace the other.
+    // Neither of the two has Snes9x and Gambatte (see the end of this file).
     flavorDimensions += "store"
     productFlavors {
         create("full") {
             dimension = "store"
             isDefault = true
+            buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
+            buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
         }
         create("play") {
             dimension = "store"
             applicationId = "com.emberdeck.app" // can never change once it is on Google Play
+            buildConfigField("boolean", "HAS_3DS_AND_WII", "false")
+            buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
+        }
+        create("github") {
+            dimension = "store"
+            applicationId = "com.emberdeck.app"
+            buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
+            buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
         }
     }
 
@@ -97,6 +109,8 @@ android {
     sourceSets["main"].jniLibs.srcDir("../cores/out")
     // docs also holds the website: only the privacy policy belongs in the app
     androidResources.ignoreAssetsPatterns += listOf("!index.html", "!web", "!CNAME")
+    sourceSets["github"].java.srcDir("src/play/java")
+    sourceSets["github"].res.srcDir("src/play/res")
     sourceSets["main"].assets.srcDirs("../cores/assets", "../docs") // docs: the privacy policy, also on the website
 
     packaging {
@@ -110,8 +124,9 @@ android {
 // Snes9x forbids commercial use and Gambatte is GPL v2 only, which don't go with the GPL v3 of other
 // parts. bsnes, SameBoy and mGBA play the same games.
 androidComponents {
-    onVariants(selector().withFlavor("store" to "play")) {
+    for (store in listOf("play", "github")) onVariants(selector().withFlavor("store" to store)) {
         it.packaging.jniLibs.excludes.addAll("**/libsnes9x_*.so", "**/libgambatte_*.so")
+        if (store == "play") it.packaging.jniLibs.excludes.add("**/libazahar_*.so")
     }
 }
 

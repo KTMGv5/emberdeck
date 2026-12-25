@@ -19,14 +19,14 @@ class GameSorterTest {
 
     @Test
     fun everyConsoleFolderWeMakeIsRecognised() {
-        for (system in ConsoleSystem.entries) assertEquals(system, GameSorter.systemOfFolder(system.shortName))
+        for (system in ConsoleSystem.available) assertEquals(system, GameSorter.systemOfFolder(system.shortName))
         assertEquals(ConsoleSystem.GBC, GameSorter.systemOfFolder(" Game Boy "))
         assertNull(GameSorter.systemOfFolder("Hacks"))
     }
 
     @Test
     fun aFolderForOneConsoleGetsNoOthersInside() {
-        assertTrue(GameSorter.isConsoleFolder("primary:Roms/3DS"))
+        assertEquals(BuildConfig.HAS_3DS_AND_WII, GameSorter.isConsoleFolder("primary:Roms/3DS"))
         assertTrue(GameSorter.isConsoleFolder("1234-ABCD:gba"))
         assertFalse(GameSorter.isConsoleFolder("primary:Roms"))
     }

@@ -60,6 +60,9 @@ class RomLibrary(private val context: Context) {
 
     fun screenshotFile(id: String): File = File(context.filesDir, "screenshots/$id.png")
 
+    /** A picture the player has chosen. */
+    fun coverFile(id: String): File = File(context.filesDir, "covers/$id.jpg")
+
     fun setFavorite(id: String, favorite: Boolean) = update(id) { it.copy(favorite = favorite) }
 
     fun recordSession(id: String, seconds: Long) = update(id) {
@@ -72,7 +75,7 @@ class RomLibrary(private val context: Context) {
     }
 
     fun getAllRoms(): List<RomEntry> {
-        val games = readAll().filterNot { it.missing || it.hidden }
+        val games = readAll().filter { !it.missing && !it.hidden && it.system in ConsoleSystem.available }
             .map { it.copy(label = it.customName ?: it.official?.let(GameNames::spoken) ?: it.title) }
         val names = games.groupingBy { it.system to it.label }.eachCount()
         // Several versions of one game need their full names
@@ -212,7 +215,7 @@ class RomLibrary(private val context: Context) {
         try {
             val givenName = queryFileName(uri) ?: "game_${System.currentTimeMillis()}.bin"
             val content = if (ConsoleSystem.detectFromFileName(givenName) != null) null
-                else runCatching { open(uri).use { GameId.systemOf(it.channel) } }.getOrNull()
+                else runCatching { open(uri).use { GameId.systemOf(it.channel) } }.getOrNull()?.takeIf { it.first in ConsoleSystem.available }
             val fileName = if (content == null) givenName else GameSorter.typed(givenName, content.second)
             val system = content?.first ?: forcedSystem ?: ConsoleSystem.detectFromFileName(fileName)
                 ?: return@withContext Result.failure(
@@ -263,6 +266,7 @@ class RomLibrary(private val context: Context) {
         } catch (_: Exception) {
         }
         screenshotFile(entry.id).delete()
+        coverFile(entry.id).delete()
         synchronized(LOCK) {
             saveAll(readAll().filterNot { it.id == entry.id })
         }

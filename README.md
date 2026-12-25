@@ -18,17 +18,25 @@ An Android app for playing your own classic console and handheld games, in one l
 - Six themes, eight button skins and six app icons
 - Save states, rewind, fast forward, cheats and screen filters
 - Backs up saves to your games folder
-- Optional box art and [RetroAchievements](https://retroachievements.org)
+- Your own picture for any game, and optional [RetroAchievements](https://retroachievements.org)
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 
 It needs Android 8 or newer. 3DS, GameCube and Wii games need a fast phone.
 
+## Keys
+
+Emberdeck comes without the decryption keys of any console, and doesn't help you find them.
+
+- **Wii:** encrypted games (ISO, WBFS, WAD) need the key of your own Wii. It's in the `keys.bin` that BootMii saves when it backs up the console. Add it under Settings, Cores, BIOS & keys.
+- **3DS:** decrypted games play without keys. Encrypted ones don't work.
+- **All others:** no keys needed.
+
 ## Download
 
 Get the beta from the [releases page](https://github.com/KTMGv5/emberdeck/releases). Open the APK on your phone and allow your browser to install apps when Android asks. New versions have to be downloaded by hand.
 
-It is the Google Play version below, so it fits next to a full version you build yourself.
+It is the GitHub version below, so it fits next to a full version you build yourself.
 
 ## Building
 
@@ -49,12 +57,13 @@ cores/build.sh all arm64-v8a    # for phones; x86_64 is for the Android emulator
 
 The app is then in `app/build/outputs/apk/full/debug`. You can leave out the cores: the full version can also download them.
 
-There are two versions:
+There are three versions:
 
-| Version | Build | Cores |
+| Version | Build | What's different |
 | --- | --- | --- |
-| Full | `./dev build` | all, and can download or import others |
-| Google Play | `FLAVOR=play ./dev build` | all but Snes9x and Gambatte |
+| Full | `./dev build` | all cores, can download or import others, and can download box art |
+| GitHub | `FLAVOR=github ./dev build` | without Snes9x and Gambatte, and without those downloads |
+| Google Play | `FLAVOR=play ./dev build` | like GitHub, but without 3DS and Wii. GameCube stays. |
 
 `./dev` lists the other commands, such as `./dev test`.
 
@@ -62,7 +71,7 @@ There are two versions:
 
 - `app/src/main/java`: the app, in Kotlin
 - `app/src/main/cpp`: runs the cores through the [libretro](https://www.libretro.com) interface, with OpenGL ES
-- `cores`: exact versions of the cores, our changes to them, and the build script
+- `cores`: exact versions of the cores, our changes to them, and the build script, which also takes out built-in console keys (`strip_keys.py`)
 - `store`: texts and pictures for Google Play
 
 ## Licence
@@ -87,7 +96,7 @@ It builds on the work of others, which keeps its own licence. The exact versions
 | [rcheevos](https://github.com/RetroAchievements/rcheevos) | achievements | MIT |
 | [libretro database](https://github.com/libretro/libretro-database) | cheat codes, game names | CC BY-SA 4.0 |
 
-The full version can't be sold or used to make money, because Snes9x forbids it. The Google Play version leaves out Snes9x, and also Gambatte, which is under the GPL v2 only.
+The full version can't be sold or used to make money, because Snes9x forbids it. The other two versions leave out Snes9x, and also Gambatte, which is under the GPL v2 only.
 
 The games in the pictures are free: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), and Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick.
 

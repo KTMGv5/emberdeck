@@ -1,5 +1,7 @@
 package com.emberdeck.emu.model
 
+import com.emberdeck.emu.BuildConfig
+
 data class CoreSpec(
     val id: String,
     val displayName: String,
@@ -107,9 +109,9 @@ enum class ConsoleSystem(
     ),
     WII(
         id = "wii",
-        displayName = "Motion console (Wii/GC)",
-        shortName = "Wii",
-        extensions = listOf("wbfs", "rvz", "iso", "gcz", "wia", "wad", "dol", "elf"),
+        displayName = if (BuildConfig.HAS_3DS_AND_WII) "Motion console (Wii/GC)" else "Disc console (GameCube)",
+        shortName = if (BuildConfig.HAS_3DS_AND_WII) "Wii" else "GameCube",
+        extensions = if (BuildConfig.HAS_3DS_AND_WII) listOf("wbfs", "rvz", "iso", "gcz", "wia", "wad", "dol", "elf") else listOf("rvz", "iso", "gcz", "wia"),
         cores = listOf(
             CoreSpec("dolphin", "Dolphin", supportsHwGl = true, note = "OpenGL ES 3.0 HW 3D")
         ),
@@ -166,13 +168,16 @@ enum class ConsoleSystem(
         }
 
     companion object {
+        /** Those this version of the app plays. [WII] is also GameCube, and only that in the Play version. */
+        val available: List<ConsoleSystem> = entries.filter { it != N3DS || BuildConfig.HAS_3DS_AND_WII }
+
         fun fromId(id: String?): ConsoleSystem? =
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
 
         fun detectFromFileName(fileName: String): ConsoleSystem? {
             val ext = fileName.substringAfterLast('.', "").lowercase()
             if (ext.isEmpty()) return null
-            return entries.firstOrNull { ext in it.extensions }
+            return available.firstOrNull { ext in it.extensions }
         }
     }
 }

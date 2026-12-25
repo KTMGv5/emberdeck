@@ -1,0 +1,38 @@
+diff --git a/Source/Core/DolphinLibretro/Boot.cpp b/Source/Core/DolphinLibretro/Boot.cpp
+index 5eedd57..1cbae42 100644
+--- a/Source/Core/DolphinLibretro/Boot.cpp
++++ b/Source/Core/DolphinLibretro/Boot.cpp
+@@ -25,6 +25,7 @@
+ #include "Core/HW/WiimoteReal/WiimoteReal.h"
+ #include "Core/PowerPC/PowerPC.h"
+ #include "Core/System.h"
++#include "DiscIO/VolumeDisc.h"
+ #include "DolphinLibretro/Audio.h"
+ #include "DolphinLibretro/Input.h"
+ #include "DolphinLibretro/Log.h"
+@@ -303,6 +304,25 @@ bool retro_load_game(const struct retro_game_info* game)
+ #endif
+ 
+   UICommon::SetUserDirectory(user_dir);
++
++  // Refuse discs that can't be read before anything is set up, as closing the core crashes later on
++  {
++    const std::string path = Libretro::VFile::NormalizePath(game->path);
++    std::string type;
++    SplitPath(path, nullptr, nullptr, &type);
++    Common::ToLower(&type);
++    if (type == ".iso" || type == ".wbfs" || type == ".rvz" || type == ".wia" || type == ".gcz")
++    {
++      const std::unique_ptr<DiscIO::VolumeDisc> disc = DiscIO::CreateDisc(path);
++      // Without the right key nothing on a Wii disc can be read. RVZ files are stored decrypted and don't need one.
++      if (!disc || (disc->GetVolumeType() == DiscIO::Platform::WiiDisc && !disc->GetFileSystem(disc->GetGamePartition())))
++      {
++        ERROR_LOG_FMT(BOOT, "The disc can't be read, or the Wii key is missing or doesn't fit it");
++        return false;
++      }
++    }
++  }
++
+   UICommon::CreateDirectories();
+   UICommon::Init();
+   Libretro::Log::Init();

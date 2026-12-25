@@ -81,6 +81,9 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
         prefs.edit().putStringSet("mine", keep).apply()
     }
 
+    /** Named after the game's id, which may be another one on this phone. */
+    private fun isPicture(path: String) = path.startsWith("screenshots/") || path.startsWith("covers/")
+
     /** Newest first. */
     suspend fun list(): List<Backup> = folder.files(FOLDER).mapNotNull { (name, id) ->
         if (!name.startsWith(PREFIX) || !name.endsWith(".zip")) return@mapNotNull null
@@ -98,13 +101,14 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
             check(paths.isNotEmpty()) { "This backup is empty" }
             if (hasProgress) save(always = true, keepAll = true)
 
-            SaveArchive.install(unpacked, paths.filterNot { it.startsWith("screenshots/") }, filesDir)
+            SaveArchive.install(unpacked, paths.filterNot(::isPicture), filesDir)
             val ids = SaveArchive.readExtra(zip, LIBRARY)?.let { RomLibrary(context).restore(it) }.orEmpty()
             SaveArchive.readExtra(zip, SETTINGS)?.let { EmuSettings(context).restore(it, ids) }
-            for (path in paths.filter { it.startsWith("screenshots/") }) {
+            for (path in paths.filter(::isPicture)) {
                 val picture = File(unpacked, path)
                 val id = ids[picture.nameWithoutExtension] ?: continue
-                picture.copyTo(RomLibrary(context).screenshotFile(id).apply { parentFile!!.mkdirs() }, overwrite = true)
+                val library = RomLibrary(context)
+                picture.copyTo((if (path.startsWith("covers/")) library.coverFile(id) else library.screenshotFile(id)).apply { parentFile!!.mkdirs() }, overwrite = true)
             }
             for ((name, id) in folder.files(BIG_FOLDER)) {
                 val state = File(filesDir, "states/${File(name).name}")

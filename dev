@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Quiet dev helper: prints only what matters (errors / one-line results).
 #   ./dev build | test | install | run | shot [file] | log [n] | crash | emu | check
-#   ./dev release   signed files: a bundle for Google Play and the full version
+#   ./dev release   signed files: a bundle for Google Play, the GitHub version and the full version
 #   ./dev controls <system> [wii controller]   preview a touch layout without a game
 #   ./dev bench max|paced|profile|waits|off [key=value,..] [core path]   time the next game (tag Emberdeck-Bench)
-# FLAVOR=play ./dev ... works on the Google Play version instead of the full one.
+# FLAVOR=play (or github) ./dev ... works on that version instead of the full one.
 # Targets the Android emulator. Use DEV_SERIAL=<serial> to target a real phone.
 set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -35,13 +35,13 @@ native_test() {
 }
 case "${1:-help}" in
   build)   gradle_q ":app:assemble${FLAVOR^}Debug" ;;
-  sources) # the source of the cores in the Google Play version, to attach to a release
-           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --sort=name -cf - cores/versions.txt cores/build.sh cores/patches cores/include cores/link \
+  sources) # the source of the cores in the GitHub and Google Play versions, to attach to a release
+           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --exclude='_deps/melonds-src' --sort=name -cf - cores/versions.txt cores/build.sh cores/strip_keys.py cores/keys cores/patches cores/include cores/link \
              cores/src/{sameboy,mgba,gpsp,melondsds,melonds,azahar,dolphin,nestopia,fceumm,bsnes} cores/build/melondsds-arm64-v8a/_deps/*-src |
              zstd -T8 -12 -q -f -o app/build/beta/emberdeck-core-sources.tar.zst && ls -1 app/build/beta/*.zst ;;
   release) [ -f "$HOME/Emberdeck-Release-Key/key.properties" ] || { echo "the release key is missing: ~/Emberdeck-Release-Key"; exit 1; }
-           gradle_q :app:bundlePlayRelease :app:assemblePlayRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/{play,full}/release/*.apk ;;
-  test)    native_test && gradle_q :app:testFullDebugUnitTest :app:testPlayDebugUnitTest ;;
+           gradle_q :app:bundlePlayRelease :app:assemblePlayRelease :app:assembleGithubRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/{play,github,full}/release/*.apk ;;
+  test)    native_test && gradle_q :app:testFullDebugUnitTest :app:testPlayDebugUnitTest :app:testGithubDebugUnitTest ;;
   install) s=$(serial) || exit 1; "$ADB" -s "$s" install -r "app/build/outputs/apk/$FLAVOR/debug/app-$FLAVOR-debug.apk" 2>&1 | tail -1 ;;
   run)     s=$(serial) || exit 1; "$ADB" -s "$s" shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 2>&1 | tail -1 ;;
   shot)    s=$(serial) || exit 1; f=${2:-$OUT/shot.png}; "$ADB" -s "$s" exec-out screencap -p >"$f"
