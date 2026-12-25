@@ -18,7 +18,7 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 
 /**
- * Only in the full version, as the pictures belong to the games' makers.
+ * Not in the Google Play version, as the pictures belong to the games' makers.
  *
  * Pictures of game boxes from the libretro thumbnails project on GitHub. The list of a console's
  * pictures is matched on the phone, so only the names of pictures that exist are asked for.

@@ -3,9 +3,9 @@
 An Android app for playing your own classic console and handheld games, in one library.
 
 <p>
-<img src="store/graphics/1-play.png" width="240" alt="A city building game with touch controls below it">
-<img src="store/graphics/4-library.png" width="240" alt="The library with four games">
-<img src="store/graphics/2-skins.png" width="240" alt="Six button skins: See-through, Walnut, Neon, Gold, Carbon and Galaxy">
+<img src="docs/web/readme-play.webp" width="240" alt="A city building game with touch controls below it">
+<img src="docs/web/readme-games.webp" width="240" alt="The library with four games">
+<img src="docs/web/readme-skins.webp" width="240" alt="Six button skins: See-through, Walnut, Neon, Gold, Carbon and Galaxy">
 </p>
 
 **No games or BIOS files are included.** Only use files you have the right to use.
@@ -18,7 +18,8 @@ An Android app for playing your own classic console and handheld games, in one l
 - Six themes, eight button skins and six app icons
 - Save states, rewind, fast forward, cheats and screen filters
 - Backs up saves to your games folder
-- Your own picture for any game, and optional [RetroAchievements](https://retroachievements.org)
+- Box art for your games if you want it, or a picture of your own
+- Optional [RetroAchievements](https://retroachievements.org)
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 
@@ -61,9 +62,9 @@ There are three versions:
 
 | Version | Build | What's different |
 | --- | --- | --- |
-| Full | `./dev build` | all cores, can download or import others, and can download box art |
-| GitHub | `FLAVOR=github ./dev build` | without Snes9x and Gambatte, and without those downloads |
-| Google Play | `FLAVOR=play ./dev build` | like GitHub, but without 3DS and Wii. GameCube stays. |
+| Full | `./dev build` | all cores, and can download or import others |
+| GitHub | `FLAVOR=github ./dev build` | without Snes9x and Gambatte, and without core downloads |
+| Google Play | `FLAVOR=play ./dev build` | like GitHub, but without 3DS, Wii and box art downloads. GameCube stays. |
 
 `./dev` lists the other commands, such as `./dev test`.
 
@@ -72,7 +73,7 @@ There are three versions:
 - `app/src/main/java`: the app, in Kotlin
 - `app/src/main/cpp`: runs the cores through the [libretro](https://www.libretro.com) interface, with OpenGL ES
 - `cores`: exact versions of the cores, our changes to them, and the build script, which also takes out built-in console keys (`strip_keys.py`)
-- `store`: texts and pictures for Google Play
+- `docs`: the website and the privacy policy
 
 ## Licence
 

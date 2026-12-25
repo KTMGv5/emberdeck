@@ -13,8 +13,8 @@ android {
         applicationId = "com.emberdeck.emu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.0.0-beta.3"
+        versionCode = 7
+        versionName = "1.0.0-beta.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -58,9 +58,9 @@ android {
         }
     }
 
-    // full: all cores, may download and import others, and downloads box art.
+    // full: all cores, may download and import others.
     // play: only what is built in, as Google Play asks. No box art downloads, no 3DS and no Wii (GameCube stays).
-    // github: like play, but with 3DS and Wii. The same app to a phone, so one can replace the other.
+    // github: like play, but with 3DS, Wii and box art downloads. The same app to a phone, so one can replace the other.
     // Neither of the two has Snes9x and Gambatte (see the end of this file).
     flavorDimensions += "store"
     productFlavors {
@@ -80,7 +80,7 @@ android {
             dimension = "store"
             applicationId = "com.emberdeck.app"
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
-            buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
+            buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
         }
     }
 
