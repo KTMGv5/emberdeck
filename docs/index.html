@@ -16,13 +16,13 @@
 @font-face{font-family:Dela;src:url(web/dela-gothic-one-latin-400-normal.woff2) format("woff2");font-display:swap}
 @font-face{font-family:Figtree;src:url(web/figtree-latin-400-normal.woff2) format("woff2");font-weight:400;font-display:swap}
 @font-face{font-family:Figtree;src:url(web/figtree-latin-700-normal.woff2) format("woff2");font-weight:700;font-display:swap}
-:root{color-scheme:dark;--plum:#150C15;--plum2:#241724;--line:#4D3448;--ember:#FF8A2B;--gold:#FFD35C;--ink:#2B1006;--text:#FFF6EF;--soft:#C2ABB9}
+:root{color-scheme:dark;--plum:#150C15;--plum2:#241724;--line:#4D3448;--ember:#FF8A2B;--gold:#FFD35C;--ink:#2B1006;--text:#FFF6EF;--soft:#C2ABB9;--sky:#FF8A2B;--on:#2B1006;--off:#FFF6EF}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth}
 body{margin:0;background:var(--plum);color:var(--text);font:17px/1.6 Figtree,system-ui,sans-serif;overflow-x:clip}
 img{max-width:100%;height:auto;display:block}
 h1,h2{font-family:Dela,Figtree,system-ui,sans-serif;font-weight:400;line-height:1.1;margin:0;text-wrap:balance}
-h1{font-size:clamp(34px,4.6vw,56px)}
+h1{font-size:clamp(34px,4.4vw,56px)}
 h2{font-size:clamp(28px,3.4vw,42px)}
 h3{margin:0;font-size:19px;line-height:1.3}
 p{margin:0;max-width:62ch}
@@ -31,73 +31,109 @@ a{color:inherit}
 .band{padding:clamp(56px,7vw,104px) max(5vw,20px)}
 .in{max-width:1180px;margin:0 auto}
 .soft{color:var(--soft)}
+.b{display:inline-block;padding:14px 24px;border-radius:999px;font-weight:700;text-decoration:none;background:var(--ink);color:var(--text)}
+.b:hover{text-decoration:underline;text-underline-offset:4px}
+.phone{border:9px solid #1d1019;border-radius:24px;overflow:hidden;background:#1d1019;box-shadow:0 0 0 2px #0a0509}
+.phone img{border-radius:12px;width:100%}
 
-.hero{background:var(--ember);color:var(--ink);overflow:hidden;position:relative}
-.hero :focus-visible{outline-color:var(--ink)}
+/* the first screen: a pixel world with a console in it that works */
+.hero{position:relative;background:var(--sky);color:var(--on);padding:0 max(5vw,20px) 48px;overflow:hidden}
+.hero>canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+.hero>:not(canvas){position:relative}
+.hero :focus-visible{outline-color:var(--on)}
 nav{max-width:1180px;margin:0 auto;padding:18px 0;display:flex;align-items:center;gap:6px 22px;flex-wrap:wrap}
 nav a{text-decoration:none;font-weight:700;padding:10px 0}
 nav a:hover{text-decoration:underline;text-underline-offset:4px}
 .brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-size:20px}
 .brand img{width:40px;border-radius:11px}
-.hero{padding:0 max(5vw,20px)}
-.first{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:32px;align-items:center;position:relative}
-.first .words{padding:32px 0 64px;display:grid;gap:22px;position:relative}
-.first p{font-size:19px;max-width:44ch}
+.first{max-width:1180px;margin:0 auto;display:grid;grid-template:"words play" auto "pick play" 1fr/minmax(0,1fr) auto;gap:34px clamp(32px,7vw,110px);align-items:start}
+.words{grid-area:words;display:grid;gap:20px;padding-top:clamp(8px,3vh,44px)}
+.words p{font-size:19px;max-width:44ch}
+.words .small{font-size:16px}
 .buttons{display:flex;flex-wrap:wrap;gap:12px}
-.b{display:inline-block;padding:14px 24px;border-radius:999px;font-weight:700;text-decoration:none;background:var(--ink);color:var(--text)}
-.b:hover{background:#4a1f0e}
-.b.two{background:none;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
-.b.two:hover{background:#2b100618}
-.fan{position:relative;height:clamp(440px,48vw,610px)}
-.fan svg{position:absolute;left:-6%;bottom:0;width:112%;height:98%}
-.phone{border:9px solid #1d1019;border-radius:24px;overflow:hidden;background:#1d1019;box-shadow:0 0 0 2px #0a0509}
-.phone img{border-radius:12px;width:100%}
-.fan .phone{position:absolute;width:min(46%,276px);left:50%;top:7%}
-.fan .phone:nth-of-type(1){transform:translateX(-112%) rotate(-11deg);top:17%}
-.fan .phone:nth-of-type(2){transform:translateX(12%) rotate(11deg);top:17%}
-.fan .phone:nth-of-type(3){transform:translateX(-50%)}
+.hero .b{background:var(--on);color:var(--off)}
+.hero .b.two{background:none;color:inherit;box-shadow:inset 0 0 0 2px currentColor}
+
+.play{grid-area:play;display:grid;gap:14px;justify-items:center}
+.console{width:clamp(290px,calc((100svh - 160px)*.46),380px);border:10px solid #1d1019;border-radius:36px;background:#0c070c;box-shadow:0 0 0 2px #0a0509,inset 0 0 0 1px #000;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.console button{border:0;padding:0;background:none;color:#fff;touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.console :focus-visible{outline-color:#fff}
+.bar{display:flex;justify-content:center;padding:7px 0 6px}
+.bar div{display:flex;background:#2a1f2a;border-radius:99px}
+.bar button{width:52px;height:34px;display:grid;place-items:center;border-radius:99px}
+.bar button.on{background:var(--ember);color:var(--ink)}
+.bar svg{width:20px;fill:currentColor}
+#screen{display:block;width:100%;aspect-ratio:160/144;cursor:pointer;background:#000}
+.body{position:relative;margin-top:2px}
+.body img{width:100%;border-radius:22px 22px 24px 24px;pointer-events:none}
+.body button{position:absolute;transform:translate(-50%,-50%);border-radius:50%;aspect-ratio:1}
+#pad{left:23.6%;top:50.3%;width:44%}
+#pad i{position:absolute;width:30%;height:30%;left:35%;top:35%;border-radius:30%;background:#fff;opacity:0}
+#pad[data-d] i{opacity:.4}
+#pad[data-d=left] i{left:12%}#pad[data-d=right] i{left:58%}#pad[data-d=up] i{top:12%}#pad[data-d=down] i{top:58%}
+#kb{left:67%;top:var(--by,54.5%);width:19%}
+#ka{left:85.7%;top:var(--ay,46.7%);width:19%}
+#ka.on,#kb.on{background:#0006;box-shadow:inset 0 0 0 3px #fff8}
+.flat{--ay:50.9%;--by:50.9%}
+.note{font-size:15px;text-align:center;max-width:380px;background:var(--plum);color:var(--text);border-radius:14px;padding:9px 16px}
+.keys{display:block;margin-top:4px}@media(hover:none){.keys{display:none}}
+kbd{font:700 14px Figtree,sans-serif;border:1px solid #fff6;border-radius:5px;padding:1px 6px}
+
+.pick{grid-area:pick;background:var(--plum);color:var(--text);border-radius:22px;padding:20px 22px 22px;display:grid;gap:18px;max-width:560px}
+.pick :focus-visible{outline-color:var(--gold)}
+fieldset{border:0;margin:0;padding:0}
+legend{padding:0;font-weight:700;margin-bottom:10px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick label{position:relative;cursor:pointer}
+.skins{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.skins label{display:grid;gap:6px;justify-items:center;font-size:14px;line-height:1.2;text-align:center;white-space:nowrap}
+.skins img{width:52px;border-radius:50%;border:3px solid var(--plum);box-shadow:0 0 0 2px var(--line)}
+.skins label:hover img{box-shadow:0 0 0 2px var(--soft)}
+.skins :checked+img{box-shadow:0 0 0 3px var(--gold)}
+.skins :focus-visible+img{outline:3px solid #fff;outline-offset:4px}
+.filters{display:flex;flex-wrap:wrap;gap:8px}
+.filters span{display:block;padding:8px 14px;border-radius:99px;font-size:15px;background:#35233a}
+.filters label:hover span{background:#4a3350}
+.filters :checked+span{background:var(--gold);color:var(--ink);font-weight:700}
+.filters :focus-visible+span{outline:3px solid #fff;outline-offset:2px}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
 
 .steps{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(32px,6vw,88px);align-items:center}
 .steps ol{list-style:none;counter-reset:s;margin:32px 0 0;padding:0;display:grid;gap:26px}
 .steps li{counter-increment:s;display:grid;grid-template-columns:52px 1fr;gap:18px}
 .steps li::before{content:counter(s);font:26px/52px Dela,sans-serif;text-align:center;height:52px;border-radius:50%;background:var(--ember);color:var(--ink)}
 
-.looks p{margin-top:14px}
-.row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px;margin-top:36px}
-.row .phone{border-width:5px;border-radius:16px}.row .phone img{border-radius:9px}
-figure{margin:0}figcaption{text-align:center;font-weight:700;margin-top:12px}
-.theme{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 44px;margin-top:64px}
-.theme p{margin-top:6px}
+/* the six themes, held like a hand of cards */
+.looks{background:var(--ember);color:var(--ink);overflow:hidden;padding-bottom:0}
+.looks :focus-visible{outline-color:var(--ink)}
+.top{display:flex;flex-wrap:wrap;gap:24px 60px;justify-content:space-between;align-items:end}
+.top p{margin-top:12px;font-size:18px}
 .icons{list-style:none;margin:12px 0 0;padding:0;display:flex;gap:12px}
 .icons img{width:64px;border-radius:24%}
+.fan{display:flex;justify-content:center;margin:70px auto -90px;padding:0 60px}
+figure{margin:0}
+.fan figure{flex:0 1 212px;margin-inline:-14px;transform-origin:50% 190%;transform:rotate(calc(var(--i)*4.4deg));transition:transform .25s}
+.fan figure:nth-child(1){--i:-2.5}.fan figure:nth-child(2){--i:-1.5}.fan figure:nth-child(3){--i:-.5}.fan figure:nth-child(4){--i:.5}.fan figure:nth-child(5){--i:1.5}.fan figure:nth-child(6){--i:2.5}
+.fan figure{display:flex;flex-direction:column-reverse}
+figcaption{text-align:center;font-weight:700;margin-bottom:10px}
+@media(hover:hover) and (min-width:821px){.fan figure:hover{transform:rotate(calc(var(--i)*4.4deg)) translateY(-44px)}}
 
-.sys{background:var(--gold);color:var(--ink)}
-.sys ul{list-style:none;margin:30px 0 24px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 40px}
-.sys li{border-top:2px solid var(--ink);padding:14px 0 20px;display:flex;align-items:baseline;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
-.sys b{font:clamp(20px,2.6vw,32px)/1.15 Dela,sans-serif}
-
-.try{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:clamp(32px,6vw,88px);align-items:center}
-.try .words{display:grid;gap:18px}
-.toy{background:linear-gradient(#7d5cc0,#53369a);border-radius:26px 26px 70px 26px;padding:22px 22px 30px;color:#fff}
-.toy canvas{display:block;width:100%;aspect-ratio:160/144;image-rendering:pixelated;border:14px solid #241a33;border-radius:12px;background:#150C15}
-.under{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:22px}
-#pad{width:158px;height:158px;flex:none;border:0;padding:0;border-radius:50%;background:#4a2f8c;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-#pad svg{display:block;width:100%;pointer-events:none}
-#pad .arm{fill:#fff;opacity:.35}
-#pad[data-d=up] .up,#pad[data-d=down] .down,#pad[data-d=left] .left,#pad[data-d=right] .right{fill:var(--gold);opacity:1}
-#score{font:40px/1 Dela,sans-serif;display:block}
-
-.wide{border-radius:26px;border:9px solid #1d1019;box-shadow:0 0 0 2px var(--line);width:100%}
+.wide{border-radius:26px;border:9px solid #1d1019;box-shadow:0 0 0 2px var(--line);width:100%;margin-top:36px}
 .feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:34px 44px;margin-top:44px}
 .feat p{color:var(--soft);margin-top:6px}
-.filters{display:grid;gap:22px;margin-top:64px}
-.filters img{width:100%;min-width:640px;border-radius:16px}.side{overflow-x:auto;border-radius:16px}
 
-.test{background:var(--ember);color:var(--ink)}
+.sys{background:var(--gold);color:var(--ink)}
+.sys ul{list-style:none;margin:44px 0 26px;padding:0;display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:0 14px}
+.sys li{text-align:center;font-size:15px;line-height:1.3;color:var(--ink)}
+.sys svg{display:block;width:100%;color:var(--c);border-bottom:10px solid var(--ink);margin-bottom:14px;overflow:visible;box-shadow:14px 10px 0 -0px var(--gold),0 0 0 var(--ink)}
+.sys use{transition:transform .2s;transform-origin:50% 100%}
+.sys li:hover use{transform:translateY(-10px) rotate(-4deg)}
+.sys b{display:block;font:clamp(15px,1.45vw,19px)/1.2 Dela,sans-serif;margin-bottom:4px}
+
+.test{background:var(--ember);color:var(--ink);position:relative}
 .test .in{display:grid;gap:20px;justify-items:start}
 .test p{font-size:19px}
 .test :focus-visible{outline-color:var(--ink)}
-
 .faq{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.9fr);gap:32px clamp(32px,6vw,88px)}
 details{border-top:1px solid var(--line)}
 details:last-child{border-bottom:1px solid var(--line)}
@@ -109,30 +145,38 @@ footer .in{display:grid;gap:16px}
 footer p{max-width:88ch}
 footer nav{margin:0;padding:0;color:var(--text)}
 @media(max-width:820px){
-.first,.steps,.try,.faq{grid-template-columns:minmax(0,1fr)}
-.first{gap:0}.first .words{padding:20px 0 20px}
-.fan{height:min(112vw,560px)}
+.first{grid-template:"words" "play" "pick"/minmax(0,1fr);gap:28px}
+.words{padding-top:8px}.console{width:min(100%,360px)}
+.pick{max-width:none;width:100%;margin:0 auto}
+.steps,.faq{grid-template-columns:minmax(0,1fr)}
 .steps .phone{max-width:260px;margin:0 auto;order:2}
-.sys ul,.feat{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
-.row{grid-template-columns:repeat(6,168px);overflow-x:auto;margin-inline:calc(-1*max(5vw,20px));padding:2px max(5vw,20px) 14px}
-.theme{grid-template-columns:minmax(0,1fr)}
-.toy{max-width:420px;width:100%;margin:0 auto}
+.fan{justify-content:start;gap:16px;overflow-x:auto;margin:36px calc(-1*max(5vw,20px)) 0;padding:4px max(5vw,20px) 48px}
+.fan figure{flex:0 0 190px;margin:0;transform:none}
+.sys ul{grid-template-columns:repeat(3,minmax(0,1fr));gap:30px 14px}
+.feat{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}
 }
-@media(max-width:520px){.feat{grid-template-columns:minmax(0,1fr)}nav .opt{display:none}.wide{border-width:5px;border-radius:16px}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media(max-width:520px){.feat{grid-template-columns:minmax(0,1fr)}nav .opt{display:none}.wide{border-width:5px;border-radius:16px}.skins{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 8px}.icons{gap:8px}.icons img{width:48px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.fan figure,.sys use{transition:none}}
+@media(min-width:821px) and (max-width:1020px){.skins{grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 8px}}
 </style>
 </head>
 <body>
-<header class="hero">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="cart" viewBox="0 0 120 120"><path fill="currentColor" d="M12 18a8 8 0 0 1 8-8h80a8 8 0 0 1 8 8v82h-8v20H20v-20h-8Z"/><path fill="#0003" d="M96 10h4a8 8 0 0 1 8 8v82h-8v20h-4Z"/><path fill="#0004" d="M24 17h72v4H24Zm0 8h72v4H24Z"/><rect x="24" y="37" width="68" height="52" rx="4" fill="#FFF6EF"/><path fill="#FF8A2B" d="M24 68 42 52l14 13 12-9 24 18v11a4 4 0 0 1-4 4H28a4 4 0 0 1-4-4Z"/><circle cx="78" cy="49" r="6" fill="#F0353B"/></symbol>
+<symbol id="card" viewBox="0 0 120 120"><path fill="currentColor" d="M22 38a6 6 0 0 1 6-6h52l18 14v74H22Z"/><path fill="#0003" d="M88 38l10 8v74H88Z"/><rect x="31" y="43" width="51" height="40" rx="3" fill="#FFF6EF"/><path fill="#FF8A2B" d="m31 68 14-11 11 10 9-7 17 13v7a3 3 0 0 1-3 3H34a3 3 0 0 1-3-3Z"/><path fill="#FFD35C" d="M32 98h7v14h-7Zm11 0h7v14h-7Zm11 0h7v14h-7Zm11 0h7v14h-7Zm11 0h7v14h-7Z"/></symbol>
+<symbol id="disc" viewBox="0 0 120 120"><circle cx="60" cy="66" r="54" fill="currentColor"/><path fill="#fff5" d="M60 66 22 28a54 54 0 0 1 24-14Zm0 0 38 38a54 54 0 0 1-24 14Z"/><circle cx="60" cy="66" r="20" fill="#FFF6EF"/><circle cx="60" cy="66" r="9" fill="#FFD35C"/></symbol>
+</svg>
+<header class="hero" id="top">
+<canvas id="world" aria-hidden="true"></canvas><canvas id="embers" aria-hidden="true"></canvas>
 <nav aria-label="Main">
 <a class="brand" href="#top"><img src="web/icon.svg" alt="" width="40" height="40">Emberdeck</a>
 <a class="opt" href="#start">How it works</a>
-<a class="opt" href="#looks">Looks</a>
+<a class="opt" href="#looks">Themes</a>
 <a class="opt" href="#systems">Systems</a>
 <a class="opt" href="#questions">Questions</a>
 <a href="https://github.com/KTMGv5/emberdeck">GitHub</a>
 </nav>
-<div class="first" id="top">
+<div class="first">
 <div class="words">
 <h1>Play the classic games you own on your Android phone</h1>
 <p>Emberdeck puts your NES to Wii games in one tidy library, with buttons made for each system. It's free, with no ads and no tracking.</p>
@@ -140,13 +184,42 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <a class="b" href="https://github.com/KTMGv5/emberdeck/releases/download/v1.0.0-beta.4/Emberdeck-1.0.0-beta.4.apk">Download the beta</a>
 <a class="b two" href="https://github.com/KTMGv5/emberdeck">See the source</a>
 </div>
-<p style="font-size:16px">64 MB, for Android 8 and newer. <a href="#install">How to install it</a>. No games are included.</p>
+<p class="small">61 MB, for Android 8 and newer. <a href="#install">How to install it</a>. No games are included.</p>
 </div>
-<div class="fan">
-<svg viewBox="0 0 900 700" preserveAspectRatio="none" aria-hidden="true"><path fill="#FFD35C" d="M0 700C-10 500 70 420 60 250 130 300 150 330 165 380 235 270 250 150 215 20 330 90 370 190 385 290 430 240 455 190 450 110 520 170 545 230 550 290 600 200 640 110 620 0 730 90 760 230 750 370 790 330 815 290 820 220 890 330 910 520 900 700Z"/></svg>
-<div class="phone"><img src="web/library.webp" width="600" height="1300" alt="The Emberdeck library with four games"></div>
-<div class="phone"><img src="web/thwaite.webp" width="600" height="1300" alt="Thwaite, an NES game, with glowing neon buttons below it"></div>
-<div class="phone"><img src="web/ucity.webp" width="600" height="1300" alt="µCity, a city building game, with a starry galaxy skin below it"></div>
+<div class="play">
+<div class="console" id="console" role="group" aria-label="A small game to try. Arrow keys move, X jumps, Z shoots, R rewinds">
+<div class="bar"><div>
+<button type="button" id="rew" aria-label="Hold to rewind"><svg viewBox="0 0 24 24"><path d="M12 5v14L2 12Zm10 0v14l-10-7Z"/></svg></button>
+<button type="button" id="hold" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6Zm8 0h4v14h-4Z"/></svg></button>
+<button type="button" id="ff" aria-label="Hold to fast forward"><svg viewBox="0 0 24 24"><path d="M12 5v14l10-7ZM2 5v14l10-7Z"/></svg></button>
+</div></div>
+<canvas id="screen" width="640" height="576" role="img" aria-label="A little flame on the rooftops at night, catching sparks and dodging raindrops"></canvas>
+<div class="body" id="skin"><img src="web/skin-clear.webp" width="600" height="664" alt="">
+<button type="button" id="pad" aria-label="D-pad"><i></i></button>
+<button type="button" id="kb" aria-label="B, shoot"></button>
+<button type="button" id="ka" aria-label="A, jump"></button>
+</div>
+</div>
+<p class="note">Go on, press the buttons. Catch sparks, stay dry, and hold rewind if you get wet. <span class="keys">Arrows move, <kbd>X</kbd> jumps, <kbd>Z</kbd> shoots, <kbd>R</kbd> rewinds</span></p>
+</div>
+<div class="pick">
+<fieldset><legend>Change the skin</legend><div class="skins">
+<label><input type="radio" name="skin" value="clear" checked><img src="web/swatch-clear.webp" width="96" height="96" alt=""><span>See-through</span></label>
+<label><input type="radio" name="skin" value="walnut"><img src="web/swatch-walnut.webp" width="96" height="96" alt=""><span>Walnut</span></label>
+<label><input type="radio" name="skin" value="carbon"><img src="web/swatch-carbon.webp" width="96" height="96" alt=""><span>Carbon</span></label>
+<label><input type="radio" name="skin" value="gold"><img src="web/swatch-gold.webp" width="96" height="96" alt=""><span>Gold</span></label>
+<label><input type="radio" name="skin" value="neon"><img src="web/swatch-neon.webp" width="96" height="96" alt=""><span>Neon</span></label>
+<label><input type="radio" name="skin" value="galaxy"><img src="web/swatch-galaxy.webp" width="96" height="96" alt=""><span>Galaxy</span></label>
+</div></fieldset>
+<fieldset><legend>Change the screen filter</legend><div class="filters">
+<label><input type="radio" name="filter" value="sharp" checked><span>Sharp</span></label>
+<label><input type="radio" name="filter" value="smooth"><span>Smooth</span></label>
+<label><input type="radio" name="filter" value="lines"><span>Scanlines</span></label>
+<label><input type="radio" name="filter" value="crt"><span>CRT TV</span></label>
+<label><input type="radio" name="filter" value="lcd"><span>Handheld LCD</span></label>
+<label><input type="radio" name="filter" value="green"><span>Classic green</span></label>
+</div></fieldset>
+<p class="soft" style="font-size:15px">These are real skins from the app, which has eight, including one in any colors you like. The game was made for this page.</p>
 </div>
 </div>
 </header>
@@ -164,21 +237,11 @@ footer nav{margin:0;padding:0;color:var(--text)}
 </div></section>
 
 <section class="band looks" id="looks"><div class="in">
-<h2>Make it yours</h2>
-<p class="soft">Pick a skin for the buttons and body. There are eight, and one takes any colors you like. You can switch in the middle of a game.</p>
-<div class="row" tabindex="0" role="group" aria-label="Button skins">
-<figure><div class="phone"><img loading="lazy" src="web/ucity-clear.webp" width="600" height="1300" alt="µCity with a see-through purple body showing a circuit board"></div><figcaption>See-through</figcaption></figure>
-<figure><div class="phone"><img loading="lazy" src="web/tobu-walnut.webp" width="600" height="1300" alt="Tobu Tobu Girl with a wooden body and cream buttons"></div><figcaption>Walnut</figcaption></figure>
-<figure><div class="phone"><img loading="lazy" src="web/thwaite-carbon.webp" width="600" height="1300" alt="Thwaite with a carbon fibre body and orange edges"></div><figcaption>Carbon</figcaption></figure>
-<figure><div class="phone"><img loading="lazy" src="web/ucity-gold.webp" width="600" height="1300" alt="µCity with a brushed gold body and black buttons"></div><figcaption>Gold</figcaption></figure>
-<figure><div class="phone"><img loading="lazy" src="web/thwaite.webp" width="600" height="1300" alt="Thwaite with glowing blue and pink buttons"></div><figcaption>Neon</figcaption></figure>
-<figure><div class="phone"><img loading="lazy" src="web/ucity.webp" width="600" height="1300" alt="µCity with a starry purple body"></div><figcaption>Galaxy</figcaption></figure>
+<div class="top">
+<div><h2>Six themes to pick from</h2><p>Daylight is the light one. Pure black can save some battery on OLED screens.</p></div>
+<div><h3>And six app icons</h3><ul class="icons" aria-label="App icons: Ember, Blue flame, Gold, Neon, Pixels and Handheld"><li><img loading="lazy" src="web/icon-ember.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-ice.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-gold.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-neon.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-pixel.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-handheld.webp" width="144" height="144" alt=""></li></ul></div>
 </div>
-<div class="theme">
-<div><h3>Six themes for the app</h3><p class="soft">Daylight is the light one. Pure black can save some battery on OLED screens.</p></div>
-<div><h3>Six app icons</h3><ul class="icons" aria-label="App icons: Ember, Blue flame, Gold, Neon, Pixels and Handheld"><li><img loading="lazy" src="web/icon-ember.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-ice.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-gold.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-neon.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-pixel.webp" width="144" height="144" alt=""></li><li><img loading="lazy" src="web/icon-handheld.webp" width="144" height="144" alt=""></li></ul></div>
-</div>
-<div class="row" tabindex="0" role="group" aria-label="App themes">
+<div class="fan" tabindex="0" role="group" aria-label="App themes">
 <figure><div class="phone"><img loading="lazy" src="web/library.webp" width="600" height="1300" alt="The library in the Ember theme"></div><figcaption>Ember</figcaption></figure>
 <figure><div class="phone"><img loading="lazy" src="web/library-daylight.webp" width="600" height="1300" alt="The library in the Daylight theme"></div><figcaption>Daylight</figcaption></figure>
 <figure><div class="phone"><img loading="lazy" src="web/library-tide.webp" width="600" height="1300" alt="The library in the Tide theme"></div><figcaption>Tide</figcaption></figure>
@@ -188,40 +251,8 @@ footer nav{margin:0;padding:0;color:var(--text)}
 </div>
 </div></section>
 
-<section class="band sys" id="systems"><div class="in">
-<h2>Nine systems, one app</h2>
-<ul>
-<li><b>NES</b><span>8-bit console</span></li>
-<li><b>SNES</b><span>16-bit console</span></li>
-<li><b>GB</b><span>handheld</span></li>
-<li><b>GBC</b><span>handheld</span></li>
-<li><b>GBA</b><span>handheld</span></li>
-<li><b>DS</b><span>two screens</span></li>
-<li><b>3DS</b><span>needs a fast phone</span></li>
-<li><b>GameCube</b><span>needs a fast phone</span></li>
-<li><b>Wii</b><span>needs a fast phone</span></li>
-</ul>
-<p>Works on Android 8 and newer.</p>
-</div></section>
-
-<section class="band"><div class="in try">
-<div class="words">
-<h2>Turn without lifting your thumb</h2>
-<p class="soft">On a real D-pad you roll your thumb from up to right and keep moving. Emberdeck's does the same. Hold this one and roll around it to catch the sparks.</p>
-<p class="soft">You can also click it and use the arrow keys. In the app, you can also use a Bluetooth controller.</p>
-</div>
-<div class="toy">
-<canvas id="game" width="160" height="144" role="img" aria-label="Small demo game: move the flame to catch sparks"></canvas>
-<div class="under">
-<button id="pad" type="button" aria-label="D-pad. Hold and roll, or use the arrow keys">
-<svg viewBox="0 0 160 160"><path fill="#17121d" d="M60 22a7 7 0 0 1 7-7h26a7 7 0 0 1 7 7v38h38a7 7 0 0 1 7 7v26a7 7 0 0 1-7 7h-38v38a7 7 0 0 1-7 7H67a7 7 0 0 1-7-7v-38H22a7 7 0 0 1-7-7V67a7 7 0 0 1 7-7h38Z"/><path fill="#352c40" d="M62 22a5 5 0 0 1 5-5h26a5 5 0 0 1 5 5v2H62ZM17 67a5 5 0 0 1 5-5h38v3H17ZM100 62h38a5 5 0 0 1 5 5H100Z"/><circle cx="80" cy="80" r="13" fill="#0f0b14"/><path class="arm up" d="M80 28 90 44H70Z"/><path class="arm down" d="M80 132 70 116h20Z"/><path class="arm left" d="M28 80 44 70v20Z"/><path class="arm right" d="M132 80 116 90V70Z"/></svg>
-</button>
-<div><span id="score">0</span>sparks caught</div>
-</div>
-</div>
-</div></section>
-
-<section class="band" style="padding-top:0"><div class="in">
+<section class="band"><div class="in">
+<h2>Turn your phone and keep playing</h2>
 <img class="wide" loading="lazy" src="web/ucity-wide.webp" width="1400" height="646" alt="µCity played sideways with the Gold skin: the console body fills both sides of the picture">
 <div class="feat">
 <div><h3>Save at any moment</h3><p>Four slots for each game, each with a picture of where you were.</p></div>
@@ -229,19 +260,23 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <div><h3>Cheat codes</h3><p>Switch them on from the menu while you play.</p></div>
 <div><h3>Play with a friend</h3><p>Link two phones like with a link cable. GBA, GB and GBC games work over Wi-Fi or Bluetooth, DS games over Wi-Fi.</p></div>
 <div><h3>Earn achievements</h3><p>Sign in with a free RetroAchievements account if you want them.</p></div>
-<div><h3>Upright or sideways</h3><p>Turn your phone and the console body wraps around the picture.</p></div>
-</div>
-<div class="filters">
-<h2>Six ways to see your pixels</h2>
-<div class="side" tabindex="0" role="group" aria-label="Screen filters"><img loading="lazy" src="web/filters.webp" alt="The same game in six screen filters: Sharp, Smooth, Scanlines, CRT TV, Handheld LCD and Classic green"></div>
+<div><h3>Touch or controller</h3><p>Roll your thumb on the D-pad to turn without lifting it, or connect a Bluetooth controller.</p></div>
 </div>
 </div></section>
 
-<section class="band test" id="test"><div class="in">
-<h2>Help get it onto Google Play</h2>
-<p>Google asks new developers to test with at least 12 people for 14 days in a row. If you have an Android phone and some games of your own, you can be one of them.</p>
-<a class="b" href="mailto:emberdeckemu@gmail.com?subject=Emberdeck%20tester&amp;body=Hi%2C%20I%20would%20like%20to%20test%20Emberdeck.%0A%0AMy%20phone%3A%20%0AThe%20Google%20account%20I%20use%20on%20it%3A%20">Email to join the test</a>
-<p style="font-size:16px">Write to emberdeckemu@gmail.com with your phone model and the Google account you use on it. The address is only used to invite you.</p>
+<section class="band sys" id="systems"><div class="in">
+<h2>Nine systems, one app</h2>
+<ul>
+<li style="--c:#8d1f3f"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#cart"/></svg><b>NES</b><span>8-bit console</span></li>
+<li style="--c:#5b3fa0"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#cart"/></svg><b>SNES</b><span>16-bit console</span></li>
+<li style="--c:#2f5d3a"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#cart"/></svg><b>GB</b><span>handheld</span></li>
+<li style="--c:#0f6d78"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#cart"/></svg><b>GBC</b><span>handheld</span></li>
+<li style="--c:#3a3f9e"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#cart"/></svg><b>GBA</b><span>handheld</span></li>
+<li style="--c:#241724"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#card"/></svg><b>DS</b><span>two screens</span></li>
+<li style="--c:#b3261e"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#card"/></svg><b>3DS</b><span>needs a fast phone</span></li>
+<li style="--c:#5b3fa0"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg><b>GameCube</b><span>needs a fast phone</span></li>
+<li style="--c:#12688f"><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg><b>Wii</b><span>needs a fast phone</span></li>
+</ul>
 </div></section>
 
 <section class="band" id="questions"><div class="in faq">
@@ -257,47 +292,204 @@ footer nav{margin:0;padding:0;color:var(--text)}
 <details><summary>Can I see the code?</summary><p>Yes. Emberdeck is free software under the GNU GPL v3, and it builds on open source emulators such as Dolphin, mGBA, SameBoy, melonDS and Azahar. The <a href="https://github.com/KTMGv5/emberdeck">GitHub page</a> has the code and the full list of credits.</p></details>
 </div>
 </div></section>
+
+<section class="band test" id="test"><div class="in">
+<h2>Help get it onto Google Play</h2>
+<p>Google asks new developers to test with at least 12 people for 14 days in a row. If you have an Android phone and some games of your own, you can be one of them.</p>
+<a class="b" href="mailto:emberdeckemu@gmail.com?subject=Emberdeck%20tester&amp;body=Hi%2C%20I%20would%20like%20to%20test%20Emberdeck.%0A%0AMy%20phone%3A%20%0AThe%20Google%20account%20I%20use%20on%20it%3A%20">Email to join the test</a>
+<p style="font-size:16px">Write to emberdeckemu@gmail.com with your phone model and the Google account you use on it. The address is only used to invite you.</p>
+</div></section>
 </main>
 <footer><div class="in">
 <nav aria-label="Footer"><a href="privacy.html">Privacy policy</a><a href="https://github.com/KTMGv5/emberdeck">GitHub</a><a href="mailto:emberdeckemu@gmail.com">emberdeckemu@gmail.com</a></nav>
 <p>Emberdeck is independent. It isn't affiliated with, endorsed by or sponsored by Nintendo or any other console maker. Console names are only used to say which games work, and belong to their owners.</p>
 <p>The games in the pictures are free: µCity by AntonioND (graphics CC BY-SA 4.0), Tobu Tobu Girl by Tangram Games (graphics CC BY 4.0), and Libbet and the Magic Floor (zlib) and Thwaite (GPL v3) by Damian Yerrick.</p>
 </div></footer>
+
 <script>
 {
-const cv=document.getElementById('game'),c=cv.getContext('2d'),pad=document.getElementById('pad'),out=document.getElementById('score');
+const $=id=>document.getElementById(id),root=document.documentElement;
+const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// each skin has its own world: sky from top to horizon, sun, three rows of hills and roofs, windows, then text colors
+const worlds={
+ clear:{sky:['#FF8A2B','#FF9C38','#FFB648','#FFD35C'],sun:'#FFF1B8',land:['#D9552F','#8E2F4A','#2A1430'],lit:'#FFD35C',on:'#2B1006',off:'#FFF6EF'},
+ walnut:{sky:['#F6D9A0','#F5C983','#EFAE62','#E58B4A'],sun:'#FFF6DC',land:['#B9653A','#7A3B27','#37180F'],lit:'#FFD98A',on:'#37180F',off:'#FFF3DC'},
+ carbon:{sky:['#15161A','#1D1E24','#3A2A28','#A8481F'],sun:'#FF8A2B',land:['#3B3134','#26232A','#0C0C10'],lit:'#FF8A2B',on:'#FFF1E6',off:'#17181C',stars:1},
+ gold:{sky:['#FFD35C','#FFDB75','#FFE59A','#FFF2CC'],sun:'#FFFFFF',land:['#D9A032','#9A6A1B','#2E1F0A'],lit:'#FFE08A',on:'#2E1F0A',off:'#FFF4D2'},
+ neon:{sky:['#16062E','#2C0B4E','#6A1270','#E0247F'],sun:'#FFD35C',land:['#5A1478','#320B55','#0D0420'],lit:'#35E6FF',on:'#FFFFFF',off:'#2C0B4E',stars:1,bars:1},
+ galaxy:{sky:['#0E1038','#1C1A58','#3B2A80','#8A4AA8'],sun:'#EDE6FF',land:['#4A3590','#2A2064','#0B0A26'],lit:'#7FE8E0',on:'#FFFFFF',off:'#1C1A58',stars:1}
+};
+let name='clear',world=worlds.clear;
+const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+const rnd=n=>{const v=Math.sin(n*127.1+11.7)*43758.5453;return v-Math.floor(v)};
+// draws a world; far is how high the far hills reach, as part of the height
+const paint=(cv,W,H,w,far,sunX,sunY,R)=>{
+ cv.width=W;cv.height=H;const c=cv.getContext('2d'),im=c.createImageData(W,H),d=im.data,sky=w.sky.map(rgb);
+ for(let y=0,k=0;y<H;y++)for(let x=0;x<W;x++,k+=4){
+  const t=Math.min(2.999,y/(H*(1-far*.7))*3),i=t|0,p=sky[i+((t-i)*16>bayer[(y&3)*4+(x&3)]+.5?1:0)];
+  d[k]=p[0];d[k+1]=p[1];d[k+2]=p[2];d[k+3]=255}
+ c.putImageData(im,0,0);
+ if(w.stars){c.fillStyle='#fff';for(let i=0;i<W*H/1300;i++)c.fillRect(rnd(i)*W|0,rnd(i+.5)*H*.6|0,1,1)}
+ c.fillStyle=w.sun;
+ for(let y=-R;y<=R;y++){if(w.bars&&y>0&&y%6<1+y/R*4)continue;const q=Math.sqrt(R*R-y*y)|0;c.fillRect(sunX-q,sunY+y,q*2,1)}
+ const h=H*far;
+ [[1,.045,.35],[.68,.08,.22]].forEach(([top,f,a],n)=>{c.fillStyle=w.land[n];
+  for(let x=0;x<W;x++){const s=Math.sin(x*f+n*2)+Math.sin(x*f*.43+n*5)*1.3,y=H-h*(top+s*a*.4)|0;c.fillRect(x,y,1,H-y)}});
+ for(let x=0,i=1;x<W;i++){
+  const bw=10+rnd(i)*16|0,bh=h*(.16+rnd(i+.3)*.3)|0,y=H-bh;c.fillStyle=w.land[2];c.fillRect(x,y,bw,bh);
+  if(rnd(i+.6)>.45)for(let r=0;r<bw/2;r++)c.fillRect(x+r,y-r,bw-2*r,1);else c.fillRect(x+2,y-4,2,4);
+  c.fillStyle=w.lit;for(let a=x+3;a<x+bw-3;a+=5)for(let b=y+3;b<H-3;b+=6)if(rnd(a*3+b)>.5)c.fillRect(a,b,2,3);
+  x+=bw}
+};
+const hero=document.querySelector('.hero'),bg=$('world'),em=$('embers'),ec=em.getContext('2d'),back=document.createElement('canvas');
+let sparks=[];
+const scenery=()=>{
+ const px=innerWidth<821?3:4,W=Math.ceil(hero.clientWidth/px),H=Math.ceil(hero.clientHeight/px),wideHero=innerWidth>820;
+ const sky=Math.min(H,260);
+ paint(bg,W,H,world,Math.min(.3,72/H),wideHero?($('console').getBoundingClientRect().left/px|0)+4:W*.5|0,wideHero?H*.36|0:sky*.9|0,wideHero&&innerWidth<1021?20:34);
+ em.width=W;em.height=H;
+ sparks=Array.from({length:Math.min(60,W*H/1800|0)},()=>({x:Math.random()*W,y:Math.random()*H,v:.12+Math.random()*.3,p:Math.random()*9}));
+ paint(back,160,144,world,.45,118,42,15);
+};
+const drift=()=>{ec.clearRect(0,0,em.width,em.height);
+ for(const s of sparks){s.y-=s.v;if(s.y<0){s.y=em.height;s.x=Math.random()*em.width}
+  ec.fillStyle=(s.p+=.03)%2<1?world.sun:world.lit;const z=s.v>.3?2:1;ec.fillRect(s.x+Math.sin(s.p)*3|0,s.y|0,z,z)}};
+
+// --- the game: 160 by 144 pixels, drawn four times as large so the filters have room
+const cv=$('screen'),out=cv.getContext('2d'),low=document.createElement('canvas');low.width=160;low.height=144;
+const c=low.getContext('2d',{willReadFrequently:true});
 const flame=['......r.....','.....rr.....','.....rro....','..r.rroo.r..','..rrroooorr.','.rrooooooor.','.rooooyooor.','.roooyyyoor.','.rooyyyyoor.','.rooywywoor.','..rooyyyor..','...rrrrrr...'];
 const tint={r:'#F0353B',o:'#FF8A2B',y:'#FFD35C',w:'#2B1006'};
-const go={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
-let x=72,y=100,dir='',score=0,last=0,busy=0,spark={x:112,y:44};
-const place=()=>{let s;do s={x:12+Math.floor(Math.random()*130),y:12+Math.floor(Math.random()*114)};while(Math.hypot(s.x-x-6,s.y-y-6)<45);spark=s};
-const draw=()=>{
- for(let i=0;i<10;i++)for(let j=0;j<9;j++){c.fillStyle=(i+j)%2?'#2b1a35':'#241530';c.fillRect(i*16,j*16,16,16)}
- c.fillStyle='#FFD35C';c.fillRect(spark.x-1,spark.y-4,2,8);c.fillRect(spark.x-4,spark.y-1,8,2);c.fillStyle='#fff';c.fillRect(spark.x-1,spark.y-1,2,2);
- const px=Math.round(x),py=Math.round(y);
- flame.forEach((r,j)=>[...r].forEach((k,i)=>{if(tint[k]){c.fillStyle=tint[k];c.fillRect(px+i,py+j,1,1)}}));
+const glyphs={0:'75557',1:'26227',2:'71747',3:'71717',4:'55711',5:'74717',6:'74757',7:'71111',8:'75757',9:'75717',A:'75755',D:'65556',E:'74747',G:'74557',H:'55755',I:'72227',L:'44447',M:'57755',N:'65555',O:'75557',P:'75744',R:'65665',S:'74717',T:'72222',U:'55557',W:'55775',Y:'55222','<':'12421'};
+const text=(s,y,col='#fff',x=(161-s.length*4)>>1)=>{c.fillStyle='#1a0a18';c.fillRect(x-3,y-3,s.length*4+5,11);c.fillStyle=col;[...s].forEach((g,i)=>[...(glyphs[g]||'')].forEach((r,j)=>{for(let b=0;b<3;b++)if(r>>(2-b)&1)c.fillRect(x+i*4+b,y+j,1,1)}))};
+const floors=[[0,160,126],[10,62,98],[98,150,98],[52,108,70]]; // left, right, height
+const spots=[[24,116],[136,116],[80,116],[28,88],[132,88],[66,60],[94,60]];
+let s,past=[],demo=true,paused=false,frame=0,dir='',jump=false,fire=false,rewind=false,fast=false,filter='sharp',idle=0;
+const fresh=()=>({x:74,y:114,vx:0,vy:0,on:1,n:0,t:0,cool:0,dead:0,spark:3,rain:[],shot:[],puff:[]});
+const copy=o=>({...o,rain:o.rain.map(a=>[...a]),shot:o.shot.map(a=>[...a]),puff:o.puff.map(a=>[...a])});
+s=fresh();
+const near=(ax,ay,bx,by,r)=>Math.abs(ax-bx)<r&&Math.abs(ay-by)<r;
+const steer=()=>{ // plays by itself until someone presses a button
+ const [tx,ty]=spots[s.spark],cx=s.x+6,feet=s.y+12;let goal=tx,hop=false;
+ if(ty<80&&feet>100){goal=tx<80?40:120;hop=Math.abs(cx-goal)<6}
+ else if(ty<80&&feet>72){goal=80;hop=cx>44&&cx<116}
+ else if(ty<100&&feet>100)hop=Math.abs(cx-tx)<8;
+ else if(ty<100&&feet<80)goal=tx;
+ else if(ty>100&&feet<120)goal=tx===80?(feet<80?(cx<80?0:160):80):tx<80?0:160;
+ return [Math.abs(goal-cx)<2?0:Math.sign(goal-cx),hop]};
+const tick=()=>{
+ if(s.dead){s.dead++;return}
+ past.push(copy(s));if(past.length>900)past.shift();
+ s.t++;if(s.cool)s.cool--;
+ let mx=dir==='left'?-1:dir==='right'?1:0,hop=jump;
+ if(demo)[mx,hop]=steer();
+ s.vx+=(mx*1.35-s.vx)*.25;s.x=Math.max(0,Math.min(148,s.x+s.vx));
+ if(hop&&s.on){s.vy=-3.05;s.on=0}
+ if(!demo&&!jump&&s.vy<-1.4)s.vy=-1.4; // a short press is a short jump
+ const feet=s.y+12;s.vy=Math.min(3.4,s.vy+.14);s.y+=s.vy;s.on=0;
+ if(s.vy>0)for(const [l,r,h] of floors)if(!(dir==='down'&&h<126)&&feet<=h+.01&&s.y+12>=h&&s.x+9>l&&s.x+3<r){s.y=h-12;s.vy=0;s.on=1;break}
+ const [tx,ty]=spots[s.spark];
+ if(near(s.x+6,s.y+6,tx,ty,10)){s.n++;for(let i=0;i<8;i++)s.puff.push([tx,ty,Math.cos(i*.785),Math.sin(i*.785),14,1]);
+  s.spark=(s.spark+1+Math.random()*(spots.length-1)|0)%spots.length}
+ if(fire&&!demo&&!s.cool){s.shot.push([s.x+6,s.y]);s.cool=18}
+ if(s.t%Math.max(26,74-s.n*2)===0){let x=6+Math.random()*148;if(demo&&Math.abs(x-s.x-6)<30)x=(x+70)%150;s.rain.push([x,-6,.8+Math.random()*.4+Math.min(.8,s.n*.03)])}
+ s.shot=s.shot.filter(a=>(a[1]-=2.6)>-6);
+ s.rain=s.rain.filter(a=>{a[1]+=a[2];
+  const hit=s.shot.findIndex(b=>near(b[0],b[1],a[0],a[1],8));
+  if(hit>=0||a[1]>124){if(hit>=0)s.shot.splice(hit,1);for(let i=0;i<5;i++)s.puff.push([a[0],a[1],Math.cos(i*1.26),-Math.random(),10,0]);return false}
+  if(!demo&&near(s.x+6,s.y+7,a[0],a[1],6)){s.dead=1;for(let i=0;i<12;i++)s.puff.push([s.x+6,s.y+6,Math.cos(i*.52),Math.sin(i*.52),20,2])}
+  return true});
+ s.puff=s.puff.filter(p=>(p[0]+=p[2],p[1]+=p[3],--p[4]>0));
 };
-const step=t=>{
- const dt=Math.min(50,t-last)/1000;last=t;
- if(dir){const [dx,dy]=go[dir];x=Math.max(0,Math.min(148,x+dx*78*dt));y=Math.max(0,Math.min(132,y+dy*78*dt));
-  if(Math.hypot(spark.x-x-6,spark.y-y-6)<10){out.textContent=++score;place()}}
- draw();
- if(dir)requestAnimationFrame(step);else busy=0;
+const show=()=>{
+ c.drawImage(back,0,0);
+ for(const [l,r,h] of floors){const base=h===126;c.fillStyle='#1a0a18';c.fillRect(l,h,r-l,base?18:8);c.fillStyle=world.lit;c.fillRect(l,h,r-l,2);
+  c.fillStyle=world.land[1];for(let x=l+2;x<r-3;x+=8)c.fillRect(x,h+4,5,2)}
+ const [tx,ty]=spots[s.spark],z=(s.t>>3)%4<2?4:3;
+ c.fillStyle='#1a0a18';c.fillRect(tx-2,ty-z-1,4,z*2+2);c.fillRect(tx-z-1,ty-2,z*2+2,4);c.fillStyle='#FFD35C';c.fillRect(tx-1,ty-z,2,z*2);c.fillRect(tx-z,ty-1,z*2,2);c.fillStyle='#fff';c.fillRect(tx-1,ty-1,2,2);
+ for(const [x,y] of s.rain){const a=x|0,b=y|0;c.fillStyle='#0b2a55';c.fillRect(a-3,b-1,7,5);c.fillRect(a-1,b-5,3,10);c.fillStyle='#4FC3FF';c.fillRect(a-2,b-1,5,4);c.fillRect(a-1,b-3,3,7);c.fillRect(a,b-5,1,2);c.fillStyle='#fff';c.fillRect(a-1,b,1,2)}
+ for(const [x,y] of s.shot){c.fillStyle='#F0353B';c.fillRect(x-2,y-2,4,6);c.fillStyle='#FFD35C';c.fillRect(x-1,y-1,2,4)}
+ for(const p of s.puff){c.fillStyle=['#9BDDFF','#FFD35C','#FF8A2B'][p[5]];c.fillRect(p[0]|0,p[1]|0,2,2)}
+ if(!s.dead){const px=Math.round(s.x),py=Math.round(s.y),flip=(s.t>>3)%2;flame.forEach((r,j)=>[...r].forEach((k,i)=>{if(tint[k]){c.fillStyle=tint[k];c.fillRect(px+(flip&&j<5?11-i:i),py+j,1,1)}}))}
+ text(String(s.n),5,'#FFD35C',5);
+ if(rewind&&past.length)text('<< REWIND',5);
+ else if(s.dead){text('YOU GOT WET',42);text('HOLD << TO REWIND',54,'#FFD35C')}
+ else if(paused)text('PAUSED',42);
+ else if(demo&&(still||frame%70<48))text('PRESS A TO START',42);
+ if(filter==='green'){const im=c.getImageData(0,0,160,144),d=im.data,g=[[24,48,24],[56,96,40],[132,164,44],[186,206,92]];
+  for(let i=0;i<d.length;i+=4){const v=d[i]*.3+d[i+1]*.59+d[i+2]*.11,q=g[Math.min(3,(v/256*4+(bayer[((i>>2)/160&3)*4+((i>>2)%160&3)]/16-.5)*.7|0))]||g[0];d[i]=q[0];d[i+1]=q[1];d[i+2]=q[2]}
+  c.putImageData(im,0,0)}
+ out.imageSmoothingEnabled=filter==='smooth'||filter==='crt';out.imageSmoothingQuality='high';out.drawImage(low,0,0,640,576);
+ if(masks[filter])out.drawImage(masks[filter],0,0);
 };
-const turn=d=>{dir=d;pad.dataset.d=d;if(d&&!busy){busy=1;last=performance.now();requestAnimationFrame(step)}};
-const aim=e=>{const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2;
- if(Math.hypot(dx,dy)<9)return;turn(Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up'))};
-let held=false;
+const mask=f=>{const m=document.createElement('canvas');m.width=640;m.height=576;f(m.getContext('2d'));return m};
+const lines=a=>m=>{m.fillStyle=a;for(let y=2;y<576;y+=4)m.fillRect(0,y,640,2)};
+const grid=a=>m=>{m.fillStyle=a;for(let y=3;y<576;y+=4)m.fillRect(0,y,640,1);for(let x=3;x<640;x+=4)m.fillRect(x,0,1,576)};
+const masks={lines:mask(lines('#0008')),lcd:mask(grid('#0007')),green:mask(grid('#20401855')),crt:mask(m=>{lines('#0006')(m);
+ const g=m.createRadialGradient(320,288,180,320,288,430);g.addColorStop(0,'#0000');g.addColorStop(1,'#000c');m.fillStyle=g;m.fillRect(0,0,640,576);
+ m.fillStyle='#000';m.beginPath();m.rect(0,0,640,576);m.roundRect(4,4,632,568,54);m.fill('evenodd')})};
+
+let seen=true,last=0,owed=0,running=false;
+const busy=()=>seen&&!document.hidden&&(!still||!demo);
+const loop=t=>{
+ if(!busy()){running=false;return}
+ owed=Math.min(4,owed+(t-last)/16.667);last=t;
+ while(owed>=1){owed--;frame++;
+  if(!still)drift();
+  if(rewind){if(past.length)s=past.pop();if(past.length)s=past.pop()}
+  else if(!paused){tick();if(fast){tick();tick()}}
+  // go back to playing by itself when nobody is there
+  if(!demo&&!paused&&!rewind&&++idle>1800){demo=true;s=fresh();past=[];idle=0}}
+ show();requestAnimationFrame(loop)};
+const wake=()=>{if(!running&&busy()){running=true;last=performance.now();requestAnimationFrame(loop)}else if(!running)show()};
+new IntersectionObserver(e=>{seen=e.at(-1).isIntersecting;wake()}).observe(hero);
+document.addEventListener('visibilitychange',wake);
+const press=()=>{idle=0;if(demo){demo=false;s=fresh();past=[]}unpause();wake()};
+const unpause=()=>{paused=false;$('hold').classList.remove('on')};
+const act={
+ a:v=>{if(v){if(s.dead>40){s=fresh();past=[]}press()}jump=v;$('ka').classList.toggle('on',v)},
+ b:v=>{if(v)press();fire=v;$('kb').classList.toggle('on',v)},
+ rew:v=>{if(v&&!demo){idle=0;unpause()}rewind=v&&!demo;$('rew').classList.toggle('on',v);wake()},
+ ff:v=>{idle=0;fast=v;$('ff').classList.toggle('on',v)}};
+const turn=d=>{if(d)press();dir=d;if(d)$('pad').dataset.d=d;else delete $('pad').dataset.d};
+const pause=()=>{if(demo)return;paused=!paused;idle=0;$('hold').classList.toggle('on',paused);wake()};
+for(const [id,k] of [['ka','a'],['kb','b'],['rew','rew'],['ff','ff']]){const b=$(id);
+ b.addEventListener('pointerdown',e=>{b.setPointerCapture(e.pointerId);act[k](true)});
+ for(const n of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(n,()=>act[k](false));
+ b.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)act[k](true)}});
+ b.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')act[k](false)});
+ b.addEventListener('blur',()=>act[k](false))}
+$('hold').addEventListener('click',pause);
+const pad=$('pad');let held=false;
+const aim=e=>{const b=pad.getBoundingClientRect(),x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2;if(Math.hypot(x,y)>8)turn(Math.abs(x)>Math.abs(y)?(x>0?'right':'left'):(y>0?'down':'up'))};
 pad.addEventListener('pointerdown',e=>{held=true;pad.setPointerCapture(e.pointerId);aim(e)});
 pad.addEventListener('pointermove',e=>{if(held)aim(e)});
 for(const n of ['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(n,()=>{held=false;turn('')});
-pad.addEventListener('contextmenu',e=>e.preventDefault());
-// the arrow keys only steer while the D-pad has focus, so they still scroll the page
-const keys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'},down=[];
-pad.addEventListener('keydown',e=>{const d=keys[e.key];if(!d)return;e.preventDefault();if(!down.includes(d))down.push(d);turn(d)});
-pad.addEventListener('keyup',e=>{const i=down.indexOf(keys[e.key]);if(i>=0){down.splice(i,1);turn(down.at(-1)||'')}});
-pad.addEventListener('blur',()=>{down.length=0;turn('')});
-draw();
+const box=$('console');box.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('click',()=>{pad.focus({preventScroll:true});press()});
+// the keys only work while something on the console has focus, so the arrows still scroll the page
+const keys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'},down=[],other={x:'a',z:'b',r:'rew',f:'ff'};
+box.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const d=keys[e.key],k=other[e.key.toLowerCase()];
+ if(d){e.preventDefault();if(!down.includes(d))down.push(d);turn(d)}else if(k&&!e.repeat)act[k](true)});
+box.addEventListener('keyup',e=>{const i=down.indexOf(keys[e.key]),k=other[e.key.toLowerCase()];if(i>=0){down.splice(i,1);turn(down.at(-1)||'')}else if(k)act[k](false)});
+box.addEventListener('focusout',e=>{if(box.contains(e.relatedTarget))return;down.length=0;turn('');for(const k in act)act[k](false)});
+
+// --- skins and filters
+const dress=()=>{world=worlds[name];const st=root.style;st.setProperty('--sky',world.sky[0]);st.setProperty('--on',world.on);st.setProperty('--off',world.off);
+ $('skin').classList.toggle('flat',name==='carbon'||name==='neon');$('skin').querySelector('img').src=`web/skin-${name}.webp`;
+ document.querySelector('meta[name=theme-color]').content=world.sky[0];scenery();show()};
+for(const r of document.querySelectorAll('[name=skin]'))r.addEventListener('change',async()=>{
+ const want=r.value,im=new Image();im.src=`web/skin-${want}.webp`;await im.decode().catch(()=>{});
+ if(document.querySelector('[name=skin]:checked').value!==want)return;
+ name=want;if(still||!document.startViewTransition)return dress();
+ const b=r.parentNode.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+30,R=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
+ document.startViewTransition(dress).ready.then(()=>root.animate({clipPath:[`circle(0 at ${x}px ${y}px)`,`circle(${R}px at ${x}px ${y}px)`]},{duration:550,easing:'ease-in-out',pseudoElement:'::view-transition-new(root)'})).catch(()=>{})});
+for(const r of document.querySelectorAll('[name=filter]'))r.addEventListener('change',()=>{filter=r.value;show()});
+// a reload can bring back an earlier choice
+name=document.querySelector('[name=skin]:checked').value;filter=document.querySelector('[name=filter]:checked').value;
+dress();wake();
+let size='';new ResizeObserver(()=>{const n=hero.clientWidth+'x'+hero.clientHeight;if(n!==size){size=n;scenery();show()}}).observe(hero);
 }
 </script>
 </body>
