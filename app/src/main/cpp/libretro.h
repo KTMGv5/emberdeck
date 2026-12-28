@@ -151,6 +151,20 @@ struct retro_hw_render_callback {
     bool debug_context;
 };
 
+/* What libretro_vulkan.h builds on */
+enum retro_hw_render_interface_type {
+    RETRO_HW_RENDER_INTERFACE_VULKAN = 0,
+    RETRO_HW_RENDER_INTERFACE_DUMMY  = INT_MAX
+};
+struct retro_hw_render_interface {
+    enum retro_hw_render_interface_type interface_type;
+    unsigned interface_version;
+};
+enum retro_hw_render_context_negotiation_interface_type {
+    RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN = 0,
+    RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_DUMMY  = INT_MAX
+};
+
 /* Rumble */
 enum retro_rumble_effect {
     RETRO_RUMBLE_STRONG = 0,

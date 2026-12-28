@@ -110,7 +110,7 @@ private:
     void runCoreFrame();
     void runRewindStep();
     void setupDefaultOptions();
-    void ensureCoreTarget();
+    bool ensureCoreTarget();
     void notifyHwContextReset();
 
     void *dlHandle_ = nullptr;

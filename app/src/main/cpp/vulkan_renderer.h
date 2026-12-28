@@ -1,14 +1,17 @@
 #ifndef VULKAN_RENDERER_H
 #define VULKAN_RENDERER_H
 
+#include "libretro_vulkan.h"
 #include "renderer.h"
 #include <android/native_window.h>
+#include <mutex>
 #include <vector>
 #include <vulkan/vulkan.h>
 
 /**
- * Draws with Vulkan 1.0 straight to a window, at the pace of the screen. So far it only shows
- * frames that were drawn on the processor, and without filters, glow or a TV.
+ * Draws with Vulkan 1.0 straight to a window, at the pace of the screen. Shows frames that were
+ * drawn on the processor, and those of cores that use Vulkan themselves. No filters, glow,
+ * screenshots of the latter or TV so far.
  */
 class VulkanRenderer final : public Renderer {
 public:
@@ -21,15 +24,18 @@ public:
     bool setWindow(ANativeWindow *window);
 
     void uploadSoftwareFrame(const void *data, unsigned width, unsigned height, size_t pitch) override;
-    void markHwFrameReady(unsigned, unsigned) override {}
+    void markHwFrameReady(unsigned width, unsigned height) override;
     void render() override;
     void renderAlone(int, int) override {}
     bool captureFrame(std::vector<uint32_t> &argb, unsigned &width, unsigned &height) override;
 
-    retro_hw_context_type preferredContext() const override { return RETRO_HW_CONTEXT_NONE; }
+    retro_hw_context_type preferredContext() const override { return RETRO_HW_CONTEXT_VULKAN; }
     bool acceptCore(retro_hw_render_callback &wanted, std::string &error) override;
-    bool setupCoreTarget(unsigned, unsigned, const retro_hw_render_callback &) override { return false; }
-    void destroyCoreTarget() override {}
+    bool setupCoreTarget(unsigned, unsigned, const retro_hw_render_callback &) override;
+    void destroyCoreTarget() override;
+    bool negotiate(const void *interface) override;
+    const void *coreInterface() const override { return device_ ? &interface_ : nullptr; }
+    void letGoOfCoreFrame() override;
 
 protected:
     void enterCore() override {}
@@ -47,6 +53,7 @@ private:
         VkCommandBuffer commands = VK_NULL_HANDLE;
         VkFence done = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE;
+        VkDescriptorSet set = VK_NULL_HANDLE;
         Buffer upload;
     };
     struct Target {
@@ -57,7 +64,12 @@ private:
     };
     static constexpr size_t kFrames = 2;
 
+    bool createInstance(const VkApplicationInfo *wanted);
     bool createDevice();
+    /** The core makes the device, as only it knows which features it needs. */
+    bool createDeviceByCore();
+    void describeInterface();
+    void waitIdle();
     bool createFixedParts();
     bool createPipeline(VkFormat format);
     bool createSwapchain();
@@ -78,6 +90,8 @@ private:
     VkDevice device_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t queueFamily_ = 0;
+    /** Cores submit from threads of their own. */
+    std::mutex queueMutex_;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Frame frames_[kFrames];
     size_t nextFrame_ = 0;
@@ -98,7 +112,6 @@ private:
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool setPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet set_ = VK_NULL_HANDLE;
     VkSampler sampler_ = VK_NULL_HANDLE;
 
     VkImage texture_ = VK_NULL_HANDLE;
@@ -109,6 +122,15 @@ private:
     bool textureFilled_ = false;
     std::vector<uint8_t> pixels_;
     bool pixelsNew_ = false;
+
+    const retro_hw_render_context_negotiation_interface_vulkan *negotiation_ = nullptr;
+    retro_hw_render_interface_vulkan interface_{};
+    bool deviceByCore_ = false;
+    /** What the core handed over, then what it has said to be a new frame. */
+    VkImageView offeredView_ = VK_NULL_HANDLE;
+    VkImageLayout offeredLayout_ = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkImageView coreView_ = VK_NULL_HANDLE;
+    VkImageLayout coreLayout_ = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 
 #endif

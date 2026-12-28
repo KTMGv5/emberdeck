@@ -18,6 +18,9 @@ static void places() {
     r = placePicture(2340, 1080, 200, 1000, 1.5f);
     CHECK(r.y == 0 && r.h == 1080);
     CHECK(placePicture(100, 100, -5, -5, 1.0f).h == 100);
+    // Two 3DS screens side by side on an upright phone stay in their flat hole
+    r = placePicture(1080, 2340, 423, 1573, 3.0f);
+    CHECK(r.y >= 423 && r.y + r.h <= 2340 - 1573 && r.h > 330);
     for (int w = 1; w < 3000; w += 97) for (int h = 1; h < 3000; h += 89) for (int top : {0, 50, 400}) for (float aspect : {0.4f, 1.0f, 1.78f, 3.0f}) {
         r = placePicture(w, h, top, 100, aspect);
         CHECK(r.x >= 0 && r.y >= 0 && r.x + r.w <= w && r.y + r.h <= h);

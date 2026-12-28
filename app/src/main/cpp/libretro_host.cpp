@@ -54,8 +54,8 @@ void LibretroHost::setupDefaultOptions() {
     coreOptions_["dolphin_ir_mode"] = "2"; // the Wii pointer follows touches on the picture
     // mGBA (GBA)
     coreOptions_["mgba_idle_optimization"] = "Remove Known";
-    // Azahar and Citra (3DS). We offer cores OpenGL ES only
-    coreOptions_["citra_graphics_api"] = "OpenGL";
+    // Azahar and Citra (3DS)
+    coreOptions_["citra_graphics_api"] = renderer_->preferredContext() == RETRO_HW_CONTEXT_VULKAN ? "Vulkan" : "OpenGL";
     coreOptions_["citra_touch_touchscreen"] = "enabled";
     coreOptions_["citra_large_screen_proportion"] = "2.50";
     for (const auto &[key, value] : optionOverrides_) coreOptions_[key] = value;
@@ -220,7 +220,11 @@ bool LibretroHost::loadCoreAndGame(
     gameLoaded_.store(true);
 
     if (rendererReady_ && hwRenderRequested_) {
-        ensureCoreTarget();
+        if (!ensureCoreTarget()) {
+            lastError_ = "The graphics for this core couldn't be set up";
+            unload();
+            return false;
+        }
         notifyHwContextReset();
     }
 
@@ -241,6 +245,7 @@ void LibretroHost::unload() {
     rewind_.clear();
     rewindTooBig_ = false;
 
+    renderer_->letGoOfCoreFrame();
     if (hwContextReady_ && hwCb_.context_destroy && rendererReady_) {
         hwCb_.context_destroy();
         hwContextReady_ = false;
@@ -318,11 +323,11 @@ void LibretroHost::resizeGL(int width, int height) {
     renderer_->resize(width, height);
 }
 
-void LibretroHost::ensureCoreTarget() {
-    if (!hwRenderRequested_ || !rendererReady_) return;
+bool LibretroHost::ensureCoreTarget() {
+    if (!hwRenderRequested_ || !rendererReady_) return false;
     unsigned w = avInfo_.geometry.max_width > 0 ? avInfo_.geometry.max_width : 1280;
     unsigned h = avInfo_.geometry.max_height > 0 ? avInfo_.geometry.max_height : 1056;
-    renderer_->setupCoreTarget(w, h, hwCb_);
+    return renderer_->setupCoreTarget(w, h, hwCb_);
 }
 
 void LibretroHost::notifyHwContextReset() {
@@ -330,7 +335,7 @@ void LibretroHost::notifyHwContextReset() {
     if (hwRenderRequested_ && hwCb_.context_reset && !hwContextReady_) {
         hwCb_.context_reset();
         hwContextReady_ = true;
-        LOGI("Notified core of OpenGL ES context_reset()");
+        LOGI("Told the core that its graphics are ready");
     }
 }
 
@@ -459,6 +464,7 @@ void LibretroHost::destroyGL() {
 void LibretroHost::reset() {
     Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load() || !fn_reset_) return;
+    renderer_->letGoOfCoreFrame();
     fn_reset_();
     gAchievements.consoleReset();
 }
@@ -560,6 +566,7 @@ bool LibretroHost::loadState(const std::string &path) {
     std::vector<uint8_t> buf(static_cast<size_t>(sz));
     if (!ifs.read(reinterpret_cast<char *>(buf.data()), sz)) return false;
     gAchievements.forgetProgress();
+    renderer_->letGoOfCoreFrame();
     return fn_unserialize_(buf.data(), buf.size());
 }
 
@@ -818,6 +825,14 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             gHost.hwCb_ = *hw;
             gHost.hwRenderRequested_ = true;
             return true;
+        }
+        case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE:
+            return gHost.renderer_->negotiate(data);
+        case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE: {
+            if (!data) return false;
+            const void *interface = gHost.renderer_->coreInterface();
+            *static_cast<const void **>(data) = interface;
+            return interface != nullptr;
         }
         case RETRO_ENVIRONMENT_SET_GEOMETRY: {
             auto *geo = static_cast<const retro_game_geometry *>(data);

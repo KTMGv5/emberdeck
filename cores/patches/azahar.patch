@@ -223,3 +223,37 @@ index fdea94f..2949606 100644
 -}
 -
  }  // namespace Dynarmic
+diff --git a/src/citra_libretro/libretro_vk.cpp b/src/citra_libretro/libretro_vk.cpp
+index aedf7ef..fbbb91f 100644
+--- a/src/citra_libretro/libretro_vk.cpp
++++ b/src/citra_libretro/libretro_vk.cpp
+@@ -809,10 +809,10 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
+     LOG_DEBUG(Render_Vulkan, "Recreating LibRetro frame: {}x{} -> {}x{}", frame->width,
+               frame->height, width, height);
+ 
+-    // Wait for frame to be idle
+-    const vk::Device device = instance.GetDevice();
+-    [[maybe_unused]] const vk::Result wait_result =
+-        device.waitForFences(frame->present_done, VK_TRUE, UINT64_MAX);
++    // The frontend may still be drawing from the image, and present_done knows nothing of that
++    vulkan_intf->lock_queue(vulkan_intf->handle);
++    instance.GetDevice().waitIdle();
++    vulkan_intf->unlock_queue(vulkan_intf->handle);
+ 
+     // Recreate output texture with new dimensions
+     CreateOutputTexture(width, height);
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 8a60b5a..dc1578b 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -252,6 +252,10 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
+ 
+         DrawScreens(frame, layout, flipped);
+         scheduler.Flush(frame->render_ready);
++#ifdef HAVE_LIBRETRO
++        // The frontend uses the image as soon as it has it, without a semaphore to wait for
++        scheduler.WaitWorker();
++#endif
+         window.Present(frame);
+         if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
+             Core::PerfStats::game_frames_updated = false;

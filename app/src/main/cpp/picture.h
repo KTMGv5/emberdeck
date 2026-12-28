@@ -21,7 +21,7 @@ struct PictureRect {
 inline PictureRect placePicture(int surfaceW, int surfaceH, int insetTop, int insetBottom, float aspect) {
     int areaTop = std::max(0, insetTop);
     int areaH = surfaceH - areaTop - std::max(0, insetBottom);
-    if (areaH < surfaceH / 4) { // stale insets, e.g. halfway through a rotation
+    if (areaH < surfaceH / 10) { // stale insets, e.g. halfway through a rotation. Two 3DS screens side by side are just very flat
         areaTop = 0;
         areaH = surfaceH;
     }

@@ -88,6 +88,12 @@ public:
     virtual bool acceptCore(retro_hw_render_callback &wanted, std::string &error) = 0;
     virtual bool setupCoreTarget(unsigned maxWidth, unsigned maxHeight, const retro_hw_render_callback &wanted) = 0;
     virtual void destroyCoreTarget() = 0;
+    /** How the core wants its graphics set up, as RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE. */
+    virtual bool negotiate(const void * /*interface*/) { return false; }
+    /** For RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, or null if there is nothing to know. */
+    virtual const void *coreInterface() const { return nullptr; }
+    /** The core may now throw away the last frame it handed over, so it must not be used any more. */
+    virtual void letGoOfCoreFrame() {}
 
 protected:
     virtual void enterCore() = 0;

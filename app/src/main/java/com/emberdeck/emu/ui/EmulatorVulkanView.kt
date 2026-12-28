@@ -9,8 +9,8 @@ import android.view.SurfaceView
 import com.emberdeck.emu.core.NativeEmulator
 
 /**
- * Shows a game with Vulkan, on a thread of its own. Unfinished: only for games that are drawn on
- * the processor, and without a TV. See ./dev vulkan.
+ * Shows a game with Vulkan, on a thread of its own. Unfinished: without filters or a TV, and not
+ * for every core. See ./dev vulkan.
  */
 class EmulatorVulkanView(context: Context) : SurfaceView(context), SurfaceHolder.Callback, GameView {
     override val runner = GameRunner(this, ::queueEvent)

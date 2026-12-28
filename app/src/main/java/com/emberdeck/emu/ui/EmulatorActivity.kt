@@ -119,14 +119,14 @@ class EmulatorActivity : AppCompatActivity() {
         library = RomLibrary(this)
         romId = intent.getStringExtra(EXTRA_ROM_ID).orEmpty()
         system = ConsoleSystem.fromId(intent.getStringExtra(EXTRA_SYSTEM_ID)) ?: ConsoleSystem.GBA
-        val vulkan = NativeEmulator.nativeWantsVulkan() && !system.defaultHwGl
-        gameView = if (vulkan) EmulatorVulkanView(this) else EmulatorGLSurfaceView(this)
-        binding.root.addView(gameView as View, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         romPath = intent.getStringExtra(EXTRA_ROM_PATH).orEmpty()
         romTitle = intent.getStringExtra(EXTRA_ROM_TITLE).orEmpty()
         matchName = intent.getStringExtra(EXTRA_MATCH_NAME) ?: romTitle
         corePath = intent.getStringExtra(EXTRA_CORE_PATH).orEmpty()
         coreId = intent.getStringExtra(EXTRA_CORE_ID).orEmpty()
+        val vulkan = NativeEmulator.nativeWantsVulkan() && coreId !in listOf("citra", "dolphin")
+        gameView = if (vulkan) EmulatorVulkanView(this) else EmulatorGLSurfaceView(this)
+        binding.root.addView(gameView as View, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val saveBaseName = File(romPath).nameWithoutExtension
         sramPath = File(coreManager.savesDir, "${system.id}_$saveBaseName.srm").absolutePath
