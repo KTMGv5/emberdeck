@@ -89,10 +89,14 @@ object NativeEmulator {
 
     external fun nativeUnload()
     external fun nativeInitGL(): Boolean
-    /** Whether a developer has asked for the unfinished Vulkan renderer. */
+    /** Whether a developer wants Vulkan whatever the settings say, see ./dev vulkan. */
     external fun nativeWantsVulkan(): Boolean
     /** On the thread that draws, instead of nativeInitGL. Null before the surface goes away. */
     external fun nativeSetVulkanSurface(surface: android.view.Surface?): Boolean
+    /** The same for a TV that shows only the picture. */
+    external fun nativeSetVulkanTv(surface: android.view.Surface?, width: Int, height: Int)
+    /** The graphics chip has given up, and the game can't go on. */
+    external fun nativeGraphicsLost(): Boolean
     external fun nativeResizeGL(width: Int, height: Int)
     external fun nativeRunFrame()
     external fun nativeRender()

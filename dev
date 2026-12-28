@@ -4,7 +4,7 @@
 #   ./dev release   signed files: a bundle for Google Play, the GitHub version and the full version
 #   ./dev controls <system> [wii controller]   preview a touch layout without a game
 #   ./dev bench max|paced|profile|waits|off [key=value,..] [core path]   time the next game (tag Emberdeck-Bench)
-#   ./dev vulkan on|off   draw the next game (not Wii) with the unfinished Vulkan renderer (tag Emberdeck-Vulkan)
+#   ./dev vulkan on|off   draw games (not Wii) with Vulkan whatever the settings say (tag Emberdeck-Vulkan)
 # FLAVOR=play (or github) ./dev ... works on that version instead of the full one.
 # Targets the Android emulator. Use DEV_SERIAL=<serial> to target a real phone.
 set -uo pipefail

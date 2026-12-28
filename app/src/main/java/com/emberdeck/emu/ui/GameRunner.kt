@@ -24,6 +24,8 @@ interface GameView {
 class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) {
     var touchPointerEnabled: Boolean = false
     var onGameLoaded: ((success: Boolean, error: String) -> Unit)? = null
+    /** UI thread. Nothing can be drawn any more, though the game itself may be fine. */
+    var onGraphicsLost: (() -> Unit)? = null
 
     /** Freezes the game while still drawing the last frame. */
     @Volatile
@@ -161,6 +163,11 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
     fun rendererFailed(why: String) {
         pendingLoad = null
         view.post { onGameLoaded?.invoke(false, why) }
+    }
+
+    /** Drawing thread. */
+    fun graphicsLost() {
+        view.post { onGraphicsLost?.invoke() }
     }
 
     /** Drawing thread, before every picture: the game goes on by as much time as has passed. */

@@ -145,6 +145,16 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetVulkanSurface(JNIEnv *env, j
 }
 
 JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetVulkanTv(JNIEnv *env, jobject /*thiz*/, jobject surface, jint w, jint h) {
+    gHost.setVulkanTv(surface ? ANativeWindow_fromSurface(env, surface) : nullptr, w, h);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeGraphicsLost(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.graphicsLost() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeResizeGL(JNIEnv * /*env*/, jobject /*thiz*/, jint w, jint h) {
     gHost.resizeGL(w, h);
 }

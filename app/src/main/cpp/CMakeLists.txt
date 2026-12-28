@@ -28,7 +28,7 @@ add_library(
 target_include_directories(emberdeck PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # Vulkan takes its shaders compiled. As lists of numbers they can go right into the source.
-set(SHADERS picture.vert picture.frag)
+set(SHADERS picture.vert picture.frag glow_sample.frag glow.frag)
 foreach(shader ${SHADERS})
     set(made ${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.inc)
     add_custom_command(

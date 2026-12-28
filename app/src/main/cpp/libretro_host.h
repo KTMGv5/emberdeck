@@ -35,6 +35,10 @@ public:
     bool initGL();
     /** Takes over the reference to [window], or stops drawing if it is null. False if Vulkan doesn't work. */
     bool setVulkanWindow(ANativeWindow *window);
+    /** The same for a TV. Does nothing unless Vulkan is in use. */
+    void setVulkanTv(ANativeWindow *window, int width, int height);
+    /** The graphics chip has given up, so the game can't go on. */
+    bool graphicsLost() const { return renderer_ && renderer_->lost(); }
     void resizeGL(int width, int height);
     void runFrame();
     void renderFrame();

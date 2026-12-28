@@ -33,6 +33,7 @@ import com.emberdeck.emu.achievements.RetroAchievements
 import com.emberdeck.emu.backup.SaveBackups
 import com.emberdeck.emu.core.ConsoleKeys
 import com.emberdeck.emu.core.CoreManager
+import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.ExternalCores
 import com.emberdeck.emu.databinding.ActivityMainBinding
@@ -152,6 +153,7 @@ class HomeActivity : AppCompatActivity() {
         setContentView(binding.root)
         binding.root.keepClearOfBars()
 
+        GraphicsChoice(this).checkLastTime()
         coreManager = CoreManager(this)
         romLibrary = RomLibrary(this)
         gameFolder = GameFolder(this)

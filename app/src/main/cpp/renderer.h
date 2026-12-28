@@ -94,16 +94,18 @@ public:
     virtual const void *coreInterface() const { return nullptr; }
     /** The core may now throw away the last frame it handed over, so it must not be used any more. */
     virtual void letGoOfCoreFrame() {}
+    /** The graphics chip has given up, and nothing can be drawn with this renderer any more. */
+    virtual bool lost() const { return false; }
 
 protected:
     virtual void enterCore() = 0;
     virtual void leaveCore() = 0;
 
     /** Where the last frame goes on a surface of that size. */
-    PictureRect place(int insetTop, int insetBottom) const {
+    PictureRect place(int width, int height, int insetTop, int insetBottom) const {
         const float aspect = aspectRatio_ > 0.1f ? aspectRatio_
                                                  : static_cast<float>(frameWidth_) / static_cast<float>(std::max(1u, frameHeight_));
-        return placePicture(surfaceWidth_, surfaceHeight_, insetTop, insetBottom, aspect);
+        return placePicture(width, height, insetTop, insetBottom, aspect);
     }
     /** Touches on the picture go by this. */
     void rememberViewport(const PictureRect &r) {

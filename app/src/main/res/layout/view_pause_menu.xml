@@ -266,6 +266,30 @@
             app:singleSelection="true" />
 
         <TextView
+            android:id="@+id/tvGraphics"
+            style="@style/Text.Emberdeck.Section"
+            android:text="Graphics"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvGraphicsHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="-6dp"
+            android:textColor="?attr/textSecondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGraphics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone"
+            app:chipSpacingVertical="0dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
+
+        <TextView
             android:id="@+id/tvCore"
             style="@style/Text.Emberdeck.Section"
             android:text="Core for this game"

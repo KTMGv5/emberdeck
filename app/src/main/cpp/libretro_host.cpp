@@ -310,6 +310,12 @@ bool LibretroHost::setVulkanWindow(ANativeWindow *window) {
     return vulkan.setWindow(window) && rendererReady_;
 }
 
+void LibretroHost::setVulkanTv(ANativeWindow *window, int width, int height) {
+    auto *vulkan = dynamic_cast<VulkanRenderer *>(renderer_.get());
+    if (vulkan && rendererReady_) vulkan->setTvWindow(window, width, height);
+    else if (window) ANativeWindow_release(window);
+}
+
 bool LibretroHost::initGL() {
     rendererReady_ = use<GLRenderer>().init();
     if (rendererReady_ && gameLoaded_.load() && hwRenderRequested_) {

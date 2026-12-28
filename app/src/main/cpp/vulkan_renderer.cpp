@@ -17,16 +17,39 @@ static const uint32_t kPictureVert[] = {
 static const uint32_t kPictureFrag[] = {
 #include "picture.frag.inc"
 };
+static const uint32_t kGlowSampleFrag[] = {
+#include "glow_sample.frag.inc"
+};
+static const uint32_t kGlowFrag[] = {
+#include "glow.frag.inc"
+};
 
 /** What shaders/picture.frag calls Look. */
 struct Look {
     float texSize[2];
-    int32_t smoothly;
+    float native[2];
+    float cells[2];
+    int32_t mode;
 };
+
+static constexpr uint32_t kGlowW = 32;
+static constexpr uint32_t kGlowH = 18;
 
 static bool ok(VkResult result, const char *what) {
     if (result == VK_SUCCESS) return true;
     LOGE("%s failed: %d", what, result);
+    return false;
+}
+
+bool VulkanRenderer::works(VkResult result, const char *what) {
+    if (result == VK_SUCCESS) return true;
+    if (result == VK_ERROR_DEVICE_LOST && !lost_) {
+        lost_ = true;
+        LOGE("The graphics chip gave up in %s, after %llu frames. Last frame %ux%u, %s", what,
+             static_cast<unsigned long long>(framesShown_), frameWidth_, frameHeight_, core_.view ? "drawn by the core" : "drawn on the processor");
+    } else {
+        LOGE("%s failed: %d", what, result);
+    }
     return false;
 }
 
@@ -126,10 +149,14 @@ bool VulkanRenderer::createFixedParts() {
         commandInfo.commandBufferCount = 1;
         VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        const VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (!ok(vkAllocateCommandBuffers(device_, &commandInfo, &frame.commands), "vkAllocateCommandBuffers") ||
-            !ok(vkCreateFence(device_, &fenceInfo, nullptr, &frame.done), "vkCreateFence") ||
-            !ok(vkCreateSemaphore(device_, &semaphoreInfo, nullptr, &frame.acquired), "vkCreateSemaphore")) return false;
+            !ok(vkCreateFence(device_, &fenceInfo, nullptr, &frame.done), "vkCreateFence")) return false;
+    }
+    const VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    for (Output *output : {&phone_, &tv_}) {
+        for (VkSemaphore &acquired : output->acquired) {
+            if (!ok(vkCreateSemaphore(device_, &semaphoreInfo, nullptr, &acquired), "vkCreateSemaphore")) return false;
+        }
     }
 
     VkSamplerCreateInfo samplerInfo{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -147,18 +174,18 @@ bool VulkanRenderer::createFixedParts() {
     setInfo.pBindings = &binding;
     if (!ok(vkCreateDescriptorSetLayout(device_, &setInfo, nullptr, &setLayout_), "vkCreateDescriptorSetLayout")) return false;
 
-    const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames};
+    const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFrames + 1};
     VkDescriptorPoolCreateInfo setPoolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    setPoolInfo.maxSets = kFrames;
+    setPoolInfo.maxSets = kFrames + 1; // and the glow
     setPoolInfo.poolSizeCount = 1;
     setPoolInfo.pPoolSizes = &poolSize;
     if (!ok(vkCreateDescriptorPool(device_, &setPoolInfo, nullptr, &setPool_), "vkCreateDescriptorPool")) return false;
-    for (Frame &frame : frames_) {
+    for (VkDescriptorSet *set : {&frames_[0].set, &frames_[1].set, &glowSet_}) {
         VkDescriptorSetAllocateInfo allocateInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         allocateInfo.descriptorPool = setPool_;
         allocateInfo.descriptorSetCount = 1;
         allocateInfo.pSetLayouts = &setLayout_;
-        if (!ok(vkAllocateDescriptorSets(device_, &allocateInfo, &frame.set), "vkAllocateDescriptorSets")) return false;
+        if (!ok(vkAllocateDescriptorSets(device_, &allocateInfo, set), "vkAllocateDescriptorSets")) return false;
     }
 
     const VkPushConstantRange look{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Look)};
@@ -167,7 +194,61 @@ bool VulkanRenderer::createFixedParts() {
     layoutInfo.pSetLayouts = &setLayout_;
     layoutInfo.pushConstantRangeCount = 1;
     layoutInfo.pPushConstantRanges = &look;
-    return ok(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout_), "vkCreatePipelineLayout");
+    return ok(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &pipelineLayout_), "vkCreatePipelineLayout") && createGlow();
+}
+
+/** A tiny picture that the glow around the game's is spread from. */
+bool VulkanRenderer::createGlow() {
+    if (!createImage(kGlowW, kGlowH, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, glow_)) return false;
+    describe(glowSet_, glow_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    VkAttachmentDescription color{};
+    color.format = VK_FORMAT_R8G8B8A8_UNORM;
+    color.samples = VK_SAMPLE_COUNT_1_BIT;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; // each frame only adds a little
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    color.initialLayout = color.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkSubpassDependency around[2]{};
+    around[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+    around[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    around[0].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    around[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    around[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    around[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+    around[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    around[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    around[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    around[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    if (!createRenderPass(color, around, 2, glowPass_)) return false;
+
+    VkFramebufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    bufferInfo.renderPass = glowPass_;
+    bufferInfo.attachmentCount = 1;
+    bufferInfo.pAttachments = &glow_.view;
+    bufferInfo.width = kGlowW;
+    bufferInfo.height = kGlowH;
+    bufferInfo.layers = 1;
+    if (!ok(vkCreateFramebuffer(device_, &bufferInfo, nullptr, &glowBuffer_), "vkCreateFramebuffer")) return false;
+    glowSamplePipeline_ = createPipeline(kGlowSampleFrag, sizeof(kGlowSampleFrag), glowPass_, true);
+    return glowSamplePipeline_;
+}
+
+bool VulkanRenderer::createRenderPass(const VkAttachmentDescription &color, const VkSubpassDependency *dependencies, uint32_t count, VkRenderPass &pass) {
+    const VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+    VkSubpassDescription subpass{};
+    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    subpass.colorAttachmentCount = 1;
+    subpass.pColorAttachments = &reference;
+    VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+    info.attachmentCount = 1;
+    info.pAttachments = &color;
+    info.subpassCount = 1;
+    info.pSubpasses = &subpass;
+    info.dependencyCount = count;
+    info.pDependencies = dependencies;
+    return ok(vkCreateRenderPass(device_, &info, nullptr, &pass), "vkCreateRenderPass");
 }
 
 VkShaderModule VulkanRenderer::shader(const uint32_t *code, size_t size) {
@@ -179,12 +260,15 @@ VkShaderModule VulkanRenderer::shader(const uint32_t *code, size_t size) {
     return module;
 }
 
-/** Both depend on the format of the surface, which hardly ever changes. */
-bool VulkanRenderer::createPipeline(VkFormat format) {
-    if (pipeline_ && format == pipelineFormat_) return true;
+/** They depend on the format of the surface, which hardly ever changes. */
+bool VulkanRenderer::createPipelines(VkFormat format) {
+    if (pipeline_ && glowPipeline_ && format == pipelineFormat_) return true;
+    destroySwapchain(tv_); // made for the old ones
     vkDestroyPipeline(device_, pipeline_, nullptr);
+    vkDestroyPipeline(device_, glowPipeline_, nullptr);
     vkDestroyRenderPass(device_, renderPass_, nullptr);
     pipeline_ = VK_NULL_HANDLE;
+    glowPipeline_ = VK_NULL_HANDLE;
     renderPass_ = VK_NULL_HANDLE;
     pipelineFormat_ = format;
 
@@ -197,28 +281,22 @@ bool VulkanRenderer::createPipeline(VkFormat format) {
     color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    const VkAttachmentReference reference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-    VkSubpassDescription subpass{};
-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1;
-    subpass.pColorAttachments = &reference;
     // Not before the screen has let go of the image
     VkSubpassDependency dependency{};
     dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
     dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
     dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    VkRenderPassCreateInfo passInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-    passInfo.attachmentCount = 1;
-    passInfo.pAttachments = &color;
-    passInfo.subpassCount = 1;
-    passInfo.pSubpasses = &subpass;
-    passInfo.dependencyCount = 1;
-    passInfo.pDependencies = &dependency;
-    if (!ok(vkCreateRenderPass(device_, &passInfo, nullptr, &renderPass_), "vkCreateRenderPass")) return false;
+    if (!createRenderPass(color, &dependency, 1, renderPass_)) return false;
+    pipeline_ = createPipeline(kPictureFrag, sizeof(kPictureFrag), renderPass_, false);
+    glowPipeline_ = createPipeline(kGlowFrag, sizeof(kGlowFrag), renderPass_, false);
+    return pipeline_ && glowPipeline_;
+}
 
+/** Fills the viewport with what the fragment shader in [code] makes of the picture. */
+VkPipeline VulkanRenderer::createPipeline(const uint32_t *code, size_t size, VkRenderPass pass, bool blend) {
     const VkShaderModule vert = shader(kPictureVert, sizeof(kPictureVert));
-    const VkShaderModule frag = shader(kPictureFrag, sizeof(kPictureFrag));
+    const VkShaderModule frag = shader(code, size);
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType = stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
@@ -238,11 +316,14 @@ bool VulkanRenderer::createPipeline(VkFormat format) {
     raster.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     samples.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineColorBlendAttachmentState opaque{};
-    opaque.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    blend.attachmentCount = 1;
-    blend.pAttachments = &opaque;
+    VkPipelineColorBlendAttachmentState mixing{};
+    mixing.blendEnable = blend;
+    mixing.srcColorBlendFactor = mixing.srcAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    mixing.dstColorBlendFactor = mixing.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    mixing.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    blending.attachmentCount = 1;
+    blending.pAttachments = &mixing;
     const VkDynamicState changing[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
     dynamic.dynamicStateCount = 2;
@@ -255,28 +336,39 @@ bool VulkanRenderer::createPipeline(VkFormat format) {
     info.pViewportState = &viewport;
     info.pRasterizationState = &raster;
     info.pMultisampleState = &samples;
-    info.pColorBlendState = &blend;
+    info.pColorBlendState = &blending;
     info.pDynamicState = &dynamic;
     info.layout = pipelineLayout_;
-    info.renderPass = renderPass_;
-    const bool made = vert && frag &&
-                      ok(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline_), "vkCreateGraphicsPipelines");
+    info.renderPass = pass;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (vert && frag) ok(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline), "vkCreateGraphicsPipelines");
     vkDestroyShaderModule(device_, vert, nullptr);
     vkDestroyShaderModule(device_, frag, nullptr);
-    return made;
+    return pipeline;
 }
 
 void VulkanRenderer::destroy() {
-    setWindow(nullptr);
+    close(tv_);
+    close(phone_);
     if (device_) {
         waitIdle();
         destroyTexture();
         for (Frame &frame : frames_) {
             destroyBuffer(frame.upload);
             vkDestroyFence(device_, frame.done, nullptr);
-            vkDestroySemaphore(device_, frame.acquired, nullptr);
             frame = {};
         }
+        for (Output *output : {&phone_, &tv_}) {
+            for (VkSemaphore &acquired : output->acquired) {
+                vkDestroySemaphore(device_, acquired, nullptr);
+                acquired = VK_NULL_HANDLE;
+            }
+        }
+        vkDestroyPipeline(device_, glowSamplePipeline_, nullptr);
+        vkDestroyFramebuffer(device_, glowBuffer_, nullptr);
+        vkDestroyRenderPass(device_, glowPass_, nullptr);
+        destroyImage(glow_);
+        vkDestroyPipeline(device_, glowPipeline_, nullptr);
         vkDestroyPipeline(device_, pipeline_, nullptr);
         vkDestroyRenderPass(device_, renderPass_, nullptr);
         vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
@@ -287,8 +379,13 @@ void VulkanRenderer::destroy() {
         vkDestroyDevice(device_, nullptr);
     }
     if (instance_) vkDestroyInstance(instance_, nullptr);
-    pipeline_ = VK_NULL_HANDLE;
-    renderPass_ = VK_NULL_HANDLE;
+    pipeline_ = glowPipeline_ = glowSamplePipeline_ = VK_NULL_HANDLE;
+    renderPass_ = glowPass_ = VK_NULL_HANDLE;
+    glowBuffer_ = VK_NULL_HANDLE;
+    glowSet_ = VK_NULL_HANDLE;
+    glowCleared_ = false;
+    lost_ = false;
+    framesShown_ = 0;
     pipelineLayout_ = VK_NULL_HANDLE;
     pipelineFormat_ = VK_FORMAT_UNDEFINED;
     setPool_ = VK_NULL_HANDLE;
@@ -304,66 +401,103 @@ void VulkanRenderer::destroy() {
     pixelsNew_ = false;
     deviceByCore_ = false;
     interface_ = {};
-    offeredView_ = coreView_ = VK_NULL_HANDLE;
+    offered_ = core_ = {};
 }
 
-/* ---- The window ---- */
+/* ---- Windows ---- */
 
 bool VulkanRenderer::setWindow(ANativeWindow *window) {
-    destroySwapchain();
-    if (surface_) vkDestroySurfaceKHR(instance_, surface_, nullptr);
-    surface_ = VK_NULL_HANDLE;
-    if (window_) ANativeWindow_release(window_);
-    window_ = window;
-    if (!window) return true;
+    if (!window) {
+        close(phone_);
+        return true;
+    }
+    return open(phone_, window);
+}
+
+void VulkanRenderer::setTvWindow(ANativeWindow *window, int width, int height) {
+    close(tv_);
+    if (!window) return;
+    tv_.width = std::max(1, width);
+    tv_.height = std::max(1, height);
+    if (!open(tv_, window)) close(tv_);
+}
+
+void VulkanRenderer::close(Output &output) {
+    destroySwapchain(output);
+    if (output.surface) vkDestroySurfaceKHR(instance_, output.surface, nullptr);
+    output.surface = VK_NULL_HANDLE;
+    if (output.window) ANativeWindow_release(output.window);
+    output.window = nullptr;
+}
+
+bool VulkanRenderer::open(Output &output, ANativeWindow *window) {
+    close(output);
+    output.window = window;
     if (!device_) return false;
 
     VkAndroidSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
     info.window = window;
-    if (!ok(vkCreateAndroidSurfaceKHR(instance_, &info, nullptr, &surface_), "vkCreateAndroidSurfaceKHR")) return false;
+    if (!ok(vkCreateAndroidSurfaceKHR(instance_, &info, nullptr, &output.surface), "vkCreateAndroidSurfaceKHR")) return false;
     VkBool32 possible = VK_FALSE;
-    vkGetPhysicalDeviceSurfaceSupportKHR(gpu_, queueFamily_, surface_, &possible);
+    vkGetPhysicalDeviceSurfaceSupportKHR(gpu_, queueFamily_, output.surface, &possible);
     if (!possible) LOGE("The graphics chip can't draw to this window");
     return possible;
 }
 
-bool VulkanRenderer::createSwapchain() {
-    destroySwapchain();
-    outdated_ = false;
-    madeForWidth_ = surfaceWidth_;
-    madeForHeight_ = surfaceHeight_;
+bool VulkanRenderer::createSwapchain(Output &output) {
+    const bool tv = &output == &tv_;
+    destroySwapchain(output);
+    output.outdated = false;
+    output.madeForWidth = output.width;
+    output.madeForHeight = output.height;
 
     VkSurfaceCapabilitiesKHR can;
-    if (!ok(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, surface_, &can), "Asking for the surface's capabilities")) return false;
+    if (!ok(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu_, output.surface, &can), "Asking for the surface's capabilities")) return false;
     uint32_t count = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &count, nullptr);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, output.surface, &count, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(count);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, surface_, &count, formats.data());
+    vkGetPhysicalDeviceSurfaceFormatsKHR(gpu_, output.surface, &count, formats.data());
     if (formats.empty()) return false;
     // Not an sRGB one: colors go to the screen as the core made them, like with OpenGL
     VkSurfaceFormatKHR format = formats[0];
     for (const VkSurfaceFormatKHR &f : formats) {
-        if (f.format == VK_FORMAT_R8G8B8A8_UNORM || f.format == VK_FORMAT_B8G8R8A8_UNORM) {
+        if (tv ? f.format == pipelineFormat_ : f.format == VK_FORMAT_R8G8B8A8_UNORM || f.format == VK_FORMAT_B8G8R8A8_UNORM) {
             format = f;
             break;
         }
     }
-    if (!createPipeline(format.format)) return false;
-
-    extent_ = can.currentExtent;
-    if (extent_.width == UINT32_MAX) {
-        extent_.width = std::clamp(static_cast<uint32_t>(surfaceWidth_), can.minImageExtent.width, can.maxImageExtent.width);
-        extent_.height = std::clamp(static_cast<uint32_t>(surfaceHeight_), can.minImageExtent.height, can.maxImageExtent.height);
+    if (tv) {
+        if (format.format != pipelineFormat_) {
+            LOGE("The TV has no pictures in the phone's format %d", pipelineFormat_);
+            return false;
+        }
+    } else if (!createPipelines(format.format)) {
+        return false;
     }
-    if (extent_.width == 0 || extent_.height == 0) return false;
+
+    output.extent = can.currentExtent;
+    if (output.extent.width == UINT32_MAX) {
+        output.extent.width = std::clamp(static_cast<uint32_t>(output.width), can.minImageExtent.width, can.maxImageExtent.width);
+        output.extent.height = std::clamp(static_cast<uint32_t>(output.height), can.minImageExtent.height, can.maxImageExtent.height);
+    }
+    if (output.extent.width == 0 || output.extent.height == 0) return false;
+
+    // Waits for the screen, which every device can. The phone's sets the pace, so the TV must not.
+    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
+    if (tv) {
+        vkGetPhysicalDeviceSurfacePresentModesKHR(gpu_, output.surface, &count, nullptr);
+        std::vector<VkPresentModeKHR> modes(count);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(gpu_, output.surface, &count, modes.data());
+        if (std::find(modes.begin(), modes.end(), VK_PRESENT_MODE_MAILBOX_KHR) != modes.end()) mode = VK_PRESENT_MODE_MAILBOX_KHR;
+    }
 
     VkSwapchainCreateInfoKHR info{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-    info.surface = surface_;
+    info.surface = output.surface;
     info.minImageCount = can.minImageCount + 1;
     if (can.maxImageCount > 0) info.minImageCount = std::min(info.minImageCount, can.maxImageCount);
     info.imageFormat = format.format;
     info.imageColorSpace = format.colorSpace;
-    info.imageExtent = extent_;
+    info.imageExtent = output.extent;
     info.imageArrayLayers = 1;
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -371,16 +505,16 @@ bool VulkanRenderer::createSwapchain() {
     info.preTransform = (can.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : can.currentTransform;
     info.compositeAlpha = (can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
                                                                                             : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-    info.presentMode = VK_PRESENT_MODE_FIFO_KHR; // waits for the screen; every device has it
+    info.presentMode = mode;
     info.clipped = VK_TRUE;
-    if (!ok(vkCreateSwapchainKHR(device_, &info, nullptr, &swapchain_), "vkCreateSwapchainKHR")) return false;
+    if (!ok(vkCreateSwapchainKHR(device_, &info, nullptr, &output.swapchain), "vkCreateSwapchainKHR")) return false;
 
-    vkGetSwapchainImagesKHR(device_, swapchain_, &count, nullptr);
+    vkGetSwapchainImagesKHR(device_, output.swapchain, &count, nullptr);
     std::vector<VkImage> images(count);
-    vkGetSwapchainImagesKHR(device_, swapchain_, &count, images.data());
-    targets_.resize(count);
+    vkGetSwapchainImagesKHR(device_, output.swapchain, &count, images.data());
+    output.targets.resize(count);
     for (uint32_t i = 0; i < count; ++i) {
-        Target &target = targets_[i];
+        Target &target = output.targets[i];
         target.image = images[i];
         VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         viewInfo.image = target.image;
@@ -392,57 +526,59 @@ bool VulkanRenderer::createSwapchain() {
         bufferInfo.renderPass = renderPass_;
         bufferInfo.attachmentCount = 1;
         bufferInfo.pAttachments = &target.view;
-        bufferInfo.width = extent_.width;
-        bufferInfo.height = extent_.height;
+        bufferInfo.width = output.extent.width;
+        bufferInfo.height = output.extent.height;
         bufferInfo.layers = 1;
         const VkSemaphoreCreateInfo semaphoreInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (!ok(vkCreateFramebuffer(device_, &bufferInfo, nullptr, &target.framebuffer), "vkCreateFramebuffer") ||
             !ok(vkCreateSemaphore(device_, &semaphoreInfo, nullptr, &target.drawn), "vkCreateSemaphore")) return false;
     }
-    LOGI("Swapchain: %ux%u, %u images", extent_.width, extent_.height, count);
+    LOGI("Swapchain%s: %ux%u, %u images", tv ? " for the TV" : "", output.extent.width, output.extent.height, count);
     return true;
 }
 
-void VulkanRenderer::destroySwapchain() {
-    if (!device_) return;
+void VulkanRenderer::destroySwapchain(Output &output) {
+    if (!device_ || (!output.swapchain && output.targets.empty())) return;
     waitIdle();
-    for (Target &target : targets_) {
+    for (Target &target : output.targets) {
         vkDestroyFramebuffer(device_, target.framebuffer, nullptr);
         vkDestroyImageView(device_, target.view, nullptr);
         vkDestroySemaphore(device_, target.drawn, nullptr);
     }
-    targets_.clear();
-    if (swapchain_) vkDestroySwapchainKHR(device_, swapchain_, nullptr);
-    swapchain_ = VK_NULL_HANDLE;
+    output.targets.clear();
+    if (output.swapchain) vkDestroySwapchainKHR(device_, output.swapchain, nullptr);
+    output.swapchain = VK_NULL_HANDLE;
 }
 
 /* ---- Memory ---- */
 
-bool VulkanRenderer::allocate(const VkMemoryRequirements &needs, VkMemoryPropertyFlags wanted, VkDeviceMemory &memory) {
+bool VulkanRenderer::allocate(const VkMemoryRequirements &needs, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags better, VkDeviceMemory &memory) {
     VkPhysicalDeviceMemoryProperties has;
     vkGetPhysicalDeviceMemoryProperties(gpu_, &has);
-    for (uint32_t i = 0; i < has.memoryTypeCount; ++i) {
-        if (!(needs.memoryTypeBits & (1u << i)) || (has.memoryTypes[i].propertyFlags & wanted) != wanted) continue;
-        VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        info.allocationSize = needs.size;
-        info.memoryTypeIndex = i;
-        return ok(vkAllocateMemory(device_, &info, nullptr, &memory), "vkAllocateMemory");
+    for (const VkMemoryPropertyFlags flags : {wanted | better, wanted}) {
+        for (uint32_t i = 0; i < has.memoryTypeCount; ++i) {
+            if (!(needs.memoryTypeBits & (1u << i)) || (has.memoryTypes[i].propertyFlags & flags) != flags) continue;
+            VkMemoryAllocateInfo info{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            info.allocationSize = needs.size;
+            info.memoryTypeIndex = i;
+            return ok(vkAllocateMemory(device_, &info, nullptr, &memory), "vkAllocateMemory");
+        }
     }
     LOGE("No memory of the kind 0x%x", wanted);
     return false;
 }
 
 /** The frame that owns it must be done. */
-bool VulkanRenderer::ensureBuffer(Buffer &buffer, VkDeviceSize size) {
+bool VulkanRenderer::ensureBuffer(Buffer &buffer, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags better) {
     if (buffer.size >= size) return true;
     destroyBuffer(buffer);
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = size;
-    info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    info.usage = usage;
     if (!ok(vkCreateBuffer(device_, &info, nullptr, &buffer.buffer), "vkCreateBuffer")) return false;
     VkMemoryRequirements needs;
     vkGetBufferMemoryRequirements(device_, buffer.buffer, &needs);
-    if (!allocate(needs, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer.memory) ||
+    if (!allocate(needs, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, better, buffer.memory) ||
         !ok(vkBindBufferMemory(device_, buffer.buffer, buffer.memory, 0), "vkBindBufferMemory") ||
         !ok(vkMapMemory(device_, buffer.memory, 0, VK_WHOLE_SIZE, 0, &buffer.data), "vkMapMemory")) {
         destroyBuffer(buffer);
@@ -458,10 +594,7 @@ void VulkanRenderer::destroyBuffer(Buffer &buffer) {
     buffer = {};
 }
 
-bool VulkanRenderer::ensureTexture(unsigned width, unsigned height) {
-    if (textureView_ && width == textureWidth_ && height == textureHeight_) return true;
-    waitIdle(); // the last frame may still be drawn from it
-    destroyTexture();
+bool VulkanRenderer::createImage(unsigned width, unsigned height, VkImageUsageFlags usage, Image &image) {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.imageType = VK_IMAGE_TYPE_2D;
     info.format = VK_FORMAT_R8G8B8A8_UNORM;
@@ -470,30 +603,39 @@ bool VulkanRenderer::ensureTexture(unsigned width, unsigned height) {
     info.arrayLayers = 1;
     info.samples = VK_SAMPLE_COUNT_1_BIT;
     info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    if (!ok(vkCreateImage(device_, &info, nullptr, &texture_), "vkCreateImage")) return false;
+    info.usage = usage;
+    if (!ok(vkCreateImage(device_, &info, nullptr, &image.image), "vkCreateImage")) return false;
     VkMemoryRequirements needs;
-    vkGetImageMemoryRequirements(device_, texture_, &needs);
-    if (!allocate(needs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, textureMemory_) ||
-        !ok(vkBindImageMemory(device_, texture_, textureMemory_, 0), "vkBindImageMemory")) return false;
+    vkGetImageMemoryRequirements(device_, image.image, &needs);
+    if (!allocate(needs, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, image.memory) ||
+        !ok(vkBindImageMemory(device_, image.image, image.memory, 0), "vkBindImageMemory")) return false;
     VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    viewInfo.image = texture_;
+    viewInfo.image = image.image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
     viewInfo.format = info.format;
     viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (!ok(vkCreateImageView(device_, &viewInfo, nullptr, &textureView_), "vkCreateImageView")) return false;
+    return ok(vkCreateImageView(device_, &viewInfo, nullptr, &image.view), "vkCreateImageView");
+}
+
+void VulkanRenderer::destroyImage(Image &image) {
+    vkDestroyImageView(device_, image.view, nullptr);
+    vkDestroyImage(device_, image.image, nullptr);
+    vkFreeMemory(device_, image.memory, nullptr);
+    image = {};
+}
+
+bool VulkanRenderer::ensureTexture(unsigned width, unsigned height) {
+    if (texture_.view && width == textureWidth_ && height == textureHeight_) return true;
+    waitIdle(); // the last frame may still be drawn from it
+    destroyTexture();
+    if (!createImage(width, height, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, texture_)) return false;
     textureWidth_ = width;
     textureHeight_ = height;
     return true;
 }
 
 void VulkanRenderer::destroyTexture() {
-    vkDestroyImageView(device_, textureView_, nullptr);
-    vkDestroyImage(device_, texture_, nullptr);
-    vkFreeMemory(device_, textureMemory_, nullptr);
-    textureView_ = VK_NULL_HANDLE;
-    texture_ = VK_NULL_HANDLE;
-    textureMemory_ = VK_NULL_HANDLE;
+    destroyImage(texture_);
     textureWidth_ = textureHeight_ = 0;
     textureFilled_ = false;
 }
@@ -517,16 +659,22 @@ bool VulkanRenderer::negotiate(const void *interface) {
 /** Once for each game. The device from init() makes way for one that the core likes. */
 bool VulkanRenderer::setupCoreTarget(unsigned, unsigned, const retro_hw_render_callback &) {
     if (negotiation_ && !deviceByCore_) {
-        ANativeWindow *window = window_;
-        if (window) ANativeWindow_acquire(window); // destroy() gives back the reference there is
+        ANativeWindow *window = phone_.window;
+        ANativeWindow *tv = tv_.window;
+        for (ANativeWindow *kept : {window, tv}) {
+            if (kept) ANativeWindow_acquire(kept); // destroy() gives back the reference there is
+        }
         destroy();
         const VkApplicationInfo *app = negotiation_->get_application_info ? negotiation_->get_application_info() : nullptr;
         if (!createInstance(app) || !createDeviceByCore() || !createFixedParts()) {
             destroy();
-            if (window) ANativeWindow_release(window);
+            for (ANativeWindow *kept : {window, tv}) {
+                if (kept) ANativeWindow_release(kept);
+            }
             return false;
         }
         deviceByCore_ = true;
+        if (tv) setTvWindow(tv, tv_.width, tv_.height);
         if (window && !setWindow(window)) return false;
     }
     if (!device_) return false;
@@ -555,8 +703,8 @@ void VulkanRenderer::describeInterface() {
     interface_.set_image = [](void *self, const retro_vulkan_image *image, uint32_t semaphores, const VkSemaphore *, uint32_t) {
         auto &r = *static_cast<VulkanRenderer *>(self);
         if (semaphores) LOGE("The core wants its semaphores waited for, which isn't supported");
-        r.offeredView_ = image ? image->image_view : VK_NULL_HANDLE;
-        r.offeredLayout_ = image ? image->image_layout : VK_IMAGE_LAYOUT_UNDEFINED;
+        r.offered_ = {};
+        if (image) r.offered_ = {image->create_info.image, image->create_info.format, image->image_view, image->image_layout};
     };
     interface_.get_sync_index = [](void *self) { return static_cast<uint32_t>(static_cast<VulkanRenderer *>(self)->nextFrame_); };
     interface_.get_sync_index_mask = [](void *) { return (1u << kFrames) - 1; };
@@ -571,18 +719,17 @@ void VulkanRenderer::describeInterface() {
 }
 
 void VulkanRenderer::markHwFrameReady(unsigned width, unsigned height) {
-    if (!offeredView_ || width == 0 || height == 0) return;
-    coreView_ = offeredView_;
-    coreLayout_ = offeredLayout_;
+    if (!offered_.view || width == 0 || height == 0) return;
+    core_ = offered_;
     frameWidth_ = width;
     frameHeight_ = height;
     hasFrame_ = true;
 }
 
 void VulkanRenderer::letGoOfCoreFrame() {
-    if (!coreView_) return;
+    if (!core_.view) return;
     waitIdle();
-    offeredView_ = coreView_ = VK_NULL_HANDLE;
+    offered_ = core_ = {};
     hasFrame_ = false;
 }
 
@@ -600,15 +747,58 @@ void VulkanRenderer::uploadSoftwareFrame(const void *data, unsigned width, unsig
     frameToRgba(pixelFormat_, data, width, height, pitch, pixels_);
     pixelsNew_ = true;
     hasFrame_ = true;
-    coreView_ = VK_NULL_HANDLE;
+    core_ = {};
 }
 
 bool VulkanRenderer::captureFrame(std::vector<uint32_t> &argb, unsigned &width, unsigned &height) {
-    if (!hasFrame_ || coreView_) return false;
+    if (!hasFrame_ || lost_) return false;
     width = frameWidth_;
     height = frameHeight_;
+    if (core_.view) return copyCoreImage(argb);
     rgbaToArgb(pixels_.data(), width, height, false, argb);
     return true;
+}
+
+/** Cores have to let their image be copied from. */
+bool VulkanRenderer::copyCoreImage(std::vector<uint32_t> &argb) {
+    if (!core_.image || core_.format != VK_FORMAT_R8G8B8A8_UNORM) return false;
+    Buffer copy;
+    if (!ensureBuffer(copy, static_cast<VkDeviceSize>(frameWidth_) * frameHeight_ * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) return false;
+    VkCommandBufferAllocateInfo commandInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    commandInfo.commandPool = pool_;
+    commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commandInfo.commandBufferCount = 1;
+    VkCommandBuffer commands = VK_NULL_HANDLE;
+    bool copied = ok(vkAllocateCommandBuffers(device_, &commandInfo, &commands), "vkAllocateCommandBuffers");
+    if (copied) {
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(commands, &begin);
+        imageBarrier(commands, core_.image, core_.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VkBufferImageCopy all{};
+        all.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        all.imageExtent = {frameWidth_, frameHeight_, 1};
+        vkCmdCopyImageToBuffer(commands, core_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, copy.buffer, 1, &all);
+        imageBarrier(commands, core_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, core_.layout);
+        VkMemoryBarrier readable{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        readable.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        readable.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &readable, 0, nullptr, 0, nullptr);
+        vkEndCommandBuffer(commands);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &commands;
+        {
+            std::lock_guard<std::mutex> lock(queueMutex_);
+            copied = works(vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit for a copy");
+        }
+        waitIdle();
+        copied = copied && !lost_;
+    }
+    if (copied) rgbaToArgb(static_cast<const uint8_t *>(copy.data), frameWidth_, frameHeight_, false, argb);
+    if (commands) vkFreeCommandBuffers(device_, pool_, 1, &commands);
+    destroyBuffer(copy);
+    return copied;
 }
 
 void VulkanRenderer::render() {
@@ -616,134 +806,199 @@ void VulkanRenderer::render() {
     if (!show()) usleep(8000);
 }
 
-bool VulkanRenderer::show() {
-    if (!device_ || !surface_) return false;
-    if (!swapchain_ || outdated_ || madeForWidth_ != surfaceWidth_ || madeForHeight_ != surfaceHeight_) {
-        if (!createSwapchain()) {
-            destroySwapchain();
+bool VulkanRenderer::acquire(Output &output) {
+    if (!output.surface) return false;
+    if (!output.swapchain || output.outdated || output.madeForWidth != output.width || output.madeForHeight != output.height) {
+        if (!createSwapchain(output)) {
+            destroySwapchain(output);
             return false;
         }
     }
-
-    Frame &frame = frames_[nextFrame_];
-    if (!ok(vkWaitForFences(device_, 1, &frame.done, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return false;
-    uint32_t at = 0;
-    const VkResult got = vkAcquireNextImageKHR(device_, swapchain_, UINT64_MAX, frame.acquired, VK_NULL_HANDLE, &at);
-    if (got != VK_SUCCESS && got != VK_SUBOPTIMAL_KHR) { // suboptimal only means that Android has to turn the picture
-        if (got != VK_ERROR_OUT_OF_DATE_KHR) LOGE("vkAcquireNextImageKHR failed: %d", got);
-        outdated_ = true;
-        return false;
-    }
-
-    record(frame, targets_[at]);
-    const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.waitSemaphoreCount = 1;
-    submit.pWaitSemaphores = &frame.acquired;
-    submit.pWaitDstStageMask = &stage;
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &frame.commands;
-    submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores = &targets_[at].drawn;
-    vkResetFences(device_, 1, &frame.done);
-    std::lock_guard<std::mutex> lock(queueMutex_);
-    if (!ok(vkQueueSubmit(queue_, 1, &submit, frame.done), "vkQueueSubmit")) return false;
-    nextFrame_ = (nextFrame_ + 1) % kFrames;
-
-    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-    present.waitSemaphoreCount = 1;
-    present.pWaitSemaphores = &targets_[at].drawn;
-    present.swapchainCount = 1;
-    present.pSwapchains = &swapchain_;
-    present.pImageIndices = &at;
-    const VkResult shown = vkQueuePresentKHR(queue_, &present);
-    if (shown != VK_SUCCESS && shown != VK_SUBOPTIMAL_KHR) {
-        if (shown != VK_ERROR_OUT_OF_DATE_KHR) LOGE("vkQueuePresentKHR failed: %d", shown);
-        outdated_ = true;
-        return false;
-    }
-    return true;
+    const VkResult got = vkAcquireNextImageKHR(device_, output.swapchain, UINT64_MAX, output.acquired[nextFrame_], VK_NULL_HANDLE, &output.at);
+    if (got == VK_SUCCESS || got == VK_SUBOPTIMAL_KHR) return true; // suboptimal only means that Android has to turn the picture
+    if (got != VK_ERROR_OUT_OF_DATE_KHR) works(got, "vkAcquireNextImageKHR");
+    output.outdated = true;
+    return false;
 }
 
-/** Between being written by a copy and being read by the shader. */
-void VulkanRenderer::imageBarrier(VkCommandBuffer commands, VkImageLayout from, VkImageLayout to) {
-    const bool toCopy = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+/** With the queue locked. */
+bool VulkanRenderer::present(Output &output) {
+    VkPresentInfoKHR info{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    info.waitSemaphoreCount = 1;
+    info.pWaitSemaphores = &output.targets[output.at].drawn;
+    info.swapchainCount = 1;
+    info.pSwapchains = &output.swapchain;
+    info.pImageIndices = &output.at;
+    const VkResult shown = vkQueuePresentKHR(queue_, &info);
+    if (shown == VK_SUCCESS || shown == VK_SUBOPTIMAL_KHR) return true;
+    if (shown != VK_ERROR_OUT_OF_DATE_KHR) works(shown, "vkQueuePresentKHR");
+    output.outdated = true;
+    return false;
+}
+
+bool VulkanRenderer::show() {
+    if (!device_ || lost_) return false;
+    phone_.width = surfaceWidth_;
+    phone_.height = surfaceHeight_;
+    Frame &frame = frames_[nextFrame_];
+    if (!works(vkWaitForFences(device_, 1, &frame.done, VK_TRUE, UINT64_MAX), "vkWaitForFences") || !acquire(phone_)) return false;
+    const bool onTv = acquire(tv_);
+    if (tv_.surface && !tv_.swapchain) close(tv_); // it can't be drawn on, so don't try again each time
+
+    record(frame, onTv);
+    const VkSemaphore acquired[] = {phone_.acquired[nextFrame_], tv_.acquired[nextFrame_]};
+    const VkSemaphore drawn[] = {phone_.targets[phone_.at].drawn, onTv ? tv_.targets[tv_.at].drawn : VK_NULL_HANDLE};
+    const VkPipelineStageFlags stages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.waitSemaphoreCount = submit.signalSemaphoreCount = onTv ? 2 : 1;
+    submit.pWaitSemaphores = acquired;
+    submit.pWaitDstStageMask = stages;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &frame.commands;
+    submit.pSignalSemaphores = drawn;
+    vkResetFences(device_, 1, &frame.done);
+    std::lock_guard<std::mutex> lock(queueMutex_);
+    if (!works(vkQueueSubmit(queue_, 1, &submit, frame.done), "vkQueueSubmit")) {
+        lost_ = true; // the fence would never be done
+        return false;
+    }
+    nextFrame_ = (nextFrame_ + 1) % kFrames;
+    ++framesShown_;
+    const bool shown = present(phone_);
+    if (onTv) present(tv_);
+    return shown;
+}
+
+/** Between being written or read by a copy and being read by a shader. */
+void VulkanRenderer::imageBarrier(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to) {
+    const bool toCopy = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL || to == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    barrier.srcAccessMask = toCopy ? 0 : VK_ACCESS_TRANSFER_WRITE_BIT;
-    barrier.dstAccessMask = toCopy ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_SHADER_READ_BIT;
+    barrier.srcAccessMask = to == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL     ? VK_ACCESS_MEMORY_WRITE_BIT
+                            : from == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? VK_ACCESS_TRANSFER_WRITE_BIT
+                                                                           : 0;
+    barrier.dstAccessMask = to == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL   ? VK_ACCESS_TRANSFER_WRITE_BIT
+                            : to == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL ? VK_ACCESS_TRANSFER_READ_BIT
+                                                                         : VK_ACCESS_SHADER_READ_BIT;
     barrier.oldLayout = from;
     barrier.newLayout = to;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = texture_;
+    barrier.image = image;
     barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    // The frame before may still read the texture, and the copy waits for that too
-    vkCmdPipelineBarrier(commands, toCopy ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         toCopy ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+    // The frame before may still read the image or, if it is the core's, be drawn. The copy waits for that too.
+    vkCmdPipelineBarrier(commands, toCopy ? VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         toCopy ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-void VulkanRenderer::record(Frame &frame, const Target &target) {
+void VulkanRenderer::describe(VkDescriptorSet set, VkImageView view, VkImageLayout layout) {
+    const VkDescriptorImageInfo picture{sampler_, view, layout};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &picture;
+    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+}
+
+void VulkanRenderer::record(Frame &frame, bool onTv) {
     const VkDeviceSize size = static_cast<VkDeviceSize>(frameWidth_) * frameHeight_ * 4;
-    const bool upload = !coreView_ && pixelsNew_ && ensureTexture(frameWidth_, frameHeight_) && ensureBuffer(frame.upload, size);
+    const bool upload = !core_.view && pixelsNew_ && ensureTexture(frameWidth_, frameHeight_) && ensureBuffer(frame.upload, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
 
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(frame.commands, &begin);
     if (upload) {
         std::memcpy(frame.upload.data, pixels_.data(), size);
-        imageBarrier(frame.commands, textureFilled_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        imageBarrier(frame.commands, texture_.image, textureFilled_ ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {frameWidth_, frameHeight_, 1};
-        vkCmdCopyBufferToImage(frame.commands, frame.upload.buffer, texture_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        imageBarrier(frame.commands, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkCmdCopyBufferToImage(frame.commands, frame.upload.buffer, texture_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        imageBarrier(frame.commands, texture_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         textureFilled_ = true;
         pixelsNew_ = false;
     }
-    const bool draw = hasFrame_ && (coreView_ || textureFilled_);
-    if (coreView_) { // the core has submitted its commands before this
+    if (core_.view) { // the core has submitted its commands before this
         VkMemoryBarrier drawn{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         drawn.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
         drawn.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(frame.commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &drawn, 0, nullptr, 0, nullptr);
     }
-    if (draw) {
-        const VkDescriptorImageInfo picture{sampler_, coreView_ ? coreView_ : textureView_,
-                                            coreView_ ? coreLayout_ : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write.dstSet = frame.set;
-        write.descriptorCount = 1;
-        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        write.pImageInfo = &picture;
-        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
-    }
 
+    if (hasFrame_ && (core_.view || textureFilled_)) {
+        if (core_.view) describe(frame.set, core_.view, core_.layout);
+        else describe(frame.set, texture_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        const PictureRect at = place(phone_.width, phone_.height, settings_.insetTop, settings_.insetBottom);
+        rememberViewport(at);
+        if (settings_.ambient) drawGlow(frame.commands, frame.set);
+        draw(frame.commands, phone_, &at, frame.set);
+        if (onTv) {
+            const PictureRect alone = place(tv_.width, tv_.height, 0, 0);
+            draw(frame.commands, tv_, &alone, frame.set);
+        }
+    } else {
+        draw(frame.commands, phone_, nullptr, VK_NULL_HANDLE);
+        if (onTv) draw(frame.commands, tv_, nullptr, VK_NULL_HANDLE);
+    }
+    if (core_.view) { // cores draw the next frame into the same image, and count on this
+        vkCmdPipelineBarrier(frame.commands, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
+    }
+    works(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer");
+}
+
+static void setViewport(VkCommandBuffer commands, int x, int y, int width, int height) {
+    const VkViewport viewport{static_cast<float>(x), static_cast<float>(y), static_cast<float>(std::max(1, width)), static_cast<float>(std::max(1, height)), 0.0f, 1.0f};
+    vkCmdSetViewport(commands, 0, 1, &viewport);
+}
+
+void VulkanRenderer::drawGlow(VkCommandBuffer commands, VkDescriptorSet picture) {
+    if (!glowCleared_) {
+        imageBarrier(commands, glow_.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+        const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(commands, glow_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+        imageBarrier(commands, glow_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        glowCleared_ = true;
+    }
+    VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    pass.renderPass = glowPass_;
+    pass.framebuffer = glowBuffer_;
+    pass.renderArea.extent = {kGlowW, kGlowH};
+    vkCmdBeginRenderPass(commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    setViewport(commands, 0, 0, kGlowW, kGlowH);
+    vkCmdSetScissor(commands, 0, 1, &pass.renderArea);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, glowSamplePipeline_);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &picture, 0, nullptr);
+    vkCmdDraw(commands, 4, 1, 0, 0);
+    vkCmdEndRenderPass(commands);
+}
+
+/** Fills the output, with the game at [picture] if there is one yet. */
+void VulkanRenderer::draw(VkCommandBuffer commands, const Output &output, const PictureRect *picture, VkDescriptorSet set) {
     VkClearValue background{};
     background.color = {{0.03f, 0.03f, 0.05f, 1.0f}};
     VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     pass.renderPass = renderPass_;
-    pass.framebuffer = target.framebuffer;
-    pass.renderArea.extent = extent_;
+    pass.framebuffer = output.targets[output.at].framebuffer;
+    pass.renderArea.extent = output.extent;
     pass.clearValueCount = 1;
     pass.pClearValues = &background;
-    vkCmdBeginRenderPass(frame.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
-    if (draw) {
-        const PictureRect at = place(settings_.insetTop, settings_.insetBottom);
-        rememberViewport(at);
-        const VkViewport viewport{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(std::max(1, at.w)),
-                                  static_cast<float>(std::max(1, at.h)), 0.0f, 1.0f};
-        const VkRect2D everything{{0, 0}, extent_};
-        const Look look{{static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)},
-                        settings_.shaderMode == ShaderMode::LINEAR ? 1 : 0};
-        vkCmdBindPipeline(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
-        vkCmdBindDescriptorSets(frame.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &frame.set, 0, nullptr);
-        vkCmdPushConstants(frame.commands, pipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(look), &look);
-        vkCmdSetViewport(frame.commands, 0, 1, &viewport);
-        vkCmdSetScissor(frame.commands, 0, 1, &everything);
-        vkCmdDraw(frame.commands, 4, 1, 0, 0);
+    vkCmdBeginRenderPass(commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdSetScissor(commands, 0, 1, &pass.renderArea);
+    if (picture && glowCleared_ && settings_.ambient && (picture->x > 0 || picture->y > 0)) {
+        setViewport(commands, 0, 0, static_cast<int>(output.extent.width), static_cast<int>(output.extent.height));
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, glowPipeline_);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &glowSet_, 0, nullptr);
+        vkCmdDraw(commands, 4, 1, 0, 0);
     }
-    vkCmdEndRenderPass(frame.commands);
-    if (coreView_) { // cores draw the next frame into the same image, and count on this
-        vkCmdPipelineBarrier(frame.commands, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 0, nullptr);
+    if (picture) {
+        const FilterGrid grid = filterGrid(frameWidth_, frameHeight_, settings_.pictureScale, picture->h);
+        const Look look{{static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)}, {grid.nativeW, grid.nativeH},
+                        {grid.cellsW, grid.cellsH}, static_cast<int32_t>(settings_.shaderMode.load())};
+        setViewport(commands, picture->x, picture->y, picture->w, picture->h);
+        vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_);
+        vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(commands, pipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(look), &look);
+        vkCmdDraw(commands, 4, 1, 0, 0);
     }
-    ok(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer");
+    vkCmdEndRenderPass(commands);
 }

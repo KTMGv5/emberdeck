@@ -499,7 +499,7 @@ void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
 
     if (!program_ || !hasFrame_) return;
 
-    const PictureRect at = place(insetTop, insetBottom);
+    const PictureRect at = place(surfaceWidth_, surfaceHeight_, insetTop, insetBottom);
     if (onPhone) rememberViewport(at);
 
     const bool useHw = (hwEnabled_ && hwColorTex_ != 0);

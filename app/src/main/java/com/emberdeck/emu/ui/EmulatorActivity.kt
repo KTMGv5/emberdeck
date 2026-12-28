@@ -43,6 +43,7 @@ import com.emberdeck.emu.cheats.CheatCodes
 import com.emberdeck.emu.cheats.GameCheats
 import com.emberdeck.emu.core.CoreManager
 import com.emberdeck.emu.core.EmuSettings
+import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.core.ThreeDsSaves
 import com.emberdeck.emu.databinding.ActivityEmulatorBinding
@@ -92,6 +93,8 @@ class EmulatorActivity : AppCompatActivity() {
     private var muted = false
     private lateinit var settings: EmuSettings
     private lateinit var library: RomLibrary
+    private lateinit var graphics: GraphicsChoice
+    private var vulkan = false
     private var romId = ""
     private var coreId = ""
     private var detectedWiiController = WiiController.NUNCHUK
@@ -124,7 +127,9 @@ class EmulatorActivity : AppCompatActivity() {
         matchName = intent.getStringExtra(EXTRA_MATCH_NAME) ?: romTitle
         corePath = intent.getStringExtra(EXTRA_CORE_PATH).orEmpty()
         coreId = intent.getStringExtra(EXTRA_CORE_ID).orEmpty()
-        val vulkan = NativeEmulator.nativeWantsVulkan() && coreId !in listOf("citra", "dolphin")
+        graphics = GraphicsChoice(this)
+        graphics.checkLastTime()
+        vulkan = graphics.hasVulkan(system, coreId) && (NativeEmulator.nativeWantsVulkan() || graphics.usesVulkan(system, romId))
         gameView = if (vulkan) EmulatorVulkanView(this) else EmulatorGLSurfaceView(this)
         binding.root.addView(gameView as View, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
@@ -183,6 +188,7 @@ class EmulatorActivity : AppCompatActivity() {
                         else err
                     )
                     .setPositiveButton("Close") { _, _ -> finish() }
+                    .apply { if (vulkan) setNeutralButton("Try with OpenGL") { _, _ -> restartWithOpenGl() } }
                     .setCancelable(false)
                     .show()
             } else {
@@ -193,13 +199,28 @@ class EmulatorActivity : AppCompatActivity() {
                 applyCheats()
                 startAchievements()
                 binding.pauseMenu.tvMenuMeta.text = "${system.displayName} • $coreName"
-                if (!resumeAutoState()) {
+                val resumes = resumeAutoState()
+                if (graphics.takeNews(romId)) {
+                    Toast.makeText(this, "Vulkan crashed last time. This game uses OpenGL now.", Toast.LENGTH_LONG).show()
+                } else if (!resumes) {
                     Toast.makeText(this, "Running $romTitle ($coreName)", Toast.LENGTH_SHORT).show()
                 }
                 game.withGame({ NativeEmulator.nativeCanRewind() }) { can ->
                     binding.btnRewind.visibility = if (can == true) View.VISIBLE else View.GONE
                 }
             }
+        }
+
+        game.onGraphicsLost = {
+            if (!isFinishing) MaterialAlertDialogBuilder(this)
+                .setTitle("Vulkan stopped working")
+                .setMessage(
+                    if (system.defaultHwGl) "The game has to start again, with OpenGL. What you haven't saved is lost."
+                    else "The game goes on with OpenGL."
+                )
+                .setPositiveButton("Continue") { _, _ -> restartWithOpenGl() }
+                .setCancelable(false)
+                .show()
         }
 
         NativeEmulator.nativeSetShaderMode(settings.getShader(system))
@@ -244,6 +265,7 @@ class EmulatorActivity : AppCompatActivity() {
         enableImmersiveMode()
         resumedAt = SystemClock.elapsedRealtime()
         gameView.onResume()
+        if (vulkan) graphics.setPlaying(romId)
         inputManager.registerInputDeviceListener(padListener, null)
         checkPads()
         tv.start()
@@ -280,7 +302,16 @@ class EmulatorActivity : AppCompatActivity() {
             library.recordSession(romId, (SystemClock.elapsedRealtime() - resumedAt) / 1000)
         }
         gameView.onPause()
+        if (vulkan) graphics.setPlaying(null)
         super.onPause()
+    }
+
+    /** Goes on where the game is now if its core can save that quickly. */
+    private fun restartWithOpenGl() {
+        graphics.setFailed(romId, told = true)
+        intent.putExtra(EXTRA_RESUME, gameStarted)
+        game.stopEmulationSync(sramPath) { saveAutoState() }
+        recreate()
     }
 
     override fun onDestroy() {
@@ -580,6 +611,24 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupGraphicsChips() {
+        if (!graphics.hasVulkan(system, coreId)) return
+        val menu = binding.pauseMenu
+        menu.tvGraphics.visibility = View.VISIBLE
+        menu.tvGraphicsHint.visibility = View.VISIBLE
+        menu.tvGraphicsHint.text = "For ${system.shortName} games, from the next start. Vulkan can be faster, but is still being tested. If it crashes, the game goes back to OpenGL."
+        menu.chipGraphics.visibility = View.VISIBLE
+        for (choice in listOf(false, true)) {
+            menu.chipGraphics.addView(Chip(this).apply {
+                id = View.generateViewId()
+                text = if (choice) "Vulkan" else "OpenGL"
+                isCheckable = true
+                isChecked = choice == graphics.usesVulkan(system, romId)
+                setOnClickListener { graphics.choose(system, romId, choice) }
+            })
+        }
+    }
+
     private val account by lazy { RetroAchievements(this) }
     private val popups by lazy { AchievementPopups(this, binding.root as ViewGroup, binding.pauseMenu.root) }
 
@@ -647,6 +696,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
         setupWiiControllerChips()
         setupDetailChips()
+        setupGraphicsChips()
         setupThreeDsChips()
         setupCoreChips()
         val menu = binding.pauseMenu
@@ -862,6 +912,9 @@ class EmulatorActivity : AppCompatActivity() {
             if (used) b.ivThumb.setImageBitmap(Screenshots.loadForCard(thumb))
             b.ivEmpty.visibility = if (used) View.GONE else View.VISIBLE
             b.btnLoad.isEnabled = used
+            b.btnDelete.visibility = if (used) View.VISIBLE else View.GONE
+            b.btnDelete.contentDescription = "Delete slot $slot"
+            b.btnDelete.setOnClickListener { confirmDeleteState(slot, file, thumb) }
             b.btnSave.setOnClickListener {
                 game.withGame({
                     NativeEmulator.nativeSaveState(file.path).also { ok ->
@@ -882,6 +935,21 @@ class EmulatorActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun confirmDeleteState(slot: Int, file: File, thumb: File) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete save state $slot?")
+            .setMessage("This can't be undone. What you saved inside the game stays.")
+            .setPositiveButton("Delete") { _, _ ->
+                // After a save that may still be going on
+                game.withGame({ file.delete().also { thumb.delete() } }) { ok ->
+                    if (ok != true) Toast.makeText(this, "Couldn't delete slot $slot", Toast.LENGTH_SHORT).show()
+                    refreshSlots()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     /* ---- On a big screen ---- */
