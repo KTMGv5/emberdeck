@@ -78,7 +78,7 @@ class GraphicsChoice(private val context: Context) {
         const val REPORT = "vulkan_crash.txt"
         private const val VULKAN_1_0 = 0x400003
         private const val VULKAN_1_1 = 0x401000
-        private val WITHOUT_VULKAN = listOf("citra", "dolphin", "melondsds")
+        private val WITHOUT_VULKAN = listOf("citra", "dolphin", "melondsds", "parallel_n64")
 
         /** [reason]: one of [ApplicationExitInfo], or null if Android can't say, when a crash is the likeliest. */
         fun wasCrash(reason: Int?): Boolean = reason == null || reason in listOf(

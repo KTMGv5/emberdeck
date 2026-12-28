@@ -11,9 +11,12 @@ LISTS = {
     'gba': ['no-intro/Nintendo - Game Boy Advance'],
     'nds': ['no-intro/Nintendo - Nintendo DS', 'no-intro/Nintendo - Nintendo DSi'],
     '3ds': ['no-intro/Nintendo - Nintendo 3DS', 'no-intro/Nintendo - Nintendo 3DS (Digital)', 'no-intro/Nintendo - New Nintendo 3DS'],
+    'n64': ['no-intro/Nintendo - Nintendo 64'],
+    'vb': ['no-intro/Nintendo - Virtual Boy'],
+    'pokemini': ['no-intro/Nintendo - Pokemon Mini'],
     'wii': ['redump/Nintendo - Wii', 'redump/Nintendo - GameCube'],
 }
-BY_SUM, BY_CODE = {'nes', 'snes', 'gbc', 'gba', 'nds'}, {'gba', 'nds', '3ds', 'wii'}
+BY_SUM, BY_CODE = {'nes', 'snes', 'gbc', 'gba', 'nds', 'n64', 'vb', 'pokemini'}, {'gba', 'nds', '3ds', 'wii'}
 SIDE_VERSION = re.compile(r'\((Virtual Console|Switch|Demo|Beta|Proto|Sample|Kiosk|Debug|Preview|Pirate|Unl)\b[^)]*\)|Virtual Console|Switch Online|Preview Disc')
 
 def code(serial):

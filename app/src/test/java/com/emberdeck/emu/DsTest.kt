@@ -38,7 +38,7 @@ class DsTest {
 
     @Test
     fun dsGamesResumeAndBigStatesDoNot() {
-        assertEquals(setOf(ConsoleSystem.N3DS, ConsoleSystem.WII), ConsoleSystem.entries.filter { !it.resumes }.toSet())
+        assertEquals(setOf(ConsoleSystem.N3DS, ConsoleSystem.WII, ConsoleSystem.GW), ConsoleSystem.entries.filter { !it.resumes }.toSet())
     }
 
     @Test

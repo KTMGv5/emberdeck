@@ -20,7 +20,7 @@ object CheatCodes {
     private val snes = Regex("[0-9A-F]{8}|[0-9A-F]{4}-[0-9A-F]{4}")
     private val gameBoy = Regex("[0-9A-F]{8}|[0-9A-F]{3}-[0-9A-F]{3}(-[0-9A-F]{3})?")
 
-    val supported = setOf(ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS)
+    val supported = setOf(ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS, ConsoleSystem.N64)
 
     /** What to hand to the core one by one, or null if this isn't a code for [system]. */
     fun parse(system: ConsoleSystem, text: String): List<String>? {
@@ -31,9 +31,13 @@ object CheatCodes {
             ConsoleSystem.SNES -> parts.map { it.replace(Regex("^([0-9A-F]{6}):"), "$1") }.takeIf { all -> all.all(snes::matches) }
             ConsoleSystem.GBC -> parts.takeIf { all -> all.all(gameBoy::matches) }
             // Lines of an address and a value, which form one program
-            ConsoleSystem.GBA, ConsoleSystem.NDS -> {
+            ConsoleSystem.GBA, ConsoleSystem.NDS, ConsoleSystem.N64 -> {
                 val words = parts.flatMap { if (it.length == 12 || it.length == 16) listOf(it.take(8), it.drop(8)) else listOf(it) }
-                val valueLengths = if (system == ConsoleSystem.GBA) listOf(4, 8) else listOf(8)
+                val valueLengths = when (system) {
+                    ConsoleSystem.GBA -> listOf(4, 8)
+                    ConsoleSystem.N64 -> listOf(4)
+                    else -> listOf(8)
+                }
                 val fits = words.size % 2 == 0 && words.withIndex().all { (i, word) ->
                     hex.matches(word) && if (i % 2 == 0) word.length == 8 else word.length in valueLengths
                 }

@@ -4,6 +4,7 @@ import com.emberdeck.emu.cheats.CheatCodes
 import com.emberdeck.emu.library.GameNames
 import com.emberdeck.emu.model.ConsoleSystem.GBA
 import com.emberdeck.emu.model.ConsoleSystem.GBC
+import com.emberdeck.emu.model.ConsoleSystem.N64
 import com.emberdeck.emu.model.ConsoleSystem.NDS
 import com.emberdeck.emu.model.ConsoleSystem.NES
 import com.emberdeck.emu.model.ConsoleSystem.SNES
@@ -21,11 +22,12 @@ class CheatsTest {
         assertEquals(listOf("010238CD", "00A-17B-C49"), CheatCodes.parse(GBC, "010238CD 00a-17b-c49"))
         assertEquals(listOf("82025840+0044+72023D74+9A84"), CheatCodes.parse(GBA, "82025840 0044\n72023D749A84"))
         assertEquals(listOf("94000130+FCFF0000"), CheatCodes.parse(NDS, "94000130 fcff0000"))
+        assertEquals(listOf("D00556A8+0000+8033B21E+0064"), CheatCodes.parse(N64, "D00556A8 0000\n8033B21E0064"))
     }
 
     @Test
     fun otherTextIsTurnedDown() {
-        for ((system, text) in listOf(NES to "hello", SNES to "7E0DBE", GBC to "01??DCC4", GBA to "82025840", NDS to "94000130 0044", NES to " ")) {
+        for ((system, text) in listOf(NES to "hello", SNES to "7E0DBE", GBC to "01??DCC4", GBA to "82025840", NDS to "94000130 0044", N64 to "8033B21E 00000064", NES to " ")) {
             assertEquals("$system $text", null, CheatCodes.parse(system, text))
         }
     }

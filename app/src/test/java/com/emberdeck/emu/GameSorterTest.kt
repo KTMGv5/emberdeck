@@ -21,6 +21,8 @@ class GameSorterTest {
     fun everyConsoleFolderWeMakeIsRecognised() {
         for (system in ConsoleSystem.available) assertEquals(system, GameSorter.systemOfFolder(system.shortName))
         assertEquals(ConsoleSystem.GBC, GameSorter.systemOfFolder(" Game Boy "))
+        assertEquals(ConsoleSystem.N64, GameSorter.systemOfFolder("Nintendo 64"))
+        assertEquals(ConsoleSystem.GW, GameSorter.systemOfFolder("Game and Watch"))
         assertNull(GameSorter.systemOfFolder("Hacks"))
     }
 

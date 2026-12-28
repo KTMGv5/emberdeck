@@ -136,7 +136,11 @@ class BoxArt(private val context: Context) {
             ConsoleSystem.GBA to listOf("Nintendo_-_Game_Boy_Advance"),
             ConsoleSystem.NDS to listOf("Nintendo_-_Nintendo_DS"),
             ConsoleSystem.N3DS to listOf("Nintendo_-_Nintendo_3DS"),
-            ConsoleSystem.WII to listOf("Nintendo_-_Wii", "Nintendo_-_GameCube")
+            ConsoleSystem.WII to listOf("Nintendo_-_Wii", "Nintendo_-_GameCube"),
+            ConsoleSystem.N64 to listOf("Nintendo_-_Nintendo_64"),
+            ConsoleSystem.VB to listOf("Nintendo_-_Virtual_Boy"),
+            ConsoleSystem.MINI to listOf("Nintendo_-_Pokemon_Mini"),
+            ConsoleSystem.GW to listOf("Handheld_Electronic_Game")
         )
     }
 }

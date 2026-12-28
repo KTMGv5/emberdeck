@@ -184,7 +184,8 @@ class CheatDialog(
             ConsoleSystem.SNES to "7E0DBE63 or DD62-6DAF",
             ConsoleSystem.GBC to "010238CD or 00A-17B-C49",
             ConsoleSystem.GBA to "82025840 0044",
-            ConsoleSystem.NDS to "94000130 FCFF0000"
+            ConsoleSystem.NDS to "94000130 FCFF0000",
+            ConsoleSystem.N64 to "8033B21E 0064"
         )
     }
 }

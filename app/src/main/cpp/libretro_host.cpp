@@ -56,6 +56,15 @@ void LibretroHost::setupDefaultOptions() {
     coreOptions_["dolphin_ir_mode"] = "2"; // the Wii pointer follows touches on the picture
     // mGBA (GBA)
     coreOptions_["mgba_idle_optimization"] = "Remove Known";
+    // ParaLLEl N64: only the renderers whose licence lets us share them are built in
+    coreOptions_["parallel-n64-gfxplugin"] = "glide64";
+    coreOptions_["parallel-n64-glide64-API"] = "opengl";
+    coreOptions_["parallel-n64-pak1"] = "memory"; // some games save only there
+    // Beetle VB: the right stick is the right D-pad
+    coreOptions_["vb_right_analog_to_digital"] = "enabled";
+    // PokeMini: we have filters of our own
+    coreOptions_["pokemini_lcdfilter"] = "none";
+    coreOptions_["pokemini_video_scale"] = "1x";
     // Azahar and Citra (3DS)
     coreOptions_["citra_graphics_api"] = renderer_->preferredContext() == RETRO_HW_CONTEXT_VULKAN ? "Vulkan" : "OpenGL";
     coreOptions_["citra_touch_touchscreen"] = "enabled";

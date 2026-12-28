@@ -51,6 +51,19 @@ enum class ConsoleSystem(
         hasAnalogStick = false,
         accentColorHex = 0xFF7E57C2
     ),
+    N64(
+        id = "n64",
+        displayName = "64-bit console (N64)",
+        shortName = "N64",
+        extensions = listOf("z64", "n64", "v64"),
+        cores = listOf(
+            CoreSpec("parallel_n64", "ParaLLEl N64", supportsHwGl = true, note = "3D with Glide64")
+        ),
+        defaultHwGl = true,
+        hasTouchPointer = false,
+        hasAnalogStick = true,
+        accentColorHex = 0xFF00897B
+    ),
     GBC(
         id = "gbc",
         displayName = "8-bit handheld (GB/GBC)",
@@ -119,15 +132,51 @@ enum class ConsoleSystem(
         hasTouchPointer = true,
         hasAnalogStick = true,
         accentColorHex = 0xFF1E88E5
+    ),
+    VB(
+        id = "vb",
+        displayName = "3D table console (Virtual Boy)",
+        shortName = "Virtual Boy",
+        extensions = listOf("vb", "vboy"),
+        cores = listOf(CoreSpec("beetle_vb", "Beetle VB", note = "Accurate")),
+        defaultHwGl = false,
+        hasTouchPointer = false,
+        hasAnalogStick = false,
+        accentColorHex = 0xFFC62828
+    ),
+    MINI(
+        id = "pokemini",
+        displayName = "Tiny handheld (Pokémon Mini)",
+        shortName = "Pokémon Mini",
+        extensions = listOf("min"),
+        cores = listOf(CoreSpec("pokemini", "PokeMini", note = "Needs no BIOS")),
+        defaultHwGl = false,
+        hasTouchPointer = false,
+        hasAnalogStick = false,
+        accentColorHex = 0xFFF9A825
+    ),
+    GW(
+        id = "gw",
+        displayName = "LCD handhelds (Game & Watch)",
+        shortName = "Game & Watch",
+        extensions = listOf("mgw"),
+        cores = listOf(CoreSpec("gw", "GW", note = "Plays simulators in MGW files")),
+        defaultHwGl = false,
+        hasTouchPointer = true, // the buttons in the picture work
+        hasAnalogStick = false,
+        accentColorHex = 0xFF8D6E63
     );
 
-    /** Dolphin's controllers have buttons that mean something else each. */
-    val hasAb: Boolean get() = this != WII
+    /** The cores of N64, Wii and Game & Watch give the buttons called A and B here another meaning. */
+    val hasAb: Boolean get() = this != WII && this != N64 && this != GW
+
+    /** Game & Watch simulators can't be stopped and put back in the middle of a game. */
+    val hasStates: Boolean get() = this != GW
 
     val defaultCore: CoreSpec get() = cores.first()
 
     /** Whether leaving a game can keep where it is. States of 3DS and Wii games can take over 100 MB. */
-    val resumes: Boolean get() = this != N3DS && this != WII
+    val resumes: Boolean get() = hasStates && this != N3DS && this != WII
 
     /** The first core each system had. Its save states carry no core name. */
     val originalCoreId: String
@@ -161,6 +210,8 @@ enum class ConsoleSystem(
             GBA -> 3f / 2
             NDS -> 2f / 3
             N3DS -> 5f / 6
+            VB -> 12f / 7
+            MINI -> 3f / 2
             else -> 4f / 3
         }
 
@@ -170,8 +221,12 @@ enum class ConsoleSystem(
             NDS -> "melonds_opengl_resolution" to 3
             N3DS -> "citra_resolution_factor" to 3
             WII -> "dolphin_efb_scale" to 2
+            N64 -> "parallel-n64-screensize" to 3
             else -> null
         }
+
+    /** What the core calls it. */
+    fun detailValue(detail: Int): String = if (this == N64) "${320 * detail}x${240 * detail}" else "$detail"
 
     companion object {
         /** Those this version of the app plays. [WII] is also GameCube, and only that in the Play version. */

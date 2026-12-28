@@ -47,6 +47,16 @@ class GameIdTest {
     }
 
     @Test
+    fun n64GamesAreKnownInEveryByteOrder() {
+        val game = data(65536, 0 to byteArrayOf(0x80.toByte(), 0x37, 0x12, 0x40))
+        fun turned(by: Int) = ByteArray(game.size) { game[it xor by] }
+        for ((type, copy) in listOf("z64" to game, "v64" to turned(1), "n64" to turned(3))) {
+            assertEquals(type, "The Game (USA)", identify(ConsoleSystem.N64, "x.$type", copy, "${crc(game)}\tThe Game (USA)"))
+            assertEquals(ConsoleSystem.N64 to type, FileInputStream(file(copy)).use { GameId.systemOf(it.channel) })
+        }
+    }
+
+    @Test
     fun trimmedGamesAreStillKnown() {
         val full = data(131072).also { it.fill(-1, 100_000) }
         assertEquals("DS Game (USA)", identify(ConsoleSystem.NDS, "x.nds", full.copyOf(100_000), "${crc(full)}\tDS Game (USA)"))
@@ -104,6 +114,7 @@ class GameIdTest {
         assertEquals("gba", type(data(16384, 0 to byteArrayOf(0x2E, 0, 0, 0xEA.toByte()), 0xB2 to byteArrayOf(0x96.toByte(), 0))))
         assertEquals("nds", type(data(32768, 0xC0 to logo, 0x12 to byteArrayOf(0))))
         assertEquals("sfc", type(data(65536, 0x7FC0 to "A GAME               ".toByteArray(), 0x7FDC to ints(0x1234 or (0xEDCB shl 16)), 0x7FFD to byteArrayOf(0x80.toByte()))))
+        assertEquals("min", type(data(65536, 0x2100 to "MN".toByteArray(), 0x21A4 to "NINTENDO".toByteArray())))
         assertEquals("rvz", type(data(4096, 0 to "RVZ\u0001".toByteArray())))
         assertNull(type(data(65536)))
         assertNull(type(ByteArray(65536)))

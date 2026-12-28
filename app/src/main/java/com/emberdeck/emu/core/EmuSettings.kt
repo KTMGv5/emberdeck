@@ -152,7 +152,7 @@ class EmuSettings(context: Context) {
 
         fun defaultShader(system: ConsoleSystem): Int = when (system) {
             ConsoleSystem.NES, ConsoleSystem.SNES -> NativeEmulator.SHADER_CRT
-            ConsoleSystem.GBC, ConsoleSystem.GBA -> NativeEmulator.SHADER_LCD
+            ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.MINI -> NativeEmulator.SHADER_LCD
             else -> NativeEmulator.SHADER_NEAREST
         }
     }

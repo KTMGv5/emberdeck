@@ -67,6 +67,9 @@ class RetroAchievements(context: Context) {
             ConsoleSystem.GBC -> if (fileName.endsWith(".gbc", ignoreCase = true)) 6 else 4
             ConsoleSystem.GBA -> 5
             ConsoleSystem.NDS -> 18
+            ConsoleSystem.N64 -> 2
+            ConsoleSystem.VB -> 28
+            ConsoleSystem.MINI -> 24
             else -> null
         }
 

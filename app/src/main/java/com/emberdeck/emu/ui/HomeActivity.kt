@@ -393,7 +393,7 @@ class HomeActivity : AppCompatActivity() {
         if (account.isSignedIn) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("RetroAchievements")
-                .setMessage("Signed in as ${account.user}. You earn achievements in NES, SNES, Game Boy, GBA and DS games while you're online.")
+                .setMessage("Signed in as ${account.user}. You earn achievements in games of most consoles, but not 3DS, GameCube, Wii and Game & Watch, while you're online.")
                 .setPositiveButton("OK", null)
                 .setNegativeButton("Sign out") { _, _ -> account.signOut() }
                 .show()

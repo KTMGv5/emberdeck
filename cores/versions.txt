@@ -11,3 +11,7 @@ nestopia    https://github.com/libretro/nestopia            d071ee07c39b5501bb7d
 fceumm      https://github.com/libretro/libretro-fceumm     fb919fb6fa881aaa6279b765d480220579e5c606
 bsnes       https://github.com/libretro/bsnes-libretro      f9344df74b3a6de49996cd4841038443ef595502
 snes9x      https://github.com/libretro/snes9x              af870e0e46e02c64818d02db221040cc06d4aafc
+parallel_n64 https://github.com/libretro/parallel-n64       8c37fe6e8eea5ab1ea5ca560a1544971edeb4c10
+beetle_vb   https://github.com/libretro/beetle-vb-libretro  3d8052cfee21bf3987545edc684c37f150155d4f
+pokemini    https://github.com/libretro/PokeMini            132111b76343559860532a1ccc094f93f1ed5650
+gw          https://github.com/libretro/gw-libretro         864cffd1a73acfecc79c9e9daec9f45d71b44efd

@@ -14,7 +14,11 @@ object GameSorter {
         ConsoleSystem.GBA to listOf("gba", "game boy advance", "gameboy advance"),
         ConsoleSystem.NDS to listOf("nds", "ds", "nintendo ds"),
         ConsoleSystem.N3DS to listOf("3ds", "n3ds", "nintendo 3ds"),
-        ConsoleSystem.WII to listOf("wii", "gamecube", "gc", "ngc")
+        ConsoleSystem.WII to listOf("wii", "gamecube", "gc", "ngc"),
+        ConsoleSystem.N64 to listOf("n64", "nintendo 64"),
+        ConsoleSystem.VB to listOf("vb", "virtual boy", "virtualboy"),
+        ConsoleSystem.MINI to listOf("pokemon mini", "pokémon mini", "pokemini"),
+        ConsoleSystem.GW to listOf("game & watch", "game and watch", "gw", "g&w")
     )
 
     // Folders of Android's own, and the top of a memory card

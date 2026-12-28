@@ -12,7 +12,8 @@ object GameId {
     /** [known] has a line "<key><tab><name>" for every game of the console, see cores/games.py. */
     fun identify(system: ConsoleSystem, fileName: String, file: FileChannel, known: Sequence<String>): String? {
         val sums = when (system) {
-            ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS -> sums(system, file)
+            ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS,
+            ConsoleSystem.N64, ConsoleSystem.VB, ConsoleSystem.MINI -> sums(system, file)
             else -> emptyList() // gigabytes, and often repacked
         }
         val inside = codeOf(system, fileName, file)
@@ -74,14 +75,16 @@ object GameId {
             else -> 0L
         }
         val crc = CRC32()
+        val order = if (system == ConsoleSystem.N64) n64Order(file) else null
         val buffer = ByteBuffer.allocateDirect(1 shl 20)
         var at = start
         while (true) {
             buffer.clear()
-            val n = file.read(buffer, at)
-            if (n <= 0) break
-            at += n
+            while (buffer.hasRemaining() && file.read(buffer, at + buffer.position()) > 0) Unit
+            if (buffer.position() == 0) break
+            at += buffer.position()
             buffer.flip()
+            if (order != null) reorder(buffer, order)
             crc.update(buffer)
         }
         val found = mutableListOf(hex(crc))
@@ -98,6 +101,18 @@ object GameId {
             found += hex(crc)
         }
         return found
+    }
+
+    /** N64 games were copied with three devices, which each put the bytes in another order. */
+    private fun n64Order(file: FileChannel): Int? = when (file.int(0)) {
+        0x12408037L -> 1 // .v64: every two swapped
+        0x80371240L -> 3 // .n64: every four turned round
+        else -> null
+    }
+
+    private fun reorder(buffer: ByteBuffer, order: Int) {
+        val bytes = ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) }
+        for (i in bytes.indices) (i xor order).let { if (it < bytes.size) buffer.put(i, bytes[it]) }
     }
 
     private fun hex(crc: CRC32) = "%08X".format(crc.value)
@@ -151,6 +166,10 @@ object GameId {
             file.text(0, 3) == "RVZ" -> ConsoleSystem.WII to "rvz"
             file.text(0, 4) == "WBFS" -> ConsoleSystem.WII to "wbfs"
             file.int(0x18) == 0xA39E1C5DL || file.int(0x1C) == 0x3D9F33C2L -> ConsoleSystem.WII to "iso"
+            file.int(0) == 0x40123780L -> ConsoleSystem.N64 to "z64"
+            file.int(0) == 0x12408037L -> ConsoleSystem.N64 to "v64"
+            file.int(0) == 0x80371240L -> ConsoleSystem.N64 to "n64"
+            file.text(0x2100, 2) == "MN" && file.text(0x21A4, 8) == "NINTENDO" -> ConsoleSystem.MINI to "min"
             isSnes(file) -> ConsoleSystem.SNES to "sfc"
             else -> null
         }

@@ -389,7 +389,7 @@ class RomLibrary(private val context: Context) {
 
     companion object {
         /** Their files are the game as it was on the cartridge, which is what patches are made for. */
-        val PATCHABLE = setOf(ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS)
+        val PATCHABLE = setOf(ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS, ConsoleSystem.N64, ConsoleSystem.VB, ConsoleSystem.MINI)
 
         private val LOCK = Any()
         private val types = ConcurrentHashMap<String, String>()

@@ -37,8 +37,8 @@ native_test() {
 case "${1:-help}" in
   build)   gradle_q ":app:assemble${FLAVOR^}Debug" ;;
   sources) # the source of the cores in the GitHub and Google Play versions, to attach to a release
-           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --exclude='_deps/melonds-src' --sort=name -cf - cores/versions.txt cores/build.sh cores/strip_keys.py cores/keys cores/patches cores/include cores/link \
-             cores/src/{sameboy,mgba,gpsp,melondsds,melonds,azahar,dolphin,nestopia,fceumm,bsnes} cores/build/melondsds-arm64-v8a/_deps/*-src |
+           mkdir -p app/build/beta && tar --exclude-vcs --exclude='*.o' --exclude='_deps/melonds-src' --exclude='cores/src/gw/games' --exclude='luai.exe' --exclude='mupen64plus-video-angrylion/*.c' --sort=name -cf - cores/versions.txt cores/build.sh cores/strip_keys.py cores/keys cores/patches cores/include cores/link \
+             cores/src/{sameboy,mgba,gpsp,melondsds,melonds,azahar,dolphin,nestopia,fceumm,bsnes,parallel_n64,beetle_vb,pokemini,gw} cores/build/melondsds-arm64-v8a/_deps/*-src |
              zstd -T8 -12 -q -f -o app/build/beta/emberdeck-core-sources.tar.zst && ls -1 app/build/beta/*.zst ;;
   release) [ -f "$HOME/Emberdeck-Release-Key/key.properties" ] || { echo "the release key is missing: ~/Emberdeck-Release-Key"; exit 1; }
            gradle_q :app:bundlePlayRelease :app:assemblePlayRelease :app:assembleGithubRelease :app:assembleFullRelease && ls -1 app/build/outputs/bundle/playRelease/*.aab app/build/outputs/apk/{play,github,full}/release/*.apk ;;

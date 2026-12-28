@@ -161,7 +161,7 @@ class EmulatorActivity : AppCompatActivity() {
                 ?.takeIf { detectedWiiController != WiiController.GAMECUBE } ?: detectedWiiController
         }
         system.detailOption?.let { (key, _) ->
-            NativeEmulator.nativeSetCoreOption(key, settings.getDetail(system).toString(), false)
+            NativeEmulator.nativeSetCoreOption(key, system.detailValue(settings.getDetail(system)), false)
         }
         // Frames around the picture would make it smaller
         if (system == ConsoleSystem.GBC) NativeEmulator.nativeSetCoreOption("mgba_sgb_borders", "OFF", false)
@@ -976,6 +976,10 @@ class EmulatorActivity : AppCompatActivity() {
     private fun refreshSlots() {
         val rows = binding.pauseMenu.slotRows
         rows.removeAllViews()
+        if (!system.hasStates) {
+            binding.pauseMenu.tvStates.visibility = View.GONE
+            return
+        }
         val perRow = if (binding.root.height > binding.root.width) 2 else 4
         lateinit var row: LinearLayout
         for (slot in 1..4) {

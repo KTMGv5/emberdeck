@@ -256,6 +256,14 @@ class VirtualControllerView @JvmOverloads constructor(
         face(NativeEmulator.BTN_Y, "Y", xy, text[3], -d, 0f)
     }
 
+    /** The N64's C buttons, or the Virtual Boy's right D-pad, above and right of A and B. */
+    private fun fourSmall(color: Int, textColor: Int, up: Int, down: Int, left: Int, right: Int) {
+        face(up, "▲", color, textColor, 0.90f, -1.95f, 0.62f)
+        face(left, "◀", color, textColor, 0.05f, -1.10f, 0.62f)
+        face(right, "▶", color, textColor, 1.75f, -1.10f, 0.62f)
+        face(down, "▼", color, textColor, 0.90f, -0.25f, 0.62f)
+    }
+
     /** [ab]: with a smaller button that presses A and B together. */
     fun configureForSystem(system: ConsoleSystem, wii: WiiController = WiiController.NUNCHUK, ab: Boolean = false) {
         hold(emptySet())
@@ -315,6 +323,42 @@ class VirtualControllerView @JvmOverloads constructor(
                 selectStart()
             }
             ConsoleSystem.WII -> configureWii(wii)
+            // Button ids follow the ParaLLEl N64 core's mapping
+            ConsoleSystem.N64 -> {
+                theme = Palette(rgb(0x5C6066), rgb(0x3A3D42), rgb(0x44474D), rgb(0xE9EBEE), rgb(0xC9CDD3), rgb(0xB9BCC2))
+                face(NativeEmulator.BTN_B, "A", rgb(0x2458B8), rgb(0xE4EEFF), -0.35f, 1.75f, 1.05f)
+                face(NativeEmulator.BTN_Y, "B", rgb(0x2C8A45), rgb(0xE2FFE9), -1.75f, 0.15f, 0.95f)
+                fourSmall(rgb(0xE8B824), rgb(0x5E4600), NativeEmulator.BTN_L, NativeEmulator.BTN_A, NativeEmulator.BTN_X, NativeEmulator.BTN_R)
+                shoulder(NativeEmulator.BTN_SELECT, "L", true)
+                shoulder(NativeEmulator.BTN_L2, "Z", true)
+                shoulder(NativeEmulator.BTN_R2, "R", false)
+                sticks += Stick(NativeEmulator.ANALOG_LEFT, theme.stick, 0, "")
+                system(NativeEmulator.BTN_START, "", "START")
+            }
+            ConsoleSystem.VB -> {
+                theme = Palette(rgb(0x2A2A2E), rgb(0x8E1A1F), rgb(0x3A3A40), rgb(0xF1E4E4), rgb(0xE88A8A))
+                face(NativeEmulator.BTN_A, "A", rgb(0xB3232B), rgb(0xFFE4E4), -0.35f, 1.75f, 1.05f)
+                face(NativeEmulator.BTN_B, "B", rgb(0xB3232B), rgb(0xFFE4E4), -1.75f, 0.15f, 0.95f)
+                fourSmall(rgb(0x55555D), rgb(0xF1E4E4), NativeEmulator.BTN_L2, NativeEmulator.BTN_L3, NativeEmulator.BTN_R2, NativeEmulator.BTN_R3) // the right D-pad
+                shoulder(NativeEmulator.BTN_L, "L", true)
+                shoulder(NativeEmulator.BTN_R, "R", false)
+                selectStart()
+            }
+            ConsoleSystem.MINI -> {
+                theme = Palette(rgb(0x3E8E7E), rgb(0x2B2F33), rgb(0x2F3A3A), Color.WHITE, rgb(0xD8FFF4))
+                face(NativeEmulator.BTN_B, "B", rgb(0xF2C230), rgb(0x5E4600), -1.22f, 0.62f, 1.12f)
+                face(NativeEmulator.BTN_A, "A", rgb(0xF2C230), rgb(0x5E4600), 1.20f, -0.50f, 1.12f)
+                shoulder(NativeEmulator.BTN_L, "SHAKE", true)
+                shoulder(NativeEmulator.BTN_R, "C", false)
+                system(NativeEmulator.BTN_SELECT, "", "POWER")
+            }
+            ConsoleSystem.GW -> {
+                theme = Palette(rgb(0xC9B27C), rgb(0x3A3430), rgb(0x5A5048), rgb(0xFFF6E0), rgb(0x5A3E2B))
+                diamond(rgb(0x8A3B2E), rgb(0x8A3B2E), List(4) { rgb(0xFFEBD8) })
+                shoulder(NativeEmulator.BTN_L, "L", true)
+                shoulder(NativeEmulator.BTN_R, "R", false)
+                selectStart()
+            }
         }
         if (ab && system.hasAb) {
             val faces = buttons.filter { it.slot == Slot.FACE }

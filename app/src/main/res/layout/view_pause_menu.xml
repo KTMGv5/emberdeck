@@ -149,6 +149,7 @@
         </com.google.android.material.chip.ChipGroup>
 
         <TextView
+            android:id="@+id/tvStates"
             style="@style/Text.Emberdeck.Section"
             android:text="Save states" />
 

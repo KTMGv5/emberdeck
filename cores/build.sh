@@ -57,8 +57,9 @@ sameboy_boot() { # SameBoy's own open-source boot ROMs as C arrays; its makefile
   done
 }
 
-ndkbuild() { # <directory holding jni/>
-  "$NDK/ndk-build" -C "$1/jni" -j"$JOBS" APP_ABI="$abi" APP_PLATFORM=android-$API APP_OPTIM=release APP_STL=c++_static \
+ndkbuild() { # <directory holding jni/> <make variables...>
+  local dir=$1; shift
+  "$NDK/ndk-build" -C "$dir/jni" -j"$JOBS" "$@" APP_ABI="$abi" APP_PLATFORM=android-$API APP_OPTIM=release APP_STL=c++_static \
     NDK_TOOLCHAIN_VERSION=clang NDK_OUT="$B/obj" NDK_LIBS_OUT="$B/libs" APP_CFLAGS="$OPT" APP_LDFLAGS="$LINK"
   built=$B/libs/$abi/libretro.so
 }
@@ -92,6 +93,11 @@ build() {
       -DUSE_DISCORD_PRESENCE=OFF -DUSE_UPNP=OFF -DENABLE_ANALYTICS=OFF -DENABLE_AUTOUPDATE=OFF -DUSE_RETRO_ACHIEVEMENTS=OFF -DENCODE_FRAMEDUMPS=OFF ;;
     # Its own builds target API 21 and rely on that C library
     azahar) API=21 cmakebuild azahar_libretro -DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF -DENABLE_BUILTIN_KEYBLOB=OFF ;;
+    # Only the renderers under "GPL v2 or later": GLideN64 is v2 only, and angrylion comes without a licence
+    parallel_n64) ndkbuild src/parallel_n64 HAVE_GLIDEN64=0 HAVE_GLN64=0 HAVE_RICE=0 HAVE_PARALLEL=0 HAVE_PARALLEL_RSP=0 HAVE_THR_AL=0 ;;
+    beetle_vb) ndkbuild src/beetle_vb HAVE_GLES=0 HAVE_VR=0 ;;
+    pokemini) ndkbuild src/pokemini ;;
+    gw) ndkbuild src/gw/build ;;
     *) echo "unknown core $core"; return 1 ;;
   esac
   [ -f "$built" ] || return 1

@@ -1,0 +1,49 @@
+diff --git a/Makefile.common b/Makefile.common
+index 37e219f..faebaa4 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -793,7 +793,11 @@ endif
+ # rthreads and its eventcount: angrylion's worker pool, parallel-rdp's
+ # command ring and workers, and GLideNHQ's filter pool all park on
+ # retro_eventcount
+-ifneq ($(filter 1,$(HAVE_THR_AL) $(HAVE_PARALLEL) $(HAVE_GLIDEN64)),)
++ifeq ($(filter 1,$(HAVE_THR_AL) $(HAVE_PARALLEL)),)
++SOURCES_C   += $(LIBRETRO_DIR)/no_rdp_emit.c
++HAVE_JOURNAL_THREAD := 1 # Glide64 saves its shader journal on it
++endif
++ifneq ($(filter 1,$(HAVE_THR_AL) $(HAVE_PARALLEL) $(HAVE_GLIDEN64) $(HAVE_JOURNAL_THREAD)),)
+ SOURCES_C   += $(LIBRETRO_COMM_DIR)/rthreads/rthreads.c \
+                $(LIBRETRO_COMM_DIR)/rthreads/retro_eventcount.c
+ endif
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 5a82ab3..f247d1c 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -5396,7 +5396,7 @@ void retro_cheat_set(unsigned index, bool enabled, const char* codeLine)
+       {
+          if (matchLength)
+          {
+-            char *codePartS = (char*)calloc(matchLength, sizeof(*codePartS));
++            char *codePartS = (char*)calloc(matchLength + 1, sizeof(*codePartS));
+ 
+             strncpy(codePartS,codeLine+cursor-matchLength,matchLength);
+             codePartS[matchLength]=0;
+diff --git a/libretro/no_rdp_emit.c b/libretro/no_rdp_emit.c
+new file mode 100644
+index 0000000..a0cb48d
+--- /dev/null
++++ b/libretro/no_rdp_emit.c
+@@ -0,0 +1,13 @@
++/* Emberdeck: stands in for mupen64plus-video-angrylion, which comes without a licence. The renderers
++ * left here never ask for it, and a negative answer sends a display list to the exact RSP instead. */
++#include <stddef.h>
++
++int angrylion_streaming_dlist(int resume) { (void)resume; return -1; }
++int angrylion_rs_dlist(int resume) { (void)resume; return -1; }
++int angrylion_naboo_dlist(int resume, int emit) { (void)resume; (void)emit; return -1; }
++int angrylion_zboss_dlist(int resume, unsigned int *sp_status) { (void)resume; (void)sp_status; return -1; }
++int angrylion_zboss_shadow(unsigned char *rdram, unsigned int rdram_size, unsigned char *dmem)
++{ (void)rdram; (void)rdram_size; (void)dmem; return -1; }
++size_t rdp_emit_hle_save(unsigned char *state, size_t size) { (void)state; (void)size; return 0; }
++void rdp_emit_hle_load(const unsigned char *state, size_t size) { (void)state; (void)size; }
++void rdp_emit_hle_drop(void) {}

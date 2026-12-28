@@ -10,6 +10,7 @@ SYSTEMS = {
     'gbc': ['Game Boy', 'Game Boy Color'],
     'gba': ['Game Boy Advance'],
     'nds': ['Nintendo DS'],
+    'n64': ['Nintendo 64'],
 }
 FIELD = re.compile(r'^cheat(\d+)_(desc|code)\s*=\s*"?(.*?)"?\s*$', re.M)
 
