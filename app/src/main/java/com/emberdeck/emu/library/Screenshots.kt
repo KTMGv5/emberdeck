@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.LruCache
 import com.emberdeck.emu.core.NativeEmulator
+import com.emberdeck.emu.model.Fold
 import java.io.File
 
 object Screenshots {
@@ -58,7 +59,7 @@ object Screenshots {
         val whole = load(file) ?: return null
         if (whole.height <= whole.width) return whole
         val key = "top:${file.path}@${file.lastModified()}"
-        return cache.get(key) ?: Bitmap.createBitmap(whole, 0, 0, whole.width, whole.height / 2).also { cache.put(key, it) }
+        return cache.get(key) ?: Bitmap.createBitmap(whole, 0, 0, whole.width, (whole.height * (Fold.of(whole.width.toFloat() / whole.height)?.topShare ?: 0.5f)).toInt()).also { cache.put(key, it) }
     }
 
     fun load(file: File): Bitmap? {

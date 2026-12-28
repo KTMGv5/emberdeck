@@ -21,6 +21,7 @@ import com.emberdeck.emu.R
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.DeviceLayout
+import com.emberdeck.emu.model.Fold
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.Palette
 import com.emberdeck.emu.model.Skin
@@ -96,7 +97,8 @@ class VirtualControllerView @JvmOverloads constructor(
     /** The console body with a hole for the picture, or null if the controls float over it. */
     private var shell: Bitmap? = null
     private var shellIs = emptyList<Any?>()
-    private val hole = RectF()
+    /** Where the picture shows: one place, or two on a console that folds. */
+    private var holes = emptyList<RectF>()
     private var grips = false
     private var leftCenter = 0f
     private var rightCenter = 0f
@@ -214,10 +216,23 @@ class VirtualControllerView @JvmOverloads constructor(
     private fun hold(ids: Set<Int>) {
         val before = pressed(activeButtonIds)
         val now = pressed(ids)
-        for (id in before - now) NativeEmulator.nativeSetButtonState(0, id, false)
-        for (id in now - before) NativeEmulator.nativeSetButtonState(0, id, true)
+        for (id in before - now) press(id, false)
+        for (id in now - before) press(id, true)
         activeButtonIds.clear()
         activeButtonIds += ids
+    }
+
+    /** The MIC button. What it does is up to the game screen. */
+    var onMic: ((pressed: Boolean) -> Unit)? = null
+
+    /** Shows the MIC button pressed while the microphone listens. */
+    var micOn = false
+        set(value) { field = value; invalidate() }
+
+    private fun isMic(id: Int) = id == PadMapping.MIC || id == NativeEmulator.BTN_L3 && consoleSystem == ConsoleSystem.NDS
+
+    private fun press(id: Int, pressed: Boolean) {
+        if (isMic(id)) onMic?.invoke(pressed) else NativeEmulator.nativeSetButtonState(0, id, pressed)
     }
 
     /** Whether a touch there is on the picture and on no control. */
@@ -311,7 +326,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 shoulder(NativeEmulator.BTN_L, "L", true)
                 shoulder(NativeEmulator.BTN_R, "R", false)
                 selectStart()
-                system(NativeEmulator.BTN_L3, "", "MIC") // blows into the microphone while it is held
+                system(NativeEmulator.BTN_L3, "", "MIC")
             }
             ConsoleSystem.N3DS -> {
                 theme = Palette(rgb(0x8A1A36), rgb(0x2A282D), rgb(0x2F2C32), rgb(0xE9E3E6), rgb(0xF3C9D3), rgb(0x8F939C))
@@ -323,6 +338,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 shoulder(NativeEmulator.BTN_R2, "ZR", false)
                 sticks += Stick(NativeEmulator.ANALOG_LEFT, theme.stick, 0, "")
                 selectStart()
+                system(PadMapping.MIC, "", "MIC")
             }
             ConsoleSystem.WII -> configureWii(wii)
             // Button ids follow the ParaLLEl N64 core's mapping
@@ -690,7 +706,7 @@ class VirtualControllerView @JvmOverloads constructor(
     /** The ids and names of all buttons, for the player to choose from. */
     fun buttonNames(): List<Pair<Int, String>> {
         val dirs = listOf(NativeEmulator.BTN_UP to "D-pad up", NativeEmulator.BTN_DOWN to "D-pad down", NativeEmulator.BTN_LEFT to "D-pad left", NativeEmulator.BTN_RIGHT to "D-pad right")
-        return buttons.filter { it.id < PadMapping.MENU }.map { b ->
+        return buttons.filter { it.id < PadMapping.MENU || it.id == PadMapping.MIC }.map { b ->
             b.id to when {
                 b.label == ControlArt.HOME -> "Home"
                 b.label.isNotEmpty() -> b.label
@@ -708,22 +724,24 @@ class VirtualControllerView @JvmOverloads constructor(
             return
         }
         val f = frame
-        hole.set(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat())
+        val fold = Fold.of(aspect)
+        val picture = RectF(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat())
+        holes = fold?.screens(picture.left, picture.top, picture.width(), picture.height())?.map { RectF(it.left, it.top, it.right, it.bottom) } ?: listOf(picture)
         // The arcade has the game's name in lights
         val name = if (skin == Skin.ARCADE && gameTitle.isNotEmpty()) gameTitle else "EMBERDECK"
         // Painting all of it takes a while, so only if it really changed
-        val now = listOf(skin, look.shell, w, h, unit, RectF(hole), f.shellTop, name, rightStick)
+        val now = listOf(skin, look.shell, w, h, unit, holes, f.shellTop, name, rightStick)
         if (now == shellIs && shell != null) return
         shellIs = now
-        val glass = RectF(hole.left - f.rim, hole.top - f.rim, hole.right + f.rim, hole.bottom + f.rim + f.strip)
+        val panes = holes.map { ShellArt.Pane(it, RectF(it.left - f.rim, it.top - f.rim, it.right + f.rim, it.bottom + f.rim + f.strip)) }
         val deck = RectF(0f, if (portrait) f.shellTop.toFloat() else 0f, w.toFloat(), h.toFloat())
         val line = min(resources.displayMetrics.density, min(w, h) / 390f)
-        shell = ShellArt.render(skin, look.shell, w, h, unit, line, ShellArt.Screen(hole, glass, f.strip.toFloat(), name), deck).also { art ->
-            if (portrait && !rightStick && skin != Skin.BLUEPRINT) with(ShellArt) { Canvas(art).speaker(w * 0.88f, deck.top + deck.height() * 0.905f, unit * 0.8f) }
+        shell = ShellArt.render(skin, look.shell, w, h, unit, line, ShellArt.Screen(panes, f.strip.toFloat(), name), deck).also { art ->
+            if (portrait && !rightStick && consoleSystem.fold == null && skin != Skin.BLUEPRINT) with(ShellArt) { Canvas(art).speaker(w * 0.88f, deck.top + deck.height() * 0.905f, unit * 0.8f) }
         }
     }
 
-    private fun isOnBody(x: Float, y: Float) = shell != null && !hole.contains(x, y)
+    private fun isOnBody(x: Float, y: Float) = shell != null && holes.none { it.contains(x, y) }
 
     /** Whether the picture is behind the controls, without a console body. */
     val isFloating get() = shell == null
@@ -791,7 +809,7 @@ class VirtualControllerView @JvmOverloads constructor(
         for (b in buttons) {
             captionPaint.color = if (onBody(b.cx, b.cy)) look.caption else Color.WHITE
             captionPaint.alpha = artPaint.alpha
-            canvas.centered(if (b.id in activeButtonIds) b.down else b.up, b.cx, b.cy)
+            canvas.centered(if (b.id in activeButtonIds || micOn && isMic(b.id)) b.down else b.up, b.cx, b.cy)
             if (b.caption.isNotEmpty()) canvas.drawText(b.caption, b.cx, b.cy + b.hh + unit * 0.38f, captionPaint)
         }
         if (editing) drawOutlines(canvas)

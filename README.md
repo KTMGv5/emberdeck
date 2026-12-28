@@ -25,6 +25,9 @@ An Android app for playing your own classic console and handheld games, in one l
 - Backs up saves to your games folder
 - Box art for your games if you want it, or a picture of your own
 - Optional [RetroAchievements](https://retroachievements.org)
+- Talk or blow into your phone's microphone in DS and 3DS games. Emberdeck only asks for it when you press MIC
+- Tilt and swing your phone in Wii and 3DS games
+- Online play in DS games through servers run by fans, with a choice of server
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 

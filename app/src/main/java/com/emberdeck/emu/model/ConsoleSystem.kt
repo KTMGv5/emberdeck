@@ -203,13 +203,20 @@ enum class ConsoleSystem(
         else -> emptyList()
     }
 
+    /** For the consoles that fold. */
+    val fold: Fold?
+        get() = when (this) {
+            NDS -> Fold.DS
+            N3DS -> Fold.N3DS
+            else -> null
+        }
+
     /** The shape of the picture until the game says so itself. */
     val pictureAspect: Float
         get() = when (this) {
             GBC -> 10f / 9
             GBA -> 3f / 2
-            NDS -> 2f / 3
-            N3DS -> 5f / 6
+            NDS, N3DS -> fold!!.aspect
             VB -> 12f / 7
             MINI -> 3f / 2
             else -> 4f / 3

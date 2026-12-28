@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.hardware.input.InputManager
 import android.net.Uri
@@ -56,6 +58,7 @@ import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
+import com.emberdeck.emu.model.DsServer
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
@@ -71,6 +74,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 
 class EmulatorActivity : AppCompatActivity() {
@@ -171,7 +175,11 @@ class EmulatorActivity : AppCompatActivity() {
             NativeEmulator.nativeSetCoreOption("melonds_render_mode", mode, false)
             applyScreenLayout()
             applyTouchMode()
+            NativeEmulator.nativeSetCoreOption(DsServer.OPTION, settings.dsServer, false)
+            applyMicMode(live = false)
         }
+        motion = MotionInput(this, system)
+        allowMotion()
         if (system == ConsoleSystem.N3DS) {
             ThreeDsSaves.sync(coreManager.savesDir, coreId)
             applyScreenLayout()
@@ -250,6 +258,7 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.hapticsEnabled = settings.haptics
         binding.virtualController.onMenu = { if (!menuOpen) openMenu() }
         binding.virtualController.onScreenTouch = game::stylus
+        binding.virtualController.onMic = ::pressMic
         binding.virtualController.touchesGame = { x, y -> system.hasTouchPointer && game.isOnPicture(x, y) }
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
@@ -302,6 +311,7 @@ class EmulatorActivity : AppCompatActivity() {
             while (isActive) {
                 delay(250L)
                 followPicture()
+                followMotion()
             }
         }
     }
@@ -311,6 +321,8 @@ class EmulatorActivity : AppCompatActivity() {
         tv.stop()
         pads.releaseAll() // their release would go to another app
         followJob?.cancel()
+        motion.stop()
+        stopMic()
         autoSaveJob?.cancel()
         autoSaveJob = null
         // Before anything waits for the game, which may be waiting for the other phone
@@ -432,6 +444,10 @@ class EmulatorActivity : AppCompatActivity() {
 
     /** Portrait and landscape each remember their own arrangement. */
     private fun applyScreenLayout() {
+        val stacked = if (system == ConsoleSystem.NDS) settings.getDsLayout(isPortrait) == DsLayout.STACKED else settings.getScreenLayout(isPortrait) == ScreenLayout.STACKED
+        // Room for the hinge, if there is a console body to have one
+        val hinge = stacked && touchControlsVisible && (isPortrait || settings.grips)
+        system.fold?.let { NativeEmulator.nativeSetCoreOption(it.gapOption, (if (hinge) it.gap else 0).toString(), true) }
         val layout: Any = if (system == ConsoleSystem.NDS) settings.getDsLayout(isPortrait).also {
             NativeEmulator.nativeSetCoreOption(DsLayout.OPTION, it.optionValue, true)
         } else settings.getScreenLayout(isPortrait).also {
@@ -586,7 +602,8 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     private fun plugInWiiController() {
-        val device = wiiController.device
+        val device = if (motion.turns && settings.getMotion(system)) wiiController.deviceWithMotionPlus else wiiController.device
+        motion.sideways = wiiController == WiiController.SIDEWAYS
         game.withGame({ NativeEmulator.nativeSetControllerDevice(device) })
     }
 
@@ -630,6 +647,12 @@ class EmulatorActivity : AppCompatActivity() {
         menu.chipLayout.visibility = View.VISIBLE
         for (layout in DsLayout.entries) addLayoutChip(layout, layout.label, layout == settings.getDsLayout(isPortrait)) {
             settings.setDsLayout(isPortrait, layout)
+        }
+        ItemTileBinding.inflate(layoutInflater, menu.tileActions, true).root.apply {
+            text = "Online server"
+            setIconResource(R.drawable.ic_wifi)
+            updateLayoutParams { height = menu.btnExit.layoutParams.height }
+            setOnClickListener { showServerDialog() }
         }
         ItemTileBinding.inflate(layoutInflater, menu.tileActions, true).root.apply {
             text = "Close or open lid"
@@ -847,6 +870,17 @@ class EmulatorActivity : AppCompatActivity() {
             if (!it) vibrator?.cancel()
             binding.virtualController.hapticsEnabled = it
         }
+        if (system == ConsoleSystem.NDS) micTile = addOption(R.drawable.ic_mic, "Real microphone", settings.realMic) {
+            settings.realMic = it
+            applyMicMode(live = true)
+        }
+        if (motion.available && (system == ConsoleSystem.N3DS || system == ConsoleSystem.WII && wiiController != WiiController.GAMECUBE)) {
+            addOption(R.drawable.ic_motion, "Motion", settings.getMotion(system)) {
+                settings.setMotion(system, it)
+                allowMotion()
+                if (system == ConsoleSystem.WII) plugInWiiController() else Toast.makeText(this, "Counts from the next start of the game", Toast.LENGTH_SHORT).show()
+            }
+        }
         touchTile = addOption(R.drawable.ic_gamepad, "Touch controls", touchControlsVisible) {
             if (it != touchControlsVisible) showTouchControls(it)
         }
@@ -950,6 +984,7 @@ class EmulatorActivity : AppCompatActivity() {
         setSticks(0f, 0f, 0f, 0f)
         NativeEmulator.nativeSetRewinding(false)
         binding.virtualController.releaseAll()
+        stopMic()
         for (id in NativeEmulator.BTN_B..NativeEmulator.BTN_R3) {
             NativeEmulator.nativeSetButtonState(0, id, false)
         }
@@ -1056,6 +1091,130 @@ class EmulatorActivity : AppCompatActivity() {
             SheetRow(R.drawable.ic_eye, "Hide the touch controls", "For playing with a controller, so the TV shows only the game", on = !touchControlsVisible) { showTouchControls(!it) }
         ), if (name != null) "The game is on $name now." else
             "Turn the phone sideways to fill the TV. Over the air there is a short delay, so quick games are easier with a cable. A TV or monitor on a USB-C cable shows only the game, if your phone can do that.")
+    }
+
+    /* ---- Microphone ---- */
+
+    private var micTile: MaterialButton? = null
+    private var micOn = false
+    private var micPressedAt = 0L
+    private var micWasOn = false
+    private val micThread = Dispatchers.IO.limitedParallelism(1) // on and off in the order they were asked for
+    private val micAllowed get() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private val askForMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { yes ->
+        if (yes) {
+            applyMicMode(live = true)
+            Toast.makeText(this, "Tap MIC to turn it on or off, or hold it while you talk.", Toast.LENGTH_LONG).show()
+        } else if (system == ConsoleSystem.NDS) {
+            // Its button still has a use, so it doesn't ask again each time
+            micTile?.isChecked = false
+            Toast.makeText(this, "Hold MIC to blow. To talk, turn on Real microphone in the menu.", Toast.LENGTH_LONG).show()
+        } else Toast.makeText(this, "To talk, allow the microphone in Android's settings for Emberdeck.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun applyMicMode(live: Boolean) {
+        if (system != ConsoleSystem.NDS) return
+        stopMic()
+        NativeEmulator.nativeSetCoreOption("melonds_mic_input", if (settings.realMic && micAllowed) "microphone" else "blow", live)
+    }
+
+    /** A tap turns the microphone on or off. Holding the button keeps it on for just as long. */
+    private fun pressMic(pressed: Boolean) {
+        if (system == ConsoleSystem.NDS && !settings.realMic) return NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_L3, pressed)
+        if (!pressed) {
+            if (micWasOn || SystemClock.elapsedRealtime() - micPressedAt > MIC_TAP_MS) stopMic()
+            return
+        }
+        micWasOn = micOn
+        micPressedAt = SystemClock.elapsedRealtime()
+        if (!micAllowed) askForMic.launch(Manifest.permission.RECORD_AUDIO) else if (!micOn) startMic()
+    }
+
+    private fun startMic() {
+        showMic(true)
+        lifecycleScope.launch {
+            if (withContext(micThread) { NativeEmulator.nativeSetMicrophone(true) } || !micOn) return@launch
+            stopMic()
+            Toast.makeText(this@EmulatorActivity, "The microphone is busy. Another app may be using it.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopMic() {
+        if (!micOn) return
+        showMic(false)
+        micThread.dispatch(EmptyCoroutineContext, Runnable { NativeEmulator.nativeSetMicrophone(false) })
+    }
+
+    private fun showMic(on: Boolean) {
+        micOn = on
+        binding.virtualController.micOn = on
+        if (system == ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_L3, on)
+    }
+
+    /* ---- Motion ---- */
+
+    private lateinit var motion: MotionInput
+
+    private fun allowMotion() = motion.allow(settings.getMotion(system))
+
+    private fun followMotion() {
+        motion.follow()
+        val swings = system == ConsoleSystem.WII && NativeEmulator.nativeWantsMotion()
+        // Swinging the phone would turn the picture, so that waits for the menu
+        val turn = if (swings && !menuOpen) ActivityInfo.SCREEN_ORIENTATION_LOCKED else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        if (requestedOrientation != turn) requestedOrientation = turn
+        if (swings && settings.firstMotion()) {
+            Toast.makeText(this, "Swing your phone like a Wii Remote, and hold on tight! Open the menu to turn the screen.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /* ---- DS games online ---- */
+
+    private fun showServerDialog() {
+        val now = settings.dsServer
+        val own = DsServer.of(now) == null
+        fun row(label: String, detail: String, chosen: Boolean, action: () -> Unit) =
+            SheetRow(R.drawable.ic_wifi, if (chosen) "$label (in use)" else label, detail) { action() }
+        ActionSheet.show(this, "Online server",
+            DsServer.entries.map { row(it.label, "${it.detail}. ${it.dns}", it.dns == now) { useServer(it.dns) } } +
+                row("Another server", if (own) now else "Enter its DNS address", own) { askForServer() },
+            "Nintendo closed its own servers in 2014. Fans run these, and they can go down at any time. They see your internet address and what the game sends. Friend codes are different on each one. In the game, use its Nintendo WFC menu.")
+    }
+
+    private fun askForServer() {
+        val input = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
+            hint = DsServer.WIILINK.dns
+            if (DsServer.of(settings.dsServer) == null) setText(settings.dsServer)
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("The server's DNS address")
+            .setMessage("Four numbers with dots between them. The server's website has it.")
+            .setView(input)
+            .setPositiveButton("Use it") { _, _ ->
+                val address = DsServer.address(input.text.toString())
+                if (address != null) useServer(address) else Toast.makeText(this, "That isn't a DNS address", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** The core only reads it when a game starts. */
+    private fun useServer(dns: String) {
+        if (dns == settings.dsServer) return
+        settings.dsServer = dns
+        NativeEmulator.nativeSetCoreOption(DsServer.OPTION, dns, false)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Start the game again?")
+            .setMessage("The new server counts from the next start. What you haven't saved inside the game is lost if you start it again now.")
+            .setPositiveButton("Start again") { _, _ ->
+                val again = Intent(intent).putExtra(EXTRA_RESUME, false)
+                finish()
+                startActivity(again)
+            }
+            .setNegativeButton("Later", null)
+            .show()
     }
 
     /* ---- Linking two phones ---- */
@@ -1285,7 +1444,9 @@ class EmulatorActivity : AppCompatActivity() {
                 NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_B, pressed)
             }
             PadMapping.FAST_FORWARD -> if (pressed) binding.btnFastForward.performClick()
+            PadMapping.MIC -> pressMic(pressed)
             PadMapping.LID -> if (pressed && system == ConsoleSystem.NDS) moveLid()
+            NativeEmulator.BTN_L3 -> if (system == ConsoleSystem.NDS) pressMic(pressed) else NativeEmulator.nativeSetButtonState(0, target, pressed)
             NativeEmulator.BTN_R3 -> if (system != ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, target, pressed) else if (pressed) nextDsLayout()
             // A DS has none, and the core would take it as half of what closes the lid
             NativeEmulator.BTN_L2 -> if (system != ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, target, pressed)
@@ -1334,6 +1495,7 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.visibility = if (on) View.VISIBLE else View.GONE
         placeMenuButton()
         wakeQuickBar()
+        if (system in TWO_SCREENS) applyScreenLayout()
         placePicture()
     }
 
@@ -1421,6 +1583,7 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val MIC_TAP_MS = 350L
         private const val RUMBLE_MS = 700L
         private const val BAR_SHOWN_MS = 3000L
         private val TWO_SCREENS = setOf(ConsoleSystem.NDS, ConsoleSystem.N3DS)

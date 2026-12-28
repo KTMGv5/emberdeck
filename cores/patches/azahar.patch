@@ -257,3 +257,45 @@ index 8a60b5a..dc1578b 100644
          window.Present(frame);
          if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
              Core::PerfStats::game_frames_updated = false;
+diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
+index c3061d2..387f86e 100644
+--- a/src/citra_libretro/core_settings.cpp
++++ b/src/citra_libretro/core_settings.cpp
+@@ -1135,6 +1135,9 @@ static void ParseLayoutOptions(void) {
+         LibRetro::FetchVariable(config::layout::large_screen_proportion, "4.00");
+     Settings::values.large_screen_proportion = std::stof(large_screen_proportion);
+ 
++    // Emberdeck draws a hinge between the screens
++    Settings::values.screen_gap = std::stoi(LibRetro::FetchVariable("citra_screen_gap", "0"));
++
+     ApplyLayoutSettings();
+ }
+ 
+diff --git a/src/citra_libretro/emu_window/libretro_window.cpp b/src/citra_libretro/emu_window/libretro_window.cpp
+index 81bc925..52ec5bb 100644
+--- a/src/citra_libretro/emu_window/libretro_window.cpp
++++ b/src/citra_libretro/emu_window/libretro_window.cpp
+@@ -293,7 +293,8 @@ LayoutGeometry ComputeLayoutGeometry() {
+     case Settings::LayoutOption::Default:
+     default:
+         baseX = Core::kScreenTopWidth;
+-        baseY = Core::kScreenTopHeight + Core::kScreenBottomHeight;
++        baseY = Core::kScreenTopHeight + Core::kScreenBottomHeight +
++                Settings::values.screen_gap.GetValue();
+         baseX *= scaling;
+         baseY *= scaling;
+         break;
+diff --git a/src/audio_core/libretro_input.cpp b/src/audio_core/libretro_input.cpp
+index 77a0aeb..4f923f9 100644
+--- a/src/audio_core/libretro_input.cpp
++++ b/src/audio_core/libretro_input.cpp
+@@ -69,7 +69,8 @@ struct LibRetroInput::Impl {
+         // and on ARM64 without memory barriers in the FIFO, it may never
+         // see the new data. 128 samples is conservative enough to succeed
+         // in one pass.
+-        read_buffer.resize(128);
++        // Emberdeck never blocks, and 128 in a frame would lose most of what is said.
++        read_buffer.resize(1024);
+     }
+ 
+     ~Impl() {

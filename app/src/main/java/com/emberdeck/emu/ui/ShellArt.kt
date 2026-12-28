@@ -27,8 +27,13 @@ object ShellArt {
     private fun lighter(c: Int, t: Float) = ControlArt.mix(c, Color.WHITE, t)
     private fun darker(c: Int, t: Float) = ControlArt.mix(c, Color.BLACK, t)
 
-    /** The pane of glass with the picture's [hole] in it, and what is printed below the picture. */
-    class Screen(val hole: RectF, val glass: RectF, val strip: Float, val name: String)
+    /** A pane of [glass] with a [hole] in it, where the picture shows. */
+    class Pane(val hole: RectF, val glass: RectF)
+
+    /** One pane, or two on a console that folds between them, and what is printed below the picture. */
+    class Screen(val panes: List<Pane>, val strip: Float, val name: String) {
+        val folds get() = panes.size > 1
+    }
 
     /**
      * A whole [w] x [h] device, with a hole where the picture shows. [unit] is the size of the
@@ -43,10 +48,14 @@ object ShellArt {
             material(skin, color, all, unit, upright, deck, screen)
             light(all, upright)
             if (line > 0) {
-                if (upright && (skin == Skin.CONSOLE || skin == Skin.CUSTOM || skin == Skin.GOLD || skin == Skin.CARBON)) seam(deck.top, all, line, edge(skin))
+                if (upright && screen?.folds != true && (skin == Skin.CONSOLE || skin == Skin.CUSTOM || skin == Skin.GOLD || skin == Skin.CARBON)) seam(deck.top, all, line, edge(skin))
                 rounded(all, line, edge(skin))
             }
-            if (screen != null) glass(skin, screen, line, w * 0.028f, edge(skin), upright)
+            if (screen != null && screen.folds) {
+                hinge(screen, all, unit, line, upright)
+                if (upright) lidSpeakers(screen.panes[0].glass, all, unit)
+            }
+            for (pane in screen?.panes.orEmpty()) glass(skin, screen!!, pane, line, w * 0.028f, edge(skin), upright)
         }
         return bmp
     }
@@ -55,6 +64,66 @@ object ShellArt {
     private fun Canvas.seam(y: Float, all: RectF, line: Float, strength: Float) {
         drawRect(all.left, y, all.right, y + line * 1.6f, paint().apply { color = black(0.42f) })
         drawRect(all.left, y + line * 1.6f, all.right, y + line * 2.6f, paint().apply { color = white(strength * 0.5f) })
+    }
+
+    /** Where the lid with the top screen meets the half with the controls. It is made of the body's own material. */
+    private fun Canvas.hinge(screen: Screen, all: RectF, unit: Float, line: Float, upright: Boolean) {
+        val (top, bottom) = screen.panes.map { it.glass }
+        val middle = (top.bottom + bottom.top) / 2
+        val half = (bottom.top - top.bottom) / 2 - line * 3
+        if (half < line) return // no room for it in a very small window
+        // Sideways the controls are beside it, so it's only as wide as the screens
+        val area = if (upright) RectF(all.left, middle - half, all.right, middle + half) else RectF(top.left, middle - half, top.right, middle + half)
+        // Both halves curve down into the fold
+        val slope = half * 1.3f
+        val corner = half * 0.9f
+        if (upright) for (way in listOf(-1f, 1f)) {
+            val edge = middle + way * half
+            val far = edge + way * slope
+            // with rounded corners
+            for ((x, inwards) in listOf(area.left to 1f, area.right to -1f)) drawPath(Path().apply {
+                moveTo(x, edge)
+                lineTo(x, edge + way * corner)
+                quadTo(x, edge, x + inwards * corner, edge)
+                close()
+            }, paint().apply { color = black(0.85f) })
+            drawRect(area.left + corner, minOf(edge, edge + way * line * 1.5f), area.right - corner, maxOf(edge, edge + way * line * 1.5f), paint().apply { color = white(0.30f) })
+            drawRect(area.left, minOf(edge, far), area.right, maxOf(edge, far), paint().apply { shader = LinearGradient(0f, edge, 0f, far, black(0.38f), Color.TRANSPARENT, Shader.TileMode.CLAMP) })
+        }
+        drawRect(area, paint().apply { color = black(0.72f) })
+        // Three barrels: the outer two belong to the lid, the long one to the other half
+        val end = area.width() * 0.17f
+        val slit = line * 1.6f
+        val inset = line * 1.2f
+        for ((from, to) in listOf(area.left to area.left + end, area.left + end + slit to area.right - end - slit, area.right - end to area.right)) {
+            val barrel = RectF(from, area.top + inset, to, area.bottom - inset)
+            val round = if (upright) line * 2 else line * 3
+            drawRoundRect(barrel, round, round, paint().apply {
+                shader = LinearGradient(0f, barrel.top, 0f, barrel.bottom, intArrayOf(white(0.16f), white(0.52f), white(0.24f), black(0.10f), black(0.45f)), floatArrayOf(0f, 0.22f, 0.45f, 0.72f, 1f), Shader.TileMode.CLAMP)
+            })
+        }
+        // The microphone, and the lights at the end
+        drawCircle(area.centerX(), middle, line * 1.5f, paint().apply { color = black(0.7f) })
+        if (upright) for ((i, led) in listOf(Color.rgb(96, 226, 120), Color.rgb(255, 168, 62)).withIndex()) {
+            val x = area.right - end * (0.62f - i * 0.26f)
+            drawCircle(x, middle, half * 0.62f, paint().apply { shader = RadialGradient(x, middle, half * 0.62f, led.alpha(0.5f), Color.TRANSPARENT, Shader.TileMode.CLAMP) })
+            drawRoundRect(RectF(x - line * 3, middle - line * 1.4f, x + line * 3, middle + line * 1.4f), line * 1.4f, line * 1.4f, paint().apply { color = led })
+        }
+    }
+
+    /** Small holes on both sides of the top screen, if there is room. */
+    private fun Canvas.lidSpeakers(glass: RectF, all: RectF, unit: Float) {
+        val step = unit * 0.20f
+        if (glass.left - all.left < step * 3.4f) return
+        for (x in listOf((all.left + glass.left) / 2, (glass.right + all.right) / 2)) for (row in -2..2) {
+            val across = if (row % 2 == 0) listOf(-0.5f, 0.5f) else listOf(-1f, 0f, 1f)
+            for (i in across) {
+                val cx = x + i * step
+                val cy = glass.centerY() + row * step * 0.87f
+                drawCircle(cx, cy + unit * 0.012f, unit * 0.056f, paint().apply { color = white(0.28f) })
+                drawCircle(cx, cy, unit * 0.05f, paint().apply { color = black(0.72f) })
+            }
+        }
     }
 
     /** The body curves away at the edges of the phone. */
@@ -68,8 +137,8 @@ object ShellArt {
         drawRect(0f, 0f, all.right, d, paint().apply { shader = LinearGradient(0f, 0f, 0f, d, white(strength * 0.6f), Color.TRANSPARENT, Shader.TileMode.CLAMP) })
     }
 
-    private fun Canvas.glass(skin: Skin, screen: Screen, line: Float, corner: Float, strength: Float, upright: Boolean) {
-        val g = screen.glass
+    private fun Canvas.glass(skin: Skin, screen: Screen, pane: Pane, line: Float, corner: Float, strength: Float, upright: Boolean) {
+        val g = pane.glass
         // One corner rounder than the others, like on the first handhelds
         val big = if (upright && screen.strip > 0) corner * 2.2f else corner
         fun shape(out: Float) = Path().apply {
@@ -92,7 +161,7 @@ object ShellArt {
             shader = LinearGradient(g.left, g.top, g.right, g.top + g.width() * 0.7f, intArrayOf(white(0.13f), white(0.02f), white(0.07f), Color.TRANSPARENT), floatArrayOf(0f, 0.35f, 0.37f, 1f), Shader.TileMode.CLAMP)
         })
         restore()
-        val hole = screen.hole
+        val hole = pane.hole
         if (screen.strip > 0) {
             val size = screen.strip * 0.52f
             val y = (hole.bottom + g.bottom) / 2 + size * 0.36f
@@ -147,7 +216,7 @@ object ShellArt {
             Skin.CLEAR -> insides(color, all, unit, upright, deck)
             Skin.GOLD -> gold(color, all, all, unit)
             Skin.CARBON -> weave(all, unit)
-            Skin.NEON -> grid(all, unit, if (screen == null && upright) all.top - unit * 0.6f else screen?.hole?.centerY() ?: all.centerY())
+            Skin.NEON -> grid(all, unit, if (screen == null && upright) all.top - unit * 0.6f else screen?.panes?.let { (it.first().hole.top + it.last().hole.bottom) / 2 } ?: all.centerY())
             Skin.GALAXY -> stars(all, unit)
             Skin.WALNUT -> wood(color, all, unit)
             Skin.ARCADE -> arcade(all, unit, screen)
@@ -179,7 +248,10 @@ object ShellArt {
             val s = unit * (0.02f + rnd.nextFloat() * 0.04f)
             drawRect(x - s, y - s, x + s, y + s, spark)
         }
-        val g = screen?.glass ?: return
+        for (pane in screen?.panes.orEmpty()) bulbs(pane.glass, unit)
+    }
+
+    private fun Canvas.bulbs(g: RectF, unit: Float) {
         val out = unit * 0.13f
         val ring = RectF(g).apply { inset(-out, -out) }
         val path = android.graphics.PathMeasure(Path().apply { addRoundRect(ring, out * 2, out * 2, Path.Direction.CW) }, false)
@@ -221,20 +293,8 @@ object ShellArt {
             }
             y += tall
         }
-        val g = screen?.glass ?: return
-        val band = unit * 0.17f
-        val ring = RectF(g).apply { inset(-band, -band) }
-        save()
-        clipRect(ring)
-        drawColor(Color.rgb(246, 186, 36))
-        val stripe = paint().apply { this.color = Color.rgb(26, 25, 24); strokeWidth = band * 0.95f }
-        var s = ring.left - ring.height()
-        while (s < ring.right) {
-            drawLine(s, ring.bottom, s + ring.height(), ring.top, stripe)
-            s += band * 2.7f
-        }
-        restore()
-        drawRect(ring, seam)
+        if (screen == null) return
+        for (pane in screen.panes) stripes(pane.glass, unit, seam)
         if (!upright || deck.top + unit > all.bottom) return
         for ((i, needle) in listOf(-0.7f, 0.5f).withIndex()) {
             val cx = all.centerX() + (i - 0.5f) * unit * 1.15f
@@ -254,6 +314,22 @@ object ShellArt {
         }
     }
 
+    private fun Canvas.stripes(g: RectF, unit: Float, seam: Paint) {
+        val band = unit * 0.17f
+        val ring = RectF(g).apply { inset(-band, -band) }
+        save()
+        clipRect(ring)
+        drawColor(Color.rgb(246, 186, 36))
+        val stripe = paint().apply { this.color = Color.rgb(26, 25, 24); strokeWidth = band * 0.95f }
+        var s = ring.left - ring.height()
+        while (s < ring.right) {
+            drawLine(s, ring.bottom, s + ring.height(), ring.top, stripe)
+            s += band * 2.7f
+        }
+        restore()
+        drawRect(ring, seam)
+    }
+
     /** The console as its designer drew it. */
     private fun Canvas.blueprint(color: Int, all: RectF, unit: Float, deck: RectF, screen: Screen?) {
         drawRect(all, paint().apply { shader = RadialGradient(all.centerX(), all.centerY(), max(all.width(), all.height()) * 0.7f, lighter(color, 0.10f), darker(color, 0.22f), Shader.TileMode.CLAMP) })
@@ -262,11 +338,11 @@ object ShellArt {
         val step = unit * 0.25f
         for (i in 0..(all.width() / step).toInt()) drawLine(i * step, all.top, i * step, all.bottom, if (i % 4 == 0) bold else fine)
         for (i in 0..(all.height() / step).toInt()) drawLine(all.left, i * step, all.right, i * step, if (i % 4 == 0) bold else fine)
-        val g = screen?.glass ?: return
+        val g = screen?.panes?.last()?.glass ?: return
         val pen = paint().apply { this.color = white(0.75f); strokeWidth = max(1f, unit * 0.02f); style = Paint.Style.STROKE }
         val text = paint().apply { this.color = white(0.8f); textSize = unit * 0.19f; typeface = android.graphics.Typeface.MONOSPACE; textAlign = Paint.Align.CENTER }
         val out = unit * 0.10f
-        drawRect(RectF(g).apply { inset(-out, -out) }, pen)
+        for (pane in screen.panes) drawRect(RectF(pane.glass).apply { inset(-out, -out) }, pen)
         // Construction lines through the middle, and sizes with arrows at both ends
         val dashed = Paint(pen).apply { this.color = white(0.35f); pathEffect = android.graphics.DashPathEffect(floatArrayOf(unit * 0.3f, unit * 0.08f, unit * 0.05f, unit * 0.08f), 0f) }
         drawLine(all.centerX(), all.top, all.centerX(), all.bottom, dashed)
@@ -278,7 +354,7 @@ object ShellArt {
                 drawLine(x, y, x + way * unit * 0.14f, y - unit * 0.06f, pen)
                 drawLine(x, y, x + way * unit * 0.14f, y + unit * 0.06f, pen)
             }
-            val size = "${screen.hole.width().toInt()} × ${screen.hole.height().toInt()} px"
+            val size = "${screen.panes.last().hole.width().toInt()} × ${screen.panes.last().hole.height().toInt()} px"
             val half = text.measureText(size) / 2 + unit * 0.08f
             drawRect(g.centerX() - half, y - unit * 0.15f, g.centerX() + half, y + unit * 0.15f, paint().apply { this.color = color })
             drawText(size, g.centerX(), y + unit * 0.065f, text)

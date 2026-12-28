@@ -31,6 +31,12 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- For DS and 3DS games that listen. Asked for when the player presses MIC. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
     <!-- Haptic feedback -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

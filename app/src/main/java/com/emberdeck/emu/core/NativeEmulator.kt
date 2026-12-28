@@ -109,6 +109,14 @@ object NativeEmulator {
     external fun nativeSetCoreOption(key: String, value: String, live: Boolean)
     /** GL thread only, once a game is loaded. */
     external fun nativeSetControllerDevice(device: Int)
+
+    /** Which sensors a game gets if it asks for them. */
+    external fun nativeAllowMotion(accelerometer: Boolean, gyroscope: Boolean)
+    external fun nativeWantsMotion(): Boolean
+    /** [sensor]: 0 for acceleration in g, 1 for turning in radians a second. See Motion for the axes. */
+    external fun nativeSetMotion(sensor: Int, x: Float, y: Float, z: Float)
+    /** Nothing is recorded while it's off. False if it can't be turned on. Not on the main thread. */
+    external fun nativeSetMicrophone(on: Boolean): Boolean
     external fun nativeSetButtonState(port: Int, id: Int, pressed: Boolean)
     /** GL thread only, with another surface current: draws the frame on it, with nothing else around. */
     external fun nativeRenderAlone(width: Int, height: Int)

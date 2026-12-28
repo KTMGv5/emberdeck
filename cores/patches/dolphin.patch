@@ -1,5 +1,5 @@
 diff --git a/Source/Core/DolphinLibretro/Boot.cpp b/Source/Core/DolphinLibretro/Boot.cpp
-index 5eedd57..1cbae42 100644
+index 5eedd57..435eb60 100644
 --- a/Source/Core/DolphinLibretro/Boot.cpp
 +++ b/Source/Core/DolphinLibretro/Boot.cpp
 @@ -25,6 +25,7 @@
@@ -10,7 +10,23 @@ index 5eedd57..1cbae42 100644
  #include "DolphinLibretro/Audio.h"
  #include "DolphinLibretro/Input.h"
  #include "DolphinLibretro/Log.h"
-@@ -303,6 +304,25 @@ bool retro_load_game(const struct retro_game_info* game)
+@@ -208,6 +209,15 @@ static void SetRegionFreeFallback(const BootParameters& boot_params)
+ 
+ } // namespace Libretro
+ 
++// The frontend only unloads games that started, and closing the core crashes if these stay open
++static void CloseRefusedGame()
++{
++  Libretro::Input::Shutdown();
++  Libretro::Log::Shutdown();
++  UICommon::ShutdownControllers();
++  UICommon::Shutdown();
++}
++
+ bool retro_load_game(const struct retro_game_info* game)
+ {
+   Libretro::ResetDiskControlState();
+@@ -303,6 +313,25 @@ bool retro_load_game(const struct retro_game_info* game)
  #endif
  
    UICommon::SetUserDirectory(user_dir);
@@ -36,3 +52,19 @@ index 5eedd57..1cbae42 100644
    UICommon::CreateDirectories();
    UICommon::Init();
    Libretro::Log::Init();
+@@ -768,6 +797,7 @@ bool retro_load_game(const struct retro_game_info* game)
+     if (normalized_game_paths.empty())
+     {
+       ERROR_LOG_FMT(BOOT, "Could not boot {}. M3U contains no paths", game->path);
++      CloseRefusedGame();
+       return false;
+     }
+   }
+@@ -823,6 +853,7 @@ bool retro_load_game(const struct retro_game_info* game)
+   if (!BootManager::BootCore(Core::System::GetInstance(), std::move(boot_params), wsi))
+   {
+     ERROR_LOG_FMT(BOOT, "Could not boot {}", game->path);
++    CloseRefusedGame();
+     return false;
+   }
+ 

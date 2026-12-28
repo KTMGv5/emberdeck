@@ -4,6 +4,7 @@ import android.content.Context
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.DsLayout
+import com.emberdeck.emu.model.DsServer
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.TouchLayout
@@ -35,6 +36,23 @@ class EmuSettings(context: Context) {
     var skinColors: Pair<Int, Int>
         get() = prefs.getInt("skin_body", Skin.MINE.first) to prefs.getInt("skin_buttons", Skin.MINE.second)
         set(v) = prefs.edit().putInt("skin_body", v.first).putInt("skin_buttons", v.second).apply()
+
+    /** Whether the MIC button records with the phone's microphone. Without it, the button blows into the DS's. */
+    var realMic: Boolean
+        get() = prefs.getBoolean("real_mic", true)
+        set(v) = prefs.edit().putBoolean("real_mic", v).apply()
+
+    /** The address of the server that DS games go online with. */
+    var dsServer: String
+        get() = prefs.getString("ds_server", null) ?: DsServer.WIILINK.dns
+        set(v) = prefs.edit().putString("ds_server", v).apply()
+
+    fun getMotion(system: ConsoleSystem): Boolean = prefs.getBoolean("motion_${system.id}", true)
+
+    fun setMotion(system: ConsoleSystem, on: Boolean) = prefs.edit().putBoolean("motion_${system.id}", on).apply()
+
+    /** True the first time only. */
+    fun firstMotion(): Boolean = !prefs.getBoolean("motion_told", false).also { prefs.edit().putBoolean("motion_told", true).apply() }
 
     /** The console body on both sides of the picture when sideways. */
     var grips: Boolean

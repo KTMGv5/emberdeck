@@ -3,6 +3,7 @@
 #include <string>
 #include <android/log.h>
 #include "libretro_host.h"
+#include "microphone.h"
 #include "netpacket_bridge.h"
 #include "achievements.h"
 
@@ -238,6 +239,28 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetCoreOption(
 JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeSetControllerDevice(JNIEnv * /*env*/, jobject /*thiz*/, jint device) {
     gHost.setControllerDevice(static_cast<unsigned>(device));
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeAllowMotion(JNIEnv *, jobject, jboolean accelerometer, jboolean gyroscope) {
+    gHost.allowMotion(accelerometer, gyroscope);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeWantsMotion(JNIEnv *, jobject) {
+    return gHost.wantsMotion();
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetMotion(JNIEnv *, jobject, jint sensor, jfloat x, jfloat y, jfloat z) {
+    gHost.setMotion(sensor, x, y, z);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetMicrophone(JNIEnv *, jobject, jboolean on) {
+    if (on) return gMicrophone.open();
+    gMicrophone.close();
+    return true;
 }
 
 JNIEXPORT void JNICALL

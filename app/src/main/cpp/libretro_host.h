@@ -80,6 +80,15 @@ public:
         return renderer_->captureFrame(argb, w, h);
     }
 
+    /** Which sensors a core gets when it asks. Dolphin asks again with each new controller. */
+    void allowMotion(bool accelerometer, bool gyroscope) { motionAllowed_ = (accelerometer ? 1 : 0) | (gyroscope ? 2 : 0); }
+    bool wantsMotion() const { return gameLoaded_.load() && motionWanted_ != 0; }
+    void setMotion(int sensor, float x, float y, float z) {
+        if (sensor < 0 || sensor > 1) return;
+        const float v[3] = {x, y, z};
+        for (int i = 0; i < 3; ++i) motion_[sensor * 3 + i].store(v[i], std::memory_order_relaxed);
+    }
+
     bool saveState(const std::string &path);
     bool loadState(const std::string &path);
     bool saveSRAM(const std::string &path);
@@ -109,6 +118,8 @@ public:
     static size_t cbAudioSampleBatch(const int16_t *data, size_t frames);
     static void cbInputPoll();
     static bool cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength);
+    static bool cbSetSensor(unsigned port, enum retro_sensor_action action, unsigned rate);
+    static float cbSensorInput(unsigned port, unsigned id);
     static int16_t cbInputState(unsigned port, unsigned device, unsigned index, unsigned id);
     static void cbLog(enum retro_log_level level, const char *fmt, ...);
 
@@ -212,6 +223,11 @@ private:
     std::atomic<int16_t> pointerX_{0};
     std::atomic<int16_t> pointerY_{0};
     std::atomic<bool> pointerPressed_{false};
+
+    // The accelerometer's x, y and z in g, then the gyroscope's in radians a second
+    std::atomic<float> motion_[6]{};
+    std::atomic<int> motionAllowed_{0}; // 1 for the accelerometer, 2 for the gyroscope
+    std::atomic<int> motionWanted_{0};
 };
 
 extern LibretroHost gHost;

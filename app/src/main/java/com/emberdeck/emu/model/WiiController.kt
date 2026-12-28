@@ -12,6 +12,14 @@ enum class WiiController(val id: String, val label: String, val device: Int) {
     UPRIGHT("upright", "Remote upright", 1),
     GAMECUBE("gamecube", "GameCube pad", 1);
 
+    /** The same with MotionPlus in it, which some games need to feel the remote turn. */
+    val deviceWithMotionPlus get() = when (this) {
+        SIDEWAYS -> (8 shl 8) or 1
+        NUNCHUK -> (9 shl 8) or 1
+        UPRIGHT -> (7 shl 8) or 1
+        GAMECUBE -> device
+    }
+
     companion object {
         val forWii = listOf(SIDEWAYS, NUNCHUK, UPRIGHT)
 

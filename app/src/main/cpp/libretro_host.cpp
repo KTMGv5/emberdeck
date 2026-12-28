@@ -1,4 +1,5 @@
 #include "libretro_host.h"
+#include "microphone.h"
 #include "achievements.h"
 #include "gl_renderer.h"
 #include "netpacket_bridge.h"
@@ -44,7 +45,7 @@ void LibretroHost::setupDefaultOptions() {
     coreOptions_["melonds_opengl_better_polygons"] = "disabled"; // warps floor textures in some games
     coreOptions_["melonds_touch_mode"] = "touch";
     coreOptions_["melonds_show_cursor"] = "disabled";
-    coreOptions_["melonds_mic_input"] = "blow"; // while its button is held; we have no real microphone for it
+    coreOptions_["melonds_mic_input"] = "blow"; // while its button is held, unless the player lets us use the real microphone
     coreOptions_["melonds_number_of_screen_layouts"] = "1"; // the app has its own choice
     coreOptions_["melonds_homebrew_sync_sdcard_to_host"] = "enabled"; // as files, so that they can be backed up
     // Dolphin (Wii / GameCube)
@@ -69,6 +70,7 @@ void LibretroHost::setupDefaultOptions() {
     // Azahar and Citra (3DS)
     coreOptions_["citra_graphics_api"] = renderer_->preferredContext() == RETRO_HW_CONTEXT_VULKAN ? "Vulkan" : "OpenGL";
     coreOptions_["citra_touch_touchscreen"] = "enabled";
+    coreOptions_["citra_input_type"] = "frontend"; // the phone's microphone
     coreOptions_["citra_large_screen_proportion"] = "2.50";
     for (const auto &[key, value] : optionOverrides_) coreOptions_[key] = value;
 }
@@ -131,6 +133,7 @@ bool LibretroHost::loadCoreAndGame(
     lastError_.clear();
     lastMessage_.clear();
     ended_.store(false);
+    motionWanted_ = 0;
 
     setupDefaultOptions();
     // Aim that puts the Wii pointer under the finger, measured in Super Mario Galaxy. Discs run in
@@ -714,6 +717,22 @@ void LibretroHost::cbLog(enum retro_log_level level, const char *fmt, ...) {
     va_end(ap);
 }
 
+bool LibretroHost::cbSetSensor(unsigned port, enum retro_sensor_action action, unsigned) {
+    // Higher numbers are for a Nunchuk's own sensor
+    const int sensor = action == RETRO_SENSOR_ACCELEROMETER_ENABLE || action == RETRO_SENSOR_ACCELEROMETER_DISABLE ? 1
+        : action == RETRO_SENSOR_GYROSCOPE_ENABLE || action == RETRO_SENSOR_GYROSCOPE_DISABLE ? 2 : 0;
+    if (port != 0 || !sensor) return false;
+    const bool enable = action == RETRO_SENSOR_ACCELEROMETER_ENABLE || action == RETRO_SENSOR_GYROSCOPE_ENABLE;
+    const bool on = enable && (gHost.motionAllowed_ & sensor);
+    if (on) gHost.motionWanted_ |= sensor;
+    else gHost.motionWanted_ &= ~sensor;
+    return on || !enable;
+}
+
+float LibretroHost::cbSensorInput(unsigned port, unsigned id) {
+    return port == 0 && id <= RETRO_SENSOR_GYROSCOPE_Z ? gHost.motion_[id].load(std::memory_order_relaxed) : 0.0f;
+}
+
 bool LibretroHost::cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
     if (port != 0 || effect > RETRO_RUMBLE_WEAK) return false;
     int send = -1;
@@ -740,6 +759,8 @@ void LibretroHost::declareOption(const std::string &key, const std::string &defa
     auto it = coreOptions_.find(key);
     if (it == coreOptions_.end()) {
         coreOptions_[key] = defaultValue;
+    } else if (key == "melonds_firmware_wfc_dns") {
+        // The core takes any address, not just those on its list
     } else if (!values.empty() && std::find(values.begin(), values.end(), it->second) == values.end()) {
         // Some cores spell a scale "3x" or "1x (Native)" where others say "3"
         const std::string scale = it->second + "x";
@@ -829,6 +850,18 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             if (!data) return false;
             auto *cb = static_cast<retro_rumble_interface *>(data);
             cb->set_rumble_state = &cbRumble;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_SENSOR_INTERFACE: {
+            if (!data) return false;
+            auto *cb = static_cast<retro_sensor_interface *>(data);
+            cb->set_sensor_state = &cbSetSensor;
+            cb->get_sensor_input = &cbSensorInput;
+            return true;
+        }
+        case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE: {
+            auto *cb = static_cast<retro_microphone_interface *>(data);
+            if (cb) Microphone::fill(*cb);
             return true;
         }
         case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: {

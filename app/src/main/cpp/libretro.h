@@ -179,6 +179,42 @@ struct retro_rumble_interface {
     retro_set_rumble_state_t set_rumble_state;
 };
 
+/* Motion sensors */
+enum retro_sensor_action {
+    RETRO_SENSOR_ACCELEROMETER_ENABLE = 0,
+    RETRO_SENSOR_ACCELEROMETER_DISABLE,
+    RETRO_SENSOR_GYROSCOPE_ENABLE,
+    RETRO_SENSOR_GYROSCOPE_DISABLE,
+    RETRO_SENSOR_ILLUMINANCE_ENABLE,
+    RETRO_SENSOR_ILLUMINANCE_DISABLE,
+    RETRO_SENSOR_DUMMY = 0x7fffffff
+};
+/* 0 to 2 are the accelerometer's x, y and z, 3 to 5 the gyroscope's */
+#define RETRO_SENSOR_GYROSCOPE_Z 5
+
+typedef bool (*retro_set_sensor_state_t)(unsigned port, enum retro_sensor_action action, unsigned rate);
+typedef float (*retro_sensor_get_input_t)(unsigned port, unsigned id);
+
+struct retro_sensor_interface {
+    retro_set_sensor_state_t set_sensor_state;
+    retro_sensor_get_input_t get_sensor_input;
+};
+
+/* Microphone */
+#define RETRO_MICROPHONE_INTERFACE_VERSION 1
+typedef struct retro_microphone retro_microphone_t;
+typedef struct retro_microphone_params { unsigned rate; } retro_microphone_params_t;
+
+struct retro_microphone_interface {
+    unsigned interface_version;
+    retro_microphone_t *(*open_mic)(const retro_microphone_params_t *params);
+    void (*close_mic)(retro_microphone_t *microphone);
+    bool (*get_params)(const retro_microphone_t *microphone, retro_microphone_params_t *params);
+    bool (*set_mic_state)(retro_microphone_t *microphone, bool state);
+    bool (*get_mic_state)(const retro_microphone_t *microphone);
+    int (*read_mic)(retro_microphone_t *microphone, int16_t *samples, size_t num_samples);
+};
+
 /* Netpacket Interface (GBA/NDS local link & netplay) */
 #define RETRO_NETPACKET_RELIABLE   (1 << 0)
 #define RETRO_NETPACKET_UNRELIABLE (1 << 1)
