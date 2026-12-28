@@ -1,26 +1,31 @@
 #include "gl_renderer.h"
-#include <android/log.h>
-#include <cstring>
 #include <algorithm>
+#include <android/log.h>
 
 #define LOG_TAG "Emberdeck-GL"
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
-GLRenderer::CoreScope::CoreScope(const GLRenderer &r) {
-    previous_ = eglGetCurrentContext();
-    if (r.coreContext_ == EGL_NO_CONTEXT || previous_ == EGL_NO_CONTEXT || previous_ == r.coreContext_) return;
-    draw_ = eglGetCurrentSurface(EGL_DRAW);
-    read_ = eglGetCurrentSurface(EGL_READ);
-    if (eglMakeCurrent(r.display_, draw_, read_, r.coreContext_)) {
-        display_ = r.display_;
-    } else {
-        LOGE("Switching to the core's context failed: 0x%x", eglGetError());
+// Cores call back without saying who they are, and only one runs at a time
+static const GLRenderer *gTarget = nullptr;
+
+void GLRenderer::enterCore() {
+    Before before;
+    before.context = eglGetCurrentContext();
+    if (coreContext_ != EGL_NO_CONTEXT && before.context != EGL_NO_CONTEXT && before.context != coreContext_) {
+        before.draw = eglGetCurrentSurface(EGL_DRAW);
+        before.read = eglGetCurrentSurface(EGL_READ);
+        before.switched = eglMakeCurrent(display_, before.draw, before.read, coreContext_);
+        if (!before.switched) LOGE("Switching to the core's context failed: 0x%x", eglGetError());
     }
+    scopes_.push_back(before);
 }
 
-GLRenderer::CoreScope::~CoreScope() {
-    if (display_ != EGL_NO_DISPLAY && !eglMakeCurrent(display_, draw_, read_, previous_)) {
+void GLRenderer::leaveCore() {
+    const Before before = scopes_.back();
+    scopes_.pop_back();
+    if (before.switched && !eglMakeCurrent(display_, before.draw, before.read, before.context)) {
         LOGE("Switching back to the view's context failed: 0x%x", eglGetError());
     }
 }
@@ -184,10 +189,9 @@ void main() {
 static constexpr int kAmbientW = 32;
 static constexpr int kAmbientH = 18;
 
-GLRenderer::GLRenderer() = default;
-
 GLRenderer::~GLRenderer() {
-    destroy();
+    GLRenderer::destroy();
+    if (gTarget == this) gTarget = nullptr;
 }
 
 GLuint GLRenderer::compileShader(GLenum type, const char *src) {
@@ -296,7 +300,7 @@ bool GLRenderer::init() {
 }
 
 void GLRenderer::destroy() {
-    destroyHwFramebuffer();
+    destroyCoreTarget();
     if (swTex_) { glDeleteTextures(1, &swTex_); swTex_ = 0; }
     if (ambientFbo_) { glDeleteFramebuffers(1, &ambientFbo_); ambientFbo_ = 0; }
     if (ambientTex_) { glDeleteTextures(1, &ambientTex_); ambientTex_ = 0; }
@@ -312,29 +316,6 @@ void GLRenderer::destroy() {
     swTexWidth_ = 0;
     swTexHeight_ = 0;
     hasFrame_ = false;
-}
-
-void GLRenderer::resize(int width, int height) {
-    surfaceWidth_ = std::max(1, width);
-    surfaceHeight_ = std::max(1, height);
-}
-
-void GLRenderer::setPixelFormat(retro_pixel_format format) {
-    pixelFormat_ = format;
-}
-
-void GLRenderer::setShaderMode(ShaderMode mode) {
-    shaderMode_ = mode;
-}
-
-void GLRenderer::setPictureScale(int scale) {
-    pictureScale_ = std::clamp(scale, 1, 16);
-}
-
-void GLRenderer::setAspectRatio(float aspect) {
-    if (aspect > 0.1f && aspect < 10.0f) {
-        aspectRatio_ = aspect;
-    }
 }
 
 void GLRenderer::applyFilterParams(GLuint tex) {
@@ -354,62 +335,14 @@ void GLRenderer::ensureSoftwareTexture(unsigned width, unsigned height) {
 }
 
 void GLRenderer::uploadSoftwareFrame(const void *data, unsigned width, unsigned height, size_t pitch) {
+    hwEnabled_ = false;
     if (!data || width == 0 || height == 0 || !swTex_) return;
 
     frameWidth_ = width;
     frameHeight_ = height;
     ensureSoftwareTexture(width, height);
 
-    const size_t outSize = static_cast<size_t>(width) * height * 4;
-    if (convBuf_.size() < outSize) convBuf_.resize(outSize);
-
-    const uint8_t *srcBase = static_cast<const uint8_t *>(data);
-    uint8_t *dst = convBuf_.data();
-
-    if (pixelFormat_ == RETRO_PIXEL_FORMAT_XRGB8888) {
-        for (unsigned y = 0; y < height; ++y) {
-            const uint32_t *row = reinterpret_cast<const uint32_t *>(srcBase + y * pitch);
-            for (unsigned x = 0; x < width; ++x) {
-                uint32_t p = row[x];
-                dst[0] = (p >> 16) & 0xFF;
-                dst[1] = (p >> 8) & 0xFF;
-                dst[2] = p & 0xFF;
-                dst[3] = 0xFF;
-                dst += 4;
-            }
-        }
-    } else if (pixelFormat_ == RETRO_PIXEL_FORMAT_RGB565) {
-        for (unsigned y = 0; y < height; ++y) {
-            const uint16_t *row = reinterpret_cast<const uint16_t *>(srcBase + y * pitch);
-            for (unsigned x = 0; x < width; ++x) {
-                uint16_t p = row[x];
-                uint8_t r = (p >> 11) & 0x1F;
-                uint8_t g = (p >> 5) & 0x3F;
-                uint8_t b = p & 0x1F;
-                dst[0] = (r << 3) | (r >> 2);
-                dst[1] = (g << 2) | (g >> 4);
-                dst[2] = (b << 3) | (b >> 2);
-                dst[3] = 0xFF;
-                dst += 4;
-            }
-        }
-    } else {
-        // RETRO_PIXEL_FORMAT_0RGB1555
-        for (unsigned y = 0; y < height; ++y) {
-            const uint16_t *row = reinterpret_cast<const uint16_t *>(srcBase + y * pitch);
-            for (unsigned x = 0; x < width; ++x) {
-                uint16_t p = row[x];
-                uint8_t r = (p >> 10) & 0x1F;
-                uint8_t g = (p >> 5) & 0x1F;
-                uint8_t b = p & 0x1F;
-                dst[0] = (r << 3) | (r >> 2);
-                dst[1] = (g << 3) | (g >> 2);
-                dst[2] = (b << 3) | (b >> 2);
-                dst[3] = 0xFF;
-                dst += 4;
-            }
-        }
-    }
+    frameToRgba(pixelFormat_, data, width, height, pitch, convBuf_);
 
     glBindTexture(GL_TEXTURE_2D, swTex_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -421,9 +354,41 @@ void GLRenderer::uploadSoftwareFrame(const void *data, unsigned width, unsigned 
     hasFrame_ = true;
 }
 
+uintptr_t GLRenderer::coreFramebuffer() {
+    return gTarget ? gTarget->hwFbo_ : 0;
+}
+
+bool GLRenderer::acceptCore(retro_hw_render_callback &wanted, std::string &error) {
+    if (wanted.context_type != RETRO_HW_CONTEXT_OPENGLES2 && wanted.context_type != RETRO_HW_CONTEXT_OPENGLES3 &&
+        wanted.context_type != RETRO_HW_CONTEXT_OPENGLES_VERSION) {
+        LOGW("Unsupported HW context type %d requested; declining", wanted.context_type);
+        return false;
+    }
+    GLint major = 3, minor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (wanted.version_major * 10 + wanted.version_minor > static_cast<unsigned>(major * 10 + minor)) {
+        // Cores call missing functions regardless and crash
+        LOGW("Core needs OpenGL ES %u.%u, this device has %d.%d", wanted.version_major, wanted.version_minor, major, minor);
+        error = "This core needs OpenGL ES " + std::to_string(wanted.version_major) + "." +
+                std::to_string(wanted.version_minor) + ", which this device does not support";
+        return false;
+    }
+    gTarget = this;
+    wanted.get_current_framebuffer = &GLRenderer::coreFramebuffer;
+    wanted.get_proc_address = [](const char *name) { return reinterpret_cast<retro_proc_address_t>(eglGetProcAddress(name)); };
+    LOGI("Core requested HW OpenGL ES context type=%d (v%u.%u, depth=%d, stencil=%d)",
+         wanted.context_type, wanted.version_major, wanted.version_minor, wanted.depth, wanted.stencil);
+    return true;
+}
+
+bool GLRenderer::setupCoreTarget(unsigned maxWidth, unsigned maxHeight, const retro_hw_render_callback &wanted) {
+    return setupHwFramebuffer(maxWidth, maxHeight, wanted.depth, wanted.stencil, wanted.bottom_left_origin);
+}
+
 bool GLRenderer::setupHwFramebuffer(unsigned width, unsigned height, bool depth, bool stencil, bool bottomLeftOrigin) {
     CoreScope scope(*this); // framebuffers belong to one context, and the core draws into this one
-    destroyHwFramebuffer();
+    destroyCoreTarget();
     hwWidth_ = (width < 64u) ? 1280u : width;
     hwHeight_ = (height < 64u) ? 1056u : height;
     hwBottomLeftOrigin_ = bottomLeftOrigin;
@@ -468,7 +433,7 @@ bool GLRenderer::setupHwFramebuffer(unsigned width, unsigned height, bool depth,
     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, oldUnpack);
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         LOGE("HW FBO incomplete: 0x%x", status);
-        destroyHwFramebuffer();
+        destroyCoreTarget();
         return false;
     }
     hwEnabled_ = true;
@@ -477,7 +442,7 @@ bool GLRenderer::setupHwFramebuffer(unsigned width, unsigned height, bool depth,
     return true;
 }
 
-void GLRenderer::destroyHwFramebuffer() {
+void GLRenderer::destroyCoreTarget() {
     CoreScope scope(*this);
     if (hwDepthRbo_) { glDeleteRenderbuffers(1, &hwDepthRbo_); hwDepthRbo_ = 0; }
     if (hwColorTex_) { glDeleteTextures(1, &hwColorTex_); hwColorTex_ = 0; }
@@ -534,34 +499,8 @@ void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
 
     if (!program_ || !hasFrame_) return;
 
-    // Aspect-ratio letterbox viewport
-    float targetAspect = aspectRatio_ > 0.1f ? aspectRatio_ : (float)frameWidth_ / std::max(1u, frameHeight_);
-    int areaTop = std::max(0, insetTop);
-    int areaH = surfaceHeight_ - areaTop - std::max(0, insetBottom);
-    if (areaH < surfaceHeight_ / 4) { // stale insets, e.g. halfway through a rotation
-        areaTop = 0;
-        areaH = surfaceHeight_;
-    }
-    float surfaceAspect = (float)surfaceWidth_ / std::max(1, areaH);
-    int vpW = surfaceWidth_;
-    int vpH = areaH;
-    int vpX = 0;
-    int vpY = 0; // from the top of the picture area
-
-    if (surfaceAspect > targetAspect) {
-        vpW = static_cast<int>(areaH * targetAspect);
-        vpX = (surfaceWidth_ - vpW) / 2;
-    } else {
-        vpH = static_cast<int>(surfaceWidth_ / targetAspect);
-        vpY = (areaH - vpH) / 2;
-    }
-    vpY += areaTop;
-    if (onPhone) { // where touches on the picture go
-        viewport_[0] = vpX;
-        viewport_[1] = vpY;
-        viewport_[2] = vpW;
-        viewport_[3] = vpH;
-    }
+    const PictureRect at = place(insetTop, insetBottom);
+    if (onPhone) rememberViewport(at);
 
     const bool useHw = (hwEnabled_ && hwColorTex_ != 0);
     GLuint activeTex = useHw ? hwColorTex_ : swTex_;
@@ -576,22 +515,18 @@ void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
 
     const int flipY = (useHw && hwBottomLeftOrigin_) ? 1 : 0;
     glBindVertexArray(vao_);
-    if (ambientEnabled_ && (vpX > 0 || vpY > 0)) {
+    if (ambientEnabled_ && (at.x > 0 || at.y > 0)) {
         renderAmbient(activeTex, flipY, uvScaleX, uvScaleY);
     }
 
-    glViewport(vpX, surfaceHeight_ - vpY - vpH, vpW, vpH);
+    glViewport(at.x, surfaceHeight_ - at.y - at.h, at.w, at.h);
     glUseProgram(program_);
     glBindTexture(GL_TEXTURE_2D, activeTex);
     glUniform1i(uTextureLoc_, 0);
     glUniform2f(uTexSizeLoc_, static_cast<float>(frameWidth_), static_cast<float>(frameHeight_));
-    const float scale = static_cast<float>(pictureScale_.load());
-    const float nativeW = static_cast<float>(frameWidth_) / scale;
-    const float nativeH = static_cast<float>(frameHeight_) / scale;
-    float group = 1.0f;
-    while (static_cast<float>(vpH) * group < nativeH * 2.8f && group < 8.0f) group *= 2.0f;
-    glUniform2f(uNativeLoc_, nativeW, nativeH);
-    glUniform2f(uCellsLoc_, nativeW / group, nativeH / group);
+    const FilterGrid grid = filterGrid(frameWidth_, frameHeight_, pictureScale_, at.h);
+    glUniform2f(uNativeLoc_, grid.nativeW, grid.nativeH);
+    glUniform2f(uCellsLoc_, grid.cellsW, grid.cellsH);
     glUniform1i(uShaderModeLoc_, static_cast<int>(shaderMode_));
     glUniform1i(uFlipYLoc_, flipY);
     glUniform2f(uUvScaleLoc_, uvScaleX, uvScaleY);
@@ -653,14 +588,6 @@ bool GLRenderer::captureFrame(std::vector<uint32_t> &argb, unsigned &width, unsi
     } else if (convBuf_.size() < count * 4) {
         return false;
     }
-    argb.resize(count);
-    for (unsigned y = 0; y < height; ++y) {
-        const unsigned srcY = (useHw && hwBottomLeftOrigin_) ? height - 1 - y : y;
-        const uint8_t *src = rgba + static_cast<size_t>(srcY) * width * 4;
-        for (unsigned x = 0; x < width; ++x, src += 4) {
-            argb[static_cast<size_t>(y) * width + x] =
-                0xFF000000u | (uint32_t(src[0]) << 16) | (uint32_t(src[1]) << 8) | src[2];
-        }
-    }
+    rgbaToArgb(rgba, width, height, useHw && hwBottomLeftOrigin_, argb);
     return true;
 }

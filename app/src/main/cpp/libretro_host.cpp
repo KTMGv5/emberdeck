@@ -1,10 +1,10 @@
 #include "libretro_host.h"
 #include "achievements.h"
+#include "gl_renderer.h"
 #include "netpacket_bridge.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
-#include <EGL/egl.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -20,7 +20,7 @@
 
 LibretroHost gHost;
 
-LibretroHost::LibretroHost() {
+LibretroHost::LibretroHost() : renderer_(std::make_unique<GLRenderer>()) {
     for (int p = 0; p < kMaxPorts; ++p) {
         buttonMasks_[p].store(0);
         for (int idx = 0; idx < 2; ++idx) {
@@ -104,7 +104,7 @@ bool LibretroHost::loadCoreAndGame(
     const std::string &saveDir,
     bool preferHwGl
 ) {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     unload();
 
     corePath_ = corePath;
@@ -203,7 +203,7 @@ bool LibretroHost::loadCoreAndGame(
 
     memset(&avInfo_, 0, sizeof(avInfo_));
     fn_get_system_av_info_(&avInfo_);
-    renderer_.setAspectRatio(avInfo_.geometry.aspect_ratio > 0.1f
+    renderer_->setAspectRatio(avInfo_.geometry.aspect_ratio > 0.1f
         ? avInfo_.geometry.aspect_ratio
         : static_cast<float>(avInfo_.geometry.base_width) /
               std::max(1u, avInfo_.geometry.base_height));
@@ -218,8 +218,8 @@ bool LibretroHost::loadCoreAndGame(
     frameAccumulatorSec_ = 0.0;
     gameLoaded_.store(true);
 
-    if (glInitialized_ && hwRenderRequested_) {
-        ensureHwFboReady();
+    if (rendererReady_ && hwRenderRequested_) {
+        ensureCoreTarget();
         notifyHwContextReset();
     }
 
@@ -227,7 +227,7 @@ bool LibretroHost::loadCoreAndGame(
 }
 
 void LibretroHost::unload() {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     gAchievements.stop();
     gNetpacketBridge.clearCoreInterface();
     audio_.stop();
@@ -240,7 +240,7 @@ void LibretroHost::unload() {
     rewind_.clear();
     rewindTooBig_ = false;
 
-    if (hwContextReady_ && hwCb_.context_destroy && glInitialized_) {
+    if (hwContextReady_ && hwCb_.context_destroy && rendererReady_) {
         hwCb_.context_destroy();
         hwContextReady_ = false;
     }
@@ -252,7 +252,7 @@ void LibretroHost::unload() {
         fn_deinit_();
     }
 
-    renderer_.destroyHwFramebuffer();
+    renderer_->destroyCoreTarget();
 
     if (dlHandle_) {
         dlclose(dlHandle_);
@@ -289,27 +289,27 @@ void LibretroHost::unload() {
 }
 
 bool LibretroHost::initGL() {
-    glInitialized_ = renderer_.init();
-    if (glInitialized_ && gameLoaded_.load() && hwRenderRequested_) {
-        ensureHwFboReady();
+    rendererReady_ = renderer_->init();
+    if (rendererReady_ && gameLoaded_.load() && hwRenderRequested_) {
+        ensureCoreTarget();
         notifyHwContextReset();
     }
-    return glInitialized_;
+    return rendererReady_;
 }
 
 void LibretroHost::resizeGL(int width, int height) {
-    renderer_.resize(width, height);
+    renderer_->resize(width, height);
 }
 
-void LibretroHost::ensureHwFboReady() {
-    if (!hwRenderRequested_ || !glInitialized_) return;
+void LibretroHost::ensureCoreTarget() {
+    if (!hwRenderRequested_ || !rendererReady_) return;
     unsigned w = avInfo_.geometry.max_width > 0 ? avInfo_.geometry.max_width : 1280;
     unsigned h = avInfo_.geometry.max_height > 0 ? avInfo_.geometry.max_height : 1056;
-    renderer_.setupHwFramebuffer(w, h, hwCb_.depth, hwCb_.stencil, hwCb_.bottom_left_origin);
+    renderer_->setupCoreTarget(w, h, hwCb_);
 }
 
 void LibretroHost::notifyHwContextReset() {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (hwRenderRequested_ && hwCb_.context_reset && !hwContextReady_) {
         hwCb_.context_reset();
         hwContextReady_ = true;
@@ -318,7 +318,7 @@ void LibretroHost::notifyHwContextReset() {
 }
 
 bool LibretroHost::canRewind() {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load() || !fn_serialize_size_ || gNetpacketBridge.isSessionActive()) return false;
     // Asking a 3D core for its state size is not free: Dolphin pauses the game and flushes its
     // GPU caches to measure it, many times a second. Their states never fit anyway.
@@ -362,7 +362,7 @@ void LibretroHost::runRewindStep() {
 
 void LibretroHost::runFrame() {
     if (!gameLoaded_.load() || !fn_run_) return;
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     gNetpacketBridge.poll();
 
     const bool wantRewind = rewindRequested_.load() && !gNetpacketBridge.isSessionActive();
@@ -421,26 +421,26 @@ void LibretroHost::runFrame() {
 }
 
 void LibretroHost::renderFrameAlone(int width, int height) {
-    renderer_.renderAlone(width, height);
+    renderer_->renderAlone(width, height);
 }
 
 void LibretroHost::renderFrame() {
-    if (!glInitialized_) return;
-    renderer_.render();
+    if (!rendererReady_) return;
+    renderer_->render();
 }
 
 void LibretroHost::destroyGL() {
     if (hwContextReady_ && hwCb_.context_destroy) {
-        GLRenderer::CoreScope core(renderer_);
+        Renderer::CoreScope core(*renderer_);
         hwCb_.context_destroy();
         hwContextReady_ = false;
     }
-    renderer_.destroy();
-    glInitialized_ = false;
+    renderer_->destroy();
+    rendererReady_ = false;
 }
 
 void LibretroHost::reset() {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load() || !fn_reset_) return;
     fn_reset_();
     gAchievements.consoleReset();
@@ -452,7 +452,7 @@ void LibretroHost::startAchievements(const std::string &user, const std::string 
 }
 
 void LibretroHost::setCheats(const std::vector<std::string> &codes) {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load()) return;
     fn_cheat_reset_();
     for (size_t i = 0; i < codes.size(); ++i) fn_cheat_set_(static_cast<unsigned>(i), true, codes[i].c_str());
@@ -469,7 +469,7 @@ void LibretroHost::setCoreOption(const std::string &key, const std::string &valu
 
 void LibretroHost::setControllerDevice(unsigned device) {
     if (!gameLoaded_.load() || !fn_set_controller_port_device_) return;
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     fn_set_controller_port_device_(0, device);
     for (unsigned port = 1; port < kMaxPorts; ++port) fn_set_controller_port_device_(port, RETRO_DEVICE_NONE);
     LOGI("Controller in port 1: device 0x%x", device);
@@ -496,7 +496,7 @@ void LibretroHost::setPointerState(int16_t x, int16_t y, bool pressed) {
 }
 
 void LibretroHost::setShaderMode(int mode) {
-    renderer_.setShaderMode(static_cast<ShaderMode>(std::clamp(mode, 0, 5)));
+    renderer_->setShaderMode(static_cast<ShaderMode>(std::clamp(mode, 0, 5)));
 }
 
 void LibretroHost::setFastForward(bool enabled) {
@@ -513,7 +513,7 @@ void LibretroHost::setMuted(bool muted) {
 }
 
 bool LibretroHost::saveState(const std::string &path) {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load() || !fn_serialize_size_ || !fn_serialize_) return false;
     size_t sz = fn_serialize_size_();
     if (sz == 0) return false;
@@ -533,7 +533,7 @@ bool LibretroHost::saveState(const std::string &path) {
 }
 
 bool LibretroHost::loadState(const std::string &path) {
-    GLRenderer::CoreScope core(renderer_);
+    Renderer::CoreScope core(*renderer_);
     if (!gameLoaded_.load() || !fn_unserialize_) return false;
     std::ifstream ifs(path, std::ios::binary | std::ios::ate);
     if (!ifs.is_open()) return false;
@@ -646,14 +646,6 @@ void LibretroHost::cbLog(enum retro_log_level level, const char *fmt, ...) {
     va_end(ap);
 }
 
-uintptr_t LibretroHost::cbHwGetCurrentFramebuffer() {
-    return gHost.renderer_.getCurrentFramebuffer();
-}
-
-retro_proc_address_t LibretroHost::cbHwGetProcAddress(const char *sym) {
-    return reinterpret_cast<retro_proc_address_t>(eglGetProcAddress(sym));
-}
-
 bool LibretroHost::cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength) {
     if (port != 0 || effect > RETRO_RUMBLE_WEAK) return false;
     int send = -1;
@@ -739,7 +731,7 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
             if (!data) return false;
             auto fmt = *static_cast<const retro_pixel_format *>(data);
-            gHost.renderer_.setPixelFormat(fmt);
+            gHost.renderer_->setPixelFormat(fmt);
             return fmt == RETRO_PIXEL_FORMAT_0RGB1555 ||
                    fmt == RETRO_PIXEL_FORMAT_XRGB8888 ||
                    fmt == RETRO_PIXEL_FORMAT_RGB565;
@@ -798,43 +790,24 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
         }
         case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: {
             if (!gHost.preferHwGl_ || !data) return false;
-            *static_cast<unsigned *>(data) = RETRO_HW_CONTEXT_OPENGLES3;
+            *static_cast<unsigned *>(data) = gHost.renderer_->preferredContext();
             return true;
         }
         case RETRO_ENVIRONMENT_SET_HW_RENDER: {
             if (!gHost.preferHwGl_) return false;
             auto *hw = static_cast<retro_hw_render_callback *>(data);
             if (!hw) return false;
-            if (hw->context_type == RETRO_HW_CONTEXT_OPENGLES2 ||
-                hw->context_type == RETRO_HW_CONTEXT_OPENGLES3 ||
-                hw->context_type == RETRO_HW_CONTEXT_OPENGLES_VERSION) {
-                GLint major = 3, minor = 0;
-                glGetIntegerv(GL_MAJOR_VERSION, &major);
-                glGetIntegerv(GL_MINOR_VERSION, &minor);
-                if (hw->version_major * 10 + hw->version_minor > static_cast<unsigned>(major * 10 + minor)) {
-                    // Cores call missing functions regardless and crash
-                    LOGW("Core needs OpenGL ES %u.%u, this device has %d.%d", hw->version_major, hw->version_minor, major, minor);
-                    gHost.lastError_ = "This core needs OpenGL ES " + std::to_string(hw->version_major) + "." +
-                                       std::to_string(hw->version_minor) + ", which this device does not support";
-                    return false;
-                }
-                hw->get_current_framebuffer = &LibretroHost::cbHwGetCurrentFramebuffer;
-                hw->get_proc_address = &LibretroHost::cbHwGetProcAddress;
-                gHost.hwCb_ = *hw;
-                gHost.hwRenderRequested_ = true;
-                LOGI("Core requested HW OpenGL ES context type=%d (v%u.%u, depth=%d, stencil=%d)",
-                     hw->context_type, hw->version_major, hw->version_minor, hw->depth, hw->stencil);
-                return true;
-            }
-            LOGW("Unsupported HW context type %d requested; declining", hw->context_type);
-            return false;
+            if (!gHost.renderer_->acceptCore(*hw, gHost.lastError_)) return false;
+            gHost.hwCb_ = *hw;
+            gHost.hwRenderRequested_ = true;
+            return true;
         }
         case RETRO_ENVIRONMENT_SET_GEOMETRY: {
             auto *geo = static_cast<const retro_game_geometry *>(data);
             if (geo && geo->aspect_ratio > 0.1f) {
-                gHost.renderer_.setAspectRatio(geo->aspect_ratio);
+                gHost.renderer_->setAspectRatio(geo->aspect_ratio);
             } else if (geo && geo->base_width > 0 && geo->base_height > 0) {
-                gHost.renderer_.setAspectRatio(
+                gHost.renderer_->setAspectRatio(
                     static_cast<float>(geo->base_width) / static_cast<float>(geo->base_height));
             }
             return true;
@@ -844,11 +817,11 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             if (info) {
                 gHost.avInfo_ = *info;
                 if (info->geometry.aspect_ratio > 0.1f) {
-                    gHost.renderer_.setAspectRatio(info->geometry.aspect_ratio);
+                    gHost.renderer_->setAspectRatio(info->geometry.aspect_ratio);
                 }
                 gHost.audio_.start(info->timing.sample_rate);
-                if (gHost.hwRenderRequested_ && gHost.glInitialized_) {
-                    gHost.ensureHwFboReady();
+                if (gHost.hwRenderRequested_ && gHost.rendererReady_) {
+                    gHost.ensureCoreTarget();
                 }
             }
             return true;
@@ -939,10 +912,9 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
 void LibretroHost::cbVideoRefresh(const void *data, unsigned width, unsigned height, size_t pitch) {
     if (!data) return; // duplicate frame
     if (data == RETRO_HW_FRAME_BUFFER_VALID) {
-        gHost.renderer_.markHwFrameReady(width, height);
+        gHost.renderer_->markHwFrameReady(width, height);
     } else {
-        gHost.renderer_.setHwEnabled(false);
-        gHost.renderer_.uploadSoftwareFrame(data, width, height, pitch);
+        gHost.renderer_->uploadSoftwareFrame(data, width, height, pitch);
     }
 }
 

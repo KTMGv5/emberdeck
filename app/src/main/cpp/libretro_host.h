@@ -3,12 +3,13 @@
 
 #include "bench.h"
 #include "libretro.h"
-#include "gl_renderer.h"
+#include "renderer.h"
 #include "audio_engine.h"
 #include "rewind_buffer.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -52,18 +53,18 @@ public:
     void setAnalogState(int port, int index, int axisId, int16_t value);
     void setPointerState(int16_t x, int16_t y, bool pressed);
     void setShaderMode(int mode);
-    void setPictureScale(int scale) { renderer_.setPictureScale(scale); }
+    void setPictureScale(int scale) { renderer_->setPictureScale(scale); }
     void setFastForward(bool enabled);
     void setMuted(bool muted);
-    void setAmbient(bool enabled) { renderer_.setAmbientEnabled(enabled); }
-    void setPictureInsets(int top, int bottom) { renderer_.setPictureInsets(top, bottom); }
-    void getViewport(int out[4]) const { renderer_.getViewport(out); }
+    void setAmbient(bool enabled) { renderer_->setAmbientEnabled(enabled); }
+    void setPictureInsets(int top, int bottom) { renderer_->setPictureInsets(top, bottom); }
+    void getViewport(int out[4]) const { renderer_->getViewport(out); }
     void setRewinding(bool enabled);
     bool canRewind();
     /** Gets 0 to 255 when the strength changes, and again now and then while it stays above 0. */
     void setRumbleCallback(void (*callback)(int)) { rumbleCallback_ = callback; }
     bool captureFrame(std::vector<uint32_t> &argb, unsigned &w, unsigned &h) {
-        return renderer_.captureFrame(argb, w, h);
+        return renderer_->captureFrame(argb, w, h);
     }
 
     bool saveState(const std::string &path);
@@ -93,8 +94,6 @@ public:
     static void cbInputPoll();
     static bool cbRumble(unsigned port, enum retro_rumble_effect effect, uint16_t strength);
     static int16_t cbInputState(unsigned port, unsigned device, unsigned index, unsigned id);
-    static uintptr_t cbHwGetCurrentFramebuffer();
-    static retro_proc_address_t cbHwGetProcAddress(const char *sym);
     static void cbLog(enum retro_log_level level, const char *fmt, ...);
 
 private:
@@ -102,7 +101,7 @@ private:
     void runCoreFrame();
     void runRewindStep();
     void setupDefaultOptions();
-    void ensureHwFboReady();
+    void ensureCoreTarget();
     void notifyHwContextReset();
 
     void *dlHandle_ = nullptr;
@@ -136,7 +135,7 @@ private:
     void (*fn_link_partner_game_)(const void *, size_t) = nullptr;
     std::vector<uint8_t> linkPartner_;
 
-    GLRenderer renderer_;
+    std::unique_ptr<Renderer> renderer_;
     AudioEngine audio_;
 
     std::string systemDir_;
@@ -151,7 +150,7 @@ private:
     bool hwRenderRequested_ = false;
     bool hwContextReady_ = false;
     bool preferHwGl_ = true;
-    bool glInitialized_ = false;
+    bool rendererReady_ = false;
 
     std::atomic<bool> coreLoaded_{false};
     std::atomic<bool> gameLoaded_{false};
