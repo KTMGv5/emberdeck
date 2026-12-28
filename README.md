@@ -42,7 +42,7 @@ Emberdeck comes without the decryption keys of any console, and doesn't help you
 
 Get the beta from the [releases page](https://github.com/KTMGv5/emberdeck/releases). Open the APK on your phone and allow your browser to install apps when Android asks. New versions have to be downloaded by hand.
 
-It is the GitHub version below, so it fits next to a full version you build yourself.
+It is the GitHub version below, so it fits next to the Google Play version and a full version you build yourself.
 
 ## Building
 
