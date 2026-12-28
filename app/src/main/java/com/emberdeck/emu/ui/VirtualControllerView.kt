@@ -328,7 +328,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 theme = Palette(rgb(0x5C6066), rgb(0x3A3D42), rgb(0x44474D), rgb(0xE9EBEE), rgb(0xC9CDD3), rgb(0xB9BCC2))
                 face(NativeEmulator.BTN_B, "A", rgb(0x2458B8), rgb(0xE4EEFF), -0.35f, 1.75f, 1.05f)
                 face(NativeEmulator.BTN_Y, "B", rgb(0x2C8A45), rgb(0xE2FFE9), -1.75f, 0.15f, 0.95f)
-                fourSmall(rgb(0xE8B824), rgb(0x5E4600), NativeEmulator.BTN_L, NativeEmulator.BTN_A, NativeEmulator.BTN_X, NativeEmulator.BTN_R)
+                fourSmall(rgb(0xE8B824), rgb(0x5E4600), NativeEmulator.BTN_X, NativeEmulator.BTN_A, NativeEmulator.BTN_L, NativeEmulator.BTN_R)
                 shoulder(NativeEmulator.BTN_SELECT, "L", true)
                 shoulder(NativeEmulator.BTN_L2, "Z", true)
                 shoulder(NativeEmulator.BTN_R2, "R", false)

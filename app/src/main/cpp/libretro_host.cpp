@@ -59,6 +59,7 @@ void LibretroHost::setupDefaultOptions() {
     // ParaLLEl N64: only the renderers whose licence lets us share them are built in
     coreOptions_["parallel-n64-gfxplugin"] = "glide64";
     coreOptions_["parallel-n64-glide64-API"] = "opengl";
+    coreOptions_["parallel-n64-alt-map"] = "enabled"; // or the C buttons only work while R2 is held
     coreOptions_["parallel-n64-pak1"] = "memory"; // some games save only there
     // Beetle VB: the right stick is the right D-pad
     coreOptions_["vb_right_analog_to_digital"] = "enabled";
