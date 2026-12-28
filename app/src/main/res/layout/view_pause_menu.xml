@@ -103,6 +103,33 @@
                 app:icon="@drawable/ic_link" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTv"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Play on TV"
+                app:icon="@drawable/ic_tv" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnEditLayout"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Move &amp; resize"
+                app:icon="@drawable/ic_edit" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPadButtons"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Controller"
+                app:icon="@drawable/ic_gamepad" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnBattery"
                 style="@style/Widget.Emberdeck.Tile"
                 android:layout_width="112dp"

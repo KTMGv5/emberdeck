@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import com.emberdeck.emu.R
 import com.emberdeck.emu.cheats.Cheat
 import com.emberdeck.emu.cheats.CheatCodes
 import com.emberdeck.emu.cheats.CheatCollection
@@ -31,6 +32,7 @@ class CheatDialog(
     private var known: List<Cheat> = emptyList()
     private var shown: List<Cheat> = emptyList()
     private var version: String? = null
+    private var lists: List<String> = emptyList()
     private var searching = true
 
     fun show() {
@@ -62,14 +64,38 @@ class CheatDialog(
             refresh(sort = false)
         }
         refresh(sort = true)
+        b.btnVersion.setOnClickListener { chooseVersion() }
+        look(cheats.list)
+    }
+
+    /** [change]: the player has just chosen this list. */
+    private fun look(list: String?, change: Boolean = false) {
+        searching = true
         activity.lifecycleScope.launch {
-            runCatching { CheatCollection(activity).find(system, title) }.onSuccess {
+            runCatching { CheatCollection(activity).find(system, title, list) }.onSuccess {
                 known = it.cheats
                 version = it.otherVersion
+                lists = it.lists
+                if (change) cheats.use(list, known)
             }
             searching = false
             refresh(sort = true)
         }
+    }
+
+    /** "(USA) (Rev 1)", as the title is the same for all. */
+    private fun tags(name: String) = name.indexOf(" (").let { if (it < 0) name else name.substring(it + 1) }
+
+    private fun chooseVersion() {
+        val names = listOf("Best match") + lists.map(::tags)
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Which version is your game?")
+            .setSingleChoiceItems(names.toTypedArray(), lists.indexOf(cheats.list) + 1) { dialog, at ->
+                dialog.dismiss()
+                look(if (at == 0) null else lists[at - 1], change = true)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun refresh(sort: Boolean) {
@@ -81,9 +107,11 @@ class CheatDialog(
         b.tvInfo.text = when {
             searching -> "Looking for codes…"
             known.isEmpty() -> "No known codes for this game. You can add your own."
-            version != null -> "These codes were made for \"$version\". Some may not work with your version. Save before you try them."
+            version != null -> "Your game: $title\n\nThese codes were made for \"$version\", so some may not work. Save before you try them."
             else -> "Save before you try a code, as some can break a game. Hold one to see it."
         }
+        b.btnVersion.visibility = if (lists.size > 1) View.VISIBLE else View.GONE
+        b.btnVersion.text = "Codes for: ${cheats.list?.takeIf { it in lists }?.let(::tags) ?: "best match"}"
         b.etSearch.visibility = if (known.size > 8) View.VISIBLE else View.GONE
         rows.notifyDataSetChanged()
     }
@@ -118,8 +146,9 @@ class CheatDialog(
 
     private fun addCode() {
         val pad = (22 * activity.resources.displayMetrics.density).toInt()
-        val name = EditText(activity).apply { hint = "Name, like \"Infinite lives\"" }
+        val name = EditText(activity).apply { setTextColor(activity.lookColor(R.attr.textPrimary)); hint = "Name, like \"Infinite lives\"" }
         val code = EditText(activity).apply {
+            setTextColor(activity.lookColor(R.attr.textPrimary))
             hint = EXAMPLES[system]
             minLines = 2
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or

@@ -33,6 +33,8 @@ public:
     void resizeGL(int width, int height);
     void runFrame();
     void renderFrame();
+    // Draws the same frame, alone, on a second surface that is current now (a TV)
+    void renderFrameAlone(int width, int height);
     void destroyGL();
 
     void reset();

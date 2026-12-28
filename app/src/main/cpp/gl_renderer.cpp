@@ -503,6 +503,19 @@ void GLRenderer::markHwFrameReady(unsigned width, unsigned height) {
 }
 
 void GLRenderer::render() {
+    draw(insetTop_.load(), insetBottom_.load(), true);
+}
+
+void GLRenderer::renderAlone(int width, int height) {
+    const int w = surfaceWidth_, h = surfaceHeight_;
+    surfaceWidth_ = std::max(1, width);
+    surfaceHeight_ = std::max(1, height);
+    draw(0, 0, false);
+    surfaceWidth_ = w;
+    surfaceHeight_ = h;
+}
+
+void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
     // Only matters if createCoreContext() failed and the core shares our context
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glDisable(GL_SCISSOR_TEST);
@@ -523,8 +536,8 @@ void GLRenderer::render() {
 
     // Aspect-ratio letterbox viewport
     float targetAspect = aspectRatio_ > 0.1f ? aspectRatio_ : (float)frameWidth_ / std::max(1u, frameHeight_);
-    int areaTop = std::max(0, insetTop_.load());
-    int areaH = surfaceHeight_ - areaTop - std::max(0, insetBottom_.load());
+    int areaTop = std::max(0, insetTop);
+    int areaH = surfaceHeight_ - areaTop - std::max(0, insetBottom);
     if (areaH < surfaceHeight_ / 4) { // stale insets, e.g. halfway through a rotation
         areaTop = 0;
         areaH = surfaceHeight_;
@@ -543,10 +556,12 @@ void GLRenderer::render() {
         vpY = (areaH - vpH) / 2;
     }
     vpY += areaTop;
-    viewport_[0] = vpX;
-    viewport_[1] = vpY;
-    viewport_[2] = vpW;
-    viewport_[3] = vpH;
+    if (onPhone) { // where touches on the picture go
+        viewport_[0] = vpX;
+        viewport_[1] = vpY;
+        viewport_[2] = vpW;
+        viewport_[3] = vpH;
+    }
 
     const bool useHw = (hwEnabled_ && hwColorTex_ != 0);
     GLuint activeTex = useHw ? hwColorTex_ : swTex_;

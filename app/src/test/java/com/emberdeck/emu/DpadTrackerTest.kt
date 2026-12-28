@@ -72,4 +72,42 @@ class DpadTrackerTest {
         pad.release()
         assertEquals(0 to 0, now())
     }
+
+    /** From (from, 0) to (to, 0) over the top, as a thumb goes. */
+    private fun arc(from: Float, to: Float, height: Float) = (1..20).map {
+        val t = it / 20f
+        pad.move(from + (to - from) * t, -height * 4 * t * (1 - t))
+        now()
+    }.distinct()
+
+    @Test
+    fun aThumbGoingBackAndForthOnlyPressesLeftAndRight() {
+        for (diagonals in listOf(true, false)) {
+            pad.fourWay = !diagonals
+            press(70f, 0f)
+            repeat(4) {
+                assertEquals(listOf(1 to 0, -1 to 0), arc(70f, -70f, 25f))
+                assertEquals(listOf(-1 to 0, 1 to 0), arc(-70f, 70f, 25f))
+            }
+        }
+    }
+
+    @Test
+    fun aShortWayBackIsEnough() {
+        press(80f, 0f)
+        assertEquals(-1 to 0, slide(80f, 0f, 55f, 3f).last())
+        assertEquals(1 to 0, slide(55f, 3f, 80f, 0f).last())
+        press(0f, 80f)
+        assertEquals(0 to -1, slide(0f, 80f, 3f, 55f).last())
+    }
+
+    @Test
+    fun withoutDiagonalsOnlyOneIsPressed() {
+        pad.fourWay = true
+        for (step in 0 until 72) {
+            val angle = Math.toRadians(step * 5.0)
+            if (step == 0) press(70f, 0f) else pad.move((70 * Math.cos(angle)).toFloat(), (70 * Math.sin(angle)).toFloat())
+            assertEquals("$step", 1, Math.abs(pad.x) + Math.abs(pad.y))
+        }
+    }
 }

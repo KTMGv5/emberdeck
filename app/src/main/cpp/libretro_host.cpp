@@ -420,6 +420,10 @@ void LibretroHost::runFrame() {
     }
 }
 
+void LibretroHost::renderFrameAlone(int width, int height) {
+    renderer_.renderAlone(width, height);
+}
+
 void LibretroHost::renderFrame() {
     if (!glInitialized_) return;
     renderer_.render();

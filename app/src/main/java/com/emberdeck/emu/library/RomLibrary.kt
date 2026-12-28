@@ -6,6 +6,8 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.netplay.LinkManager
+import com.emberdeck.emu.patch.PatchProblem
+import com.emberdeck.emu.patch.Patcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -258,6 +260,31 @@ class RomLibrary(private val context: Context) {
         }
     }
 
+    /** Adds a changed copy of [game], which itself stays as it is. */
+    suspend fun addPatched(game: RomEntry, patch: ByteArray, name: String): Result<Pair<RomEntry, Patcher.Outcome>> = withContext(Dispatchers.IO) {
+        val folder = File(romsRoot, game.system.id).apply { mkdirs() }
+        val unfinished = File(folder, "patching.tmp")
+        try {
+            // Running out while writing would end the app, not just this
+            if (folder.usableSpace < game.sizeBytes * 2 + (64L shl 20)) throw PatchProblem("There isn't enough space on the phone.")
+            val outcome = open(game).use { Patcher.apply(patch, it.channel, unfinished, mayHaveHeader = game.system == ConsoleSystem.SNES) }
+            val type = game.fileName.substringAfterLast('.')
+            val base = GameSorter.safeName(name).take(100)
+            val dest = generateSequence(1) { it + 1 }.map { File(folder, if (it == 1) "$base.$type" else "$base ($it).$type") }.first { !it.exists() }
+            check(unfinished.renameTo(dest)) { "Could not save the game" }
+            val entry = RomEntry(
+                id = UUID.randomUUID().toString(), title = dest.nameWithoutExtension, fileName = dest.name, path = dest.absolutePath,
+                system = game.system, sizeBytes = dest.length(), addedAt = System.currentTimeMillis(), customName = name, label = name
+            )
+            synchronized(LOCK) { saveAll(readAll() + entry) }
+            Result.success(entry to outcome)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            unfinished.delete()
+        }
+    }
+
     /** For imported games only. Files in the player's own folder are never touched, see [hide]. */
     fun deleteRom(entry: RomEntry) {
         require(entry.address == null)
@@ -306,9 +333,12 @@ class RomLibrary(private val context: Context) {
         check(tmp.renameTo(libraryFile)) { "Could not save library" }
     }
 
-    private companion object {
-        val LOCK = Any()
-        val types = ConcurrentHashMap<String, String>()
+    companion object {
+        /** Their files are the game as it was on the cartridge, which is what patches are made for. */
+        val PATCHABLE = setOf(ConsoleSystem.NES, ConsoleSystem.SNES, ConsoleSystem.GBC, ConsoleSystem.GBA, ConsoleSystem.NDS)
+
+        private val LOCK = Any()
+        private val types = ConcurrentHashMap<String, String>()
     }
 
     fun queryFileName(uri: Uri): String? {

@@ -14,9 +14,13 @@ An Android app for playing your own classic console and handheld games, in one l
 
 - Plays NES, SNES, GB, GBC, GBA, DS, 3DS, GameCube and Wii games
 - Finds games in a folder you choose and recognises them by their content, whatever the files are called
-- Touch controls for each system, upright and sideways, and support for controllers
-- Six themes, eight button skins and six app icons
-- Save states, rewind, fast forward, cheats and screen filters
+- Touch controls for each system, upright and sideways, that you can move, resize, line up on a grid and make see-through
+- An AB button that presses both at once, and a D-pad made for quick changes of direction
+- Controllers: the touch controls hide when one connects, and you choose what each button does
+- Six themes, six app icons, and eight skins that turn the whole screen into the console
+- Save states, rewind, fast forward, screen filters, and cheats for the version of the game you have
+- Patches: makes a changed copy of a game from an IPS, UPS, BPS or xdelta file
+- Big screen: a second screen shows only the game, and a Chromecast mirrors the phone
 - Backs up saves to your games folder
 - Box art for your games if you want it, or a picture of your own
 - Optional [RetroAchievements](https://retroachievements.org)
@@ -95,6 +99,7 @@ It builds on the work of others, which keeps its own licence. The exact versions
 | [Azahar](https://github.com/azahar-emu/azahar) | 3DS | GPL v3 or later |
 | [Dolphin](https://github.com/libretro/dolphin) | GameCube, Wii | GPL v2 or later |
 | [rcheevos](https://github.com/RetroAchievements/rcheevos) | achievements | MIT |
+| [XZ for Java](https://tukaani.org/xz/java.html) | xdelta patches | 0BSD |
 | [libretro database](https://github.com/libretro/libretro-database) | cheat codes, game names | CC BY-SA 4.0 |
 
 The full version can't be sold or used to make money, because Snes9x forbids it. The other two versions leave out Snes9x, and also Gambatte, which is under the GPL v2 only.

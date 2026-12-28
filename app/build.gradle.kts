@@ -69,18 +69,21 @@ android {
             isDefault = true
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
+            buildConfigField("boolean", "HAS_EXTRA_SKINS", "true")
         }
         create("play") {
             dimension = "store"
             applicationId = "com.emberdeck.app" // can never change once it is on Google Play
             buildConfigField("boolean", "HAS_3DS_AND_WII", "false")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
+            buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")
         }
         create("github") {
             dimension = "store"
             applicationId = "com.emberdeck.app"
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
+            buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")
         }
     }
 
@@ -138,6 +141,7 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.tukaani:xz:1.10") // many xdelta patches are packed with it
 
     testImplementation("junit:junit:4.13.2")
 }

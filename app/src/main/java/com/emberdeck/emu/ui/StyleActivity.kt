@@ -91,11 +91,11 @@ class StyleActivity : AppCompatActivity() {
             if (it != look) recreate()
         }
         heading("Button skin")
-        val skins = choices(Skin.entries, settings.skin, { it.label }, { SkinPreview.render(this, it, settings.skinColors) }) {
+        val skins = choices(Skin.available, settings.skin, { it.label }, { SkinPreview.render(this, it, settings.skinColors) }) {
             settings.skin = it
             showSkin()
         }
-        mineCard = ItemFilterBinding.bind(skins.getChildAt(Skin.CUSTOM.ordinal)).picture
+        mineCard = ItemFilterBinding.bind(skins.getChildAt(Skin.available.indexOf(Skin.CUSTOM))).picture
         mineRows = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(colors("Body") { settings.skinColors = it to settings.skinColors.second })
@@ -107,8 +107,8 @@ class StyleActivity : AppCompatActivity() {
         ItemSheetRowBinding.inflate(layoutInflater, binding.list, true).apply {
             icon.setImageResource(R.drawable.ic_gamepad)
             icon.setColorFilter(lookColor(R.attr.gold))
-            title.text = "Console sides"
-            detail.text = "Sideways, the console body fills both sides of the picture if the buttons fit there"
+            title.text = "Console body sideways"
+            detail.text = "Goes all around the picture if the buttons fit beside it. Without it the picture is a little bigger."
             toggle.visibility = View.VISIBLE
             toggle.isChecked = settings.grips
             root.setOnClickListener {

@@ -69,6 +69,8 @@ public:
 
     // Render current frame to screen (FBO 0)
     void render();
+    // The same on another surface of [width] x [height] with nothing around the picture to keep clear of
+    void renderAlone(int width, int height);
 
     bool isHwMode() const { return hwEnabled_; }
     void setHwEnabled(bool enabled) { hwEnabled_ = enabled; }
@@ -77,6 +79,7 @@ public:
 
 private:
     void createCoreContext();
+    void draw(int insetTop, int insetBottom, bool onPhone);
 
     // Shares textures and buffers with the view's context, which everything here draws in
     EGLDisplay display_ = EGL_NO_DISPLAY;

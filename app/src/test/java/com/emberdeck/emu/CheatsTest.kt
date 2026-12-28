@@ -54,4 +54,11 @@ class CheatsTest {
         val names = listOf("Yellow (USA, Europe) (GBC,SGB Enhanced)", "Yellow (USA, Europe) (Game Genie)", "Yellow (USA, Europe) (GameShark)", "Yellow (Japan) (GameShark)", "Yellow (Japan)")
         assertEquals(names.take(3).toSet(), GameNames.matchCheats("Yellow (USA_ Europe) (CGB_SGB Enhanced)", names).toSet())
     }
+
+    @Test
+    fun codesOfAnotherRevisionAreNotMixedIn() {
+        val names = listOf("Yellow (USA)", "Yellow (USA) (Rev 1) (Game Genie)", "Yellow (USA) (Code Breaker)")
+        assertEquals(setOf(names[0], names[2]), GameNames.matchCheats("Yellow (USA)", names).toSet())
+        assertEquals(setOf(names[1], names[2]), GameNames.matchCheats("Yellow (USA) (Rev 1)", names).toSet())
+    }
 }

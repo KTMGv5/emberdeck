@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
@@ -15,11 +16,15 @@ import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import com.emberdeck.emu.R
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.DeviceLayout
+import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.Palette
 import com.emberdeck.emu.model.Skin
+import com.emberdeck.emu.model.TouchLayout
 import com.emberdeck.emu.model.WiiController
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -57,6 +62,9 @@ class VirtualControllerView @JvmOverloads constructor(
         var hh = 0f
         var up: Bitmap? = null
         var down: Bitmap? = null
+        /** What it moves with, see [TouchLayout]. */
+        val piece get() = if (isAb) AB else if (slot == Slot.FACE) FACES else "button$id"
+        val isAb get() = id == PadMapping.AB
     }
 
     private class Stick(val index: Int, val color: Int, val textColor: Int, val label: String) {
@@ -68,6 +76,7 @@ class VirtualControllerView @JvmOverloads constructor(
         var pointerId = -1
         var seat: Bitmap? = null
         var knob: Bitmap? = null
+        val piece get() = "stick$index"
     }
 
     private var consoleSystem = ConsoleSystem.GBA
@@ -84,9 +93,12 @@ class VirtualControllerView @JvmOverloads constructor(
     private var dpadPointerId = -1
     private var dpadSeat: Bitmap? = null
     private var dpadArt: Bitmap? = null
-    /** The console body: one part when upright, one on each side of the picture when sideways. */
-    private var shells = emptyList<Pair<Bitmap, RectF>>()
+    /** The console body with a hole for the picture, or null if the controls float over it. */
+    private var shell: Bitmap? = null
+    private var shellIs = emptyList<Any?>()
+    private val hole = RectF()
     private var grips = false
+    private var leftCenter = 0f
     private var rightCenter = 0f
     var frame = DeviceLayout(1, 1, 1f, 0, 0, false)
         private set
@@ -119,6 +131,19 @@ class VirtualControllerView @JvmOverloads constructor(
     var showGrips = true
         set(value) { field = value; refresh() }
 
+    /** Where the player moved the controls in this orientation, and how big they are. */
+    var touchLayout = TouchLayout()
+        set(value) { if (field != value) { field = value; refresh() } }
+    /** How solid the controls are, from 0 to 1. If null, they are a little see-through over the picture only. */
+    var opacity: Float? = null
+        set(value) { field = value; invalidate() }
+    /** What is printed below the picture on some bodies. */
+    var gameTitle = ""
+        set(value) { field = value; refresh() }
+    /** Whether the D-pad can press two directions at once. */
+    var diagonals = true
+        set(value) { field = value; dpad.fourWay = !value }
+
     /** Only for looking at: shows this as the game and ignores touches. */
     var demoPicture: Bitmap? = null
         set(value) { field = value; invalidate() }
@@ -140,6 +165,8 @@ class VirtualControllerView @JvmOverloads constructor(
 
     /** Fingers that land on no button while others hold one, so DS games get stylus + buttons. */
     var onScreenTouch: ((x: Float, y: Float, pressed: Boolean) -> Unit)? = null
+    /** The player pressed the Menu button. */
+    var onMenu: (() -> Unit)? = null
     private var screenPointerId = -1
     private var screenX = 0f
     private var screenY = 0f
@@ -147,19 +174,24 @@ class VirtualControllerView @JvmOverloads constructor(
     /** The top middle of a free place for something [w] x [h] on the console body, or null if it has to go over the picture. */
     fun freeSpot(w: Int, h: Int): PointF? {
         if (!grips || w > frame.side - unit * 0.1f) return null
+        val taken = pieces().map(::bounds)
         // Under the shoulder buttons, above whatever comes next
         for (left in listOf(false, true)) {
             fun mine(x: Float) = (x < width / 2f) == left
             val top = buttons.filter { it.slot == (if (left) Slot.SHOULDER_LEFT else Slot.SHOULDER_RIGHT) }.maxOfOrNull { it.cy + it.hh } ?: 0f
             val below = buttons.filter { it.slot == Slot.FACE && mine(it.cx) }.map { it.cy - it.hh } +
                 sticks.filter { mine(it.cx) }.map { it.cy - it.radius * 1.1f } +
-                (if (left) listOf(dpadY - dpadReach * SEAT) else emptyList())
-            val room = below.min() - top
+                (if (mine(dpadX)) listOf(dpadY - dpadReach * SEAT) else emptyList())
+            val room = (below.minOrNull() ?: continue) - top
             if (room >= h + unit * 0.3f) {
                 val half = w / 2f + unit * 0.05f
-                val middle = if (left) dpadX else (width - rightCenter)
-                val x = middle.coerceIn(half, frame.side - half)
-                return PointF(if (left) x else width - x, top + min(unit * 0.2f, (room - h) / 2))
+                val middle = if (left) leftCenter else (width - rightCenter)
+                val fromEdge = middle.coerceIn(half, frame.side - half)
+                val x = if (left) fromEdge else width - fromEdge
+                val y = top + min(unit * 0.2f, (room - h) / 2)
+                // The player may have moved something else there
+                val spot = RectF(x - w / 2f, y, x + w / 2f, y + h)
+                if (taken.none { RectF.intersects(it, spot) }) return PointF(x, y)
             }
         }
         return null
@@ -167,13 +199,30 @@ class VirtualControllerView @JvmOverloads constructor(
 
     /** Lets go of everything, e.g. when a menu covers the controls mid-press. */
     fun releaseAll() {
-        for (id in activeButtonIds) NativeEmulator.nativeSetButtonState(0, id, false)
-        activeButtonIds.clear()
+        hold(emptySet())
         releaseScreenTouch()
         releaseDpad()
         sticks.forEach(::release)
         invalidate()
     }
+
+    /** What the game gets to know: AB counts as both, and Menu isn't for the game. */
+    private fun pressed(ids: Set<Int>): Set<Int> =
+        ids.flatMapTo(mutableSetOf()) { if (it == PadMapping.AB) listOf(NativeEmulator.BTN_A, NativeEmulator.BTN_B) else listOf(it) } - PadMapping.MENU
+
+    /** Together with AB, letting go of one of them doesn't let go of what the other still holds. */
+    private fun hold(ids: Set<Int>) {
+        val before = pressed(activeButtonIds)
+        val now = pressed(ids)
+        for (id in before - now) NativeEmulator.nativeSetButtonState(0, id, false)
+        for (id in now - before) NativeEmulator.nativeSetButtonState(0, id, true)
+        activeButtonIds.clear()
+        activeButtonIds += ids
+    }
+
+    /** Whether a touch there is on the picture and on no control. */
+    fun isOnPicture(x: Float, y: Float) = !isOnBody(x, y) && hitTestButton(x, y) == null && !onDpad(x, y) &&
+        sticks.none { hypot(x - it.cx, y - it.cy) <= it.radius * 1.25f }
 
     init {
         configureForSystem(ConsoleSystem.GBA)
@@ -207,9 +256,9 @@ class VirtualControllerView @JvmOverloads constructor(
         face(NativeEmulator.BTN_Y, "Y", xy, text[3], -d, 0f)
     }
 
-    fun configureForSystem(system: ConsoleSystem, wii: WiiController = WiiController.NUNCHUK) {
-        for (id in activeButtonIds) NativeEmulator.nativeSetButtonState(0, id, false)
-        activeButtonIds.clear()
+    /** [ab]: with a smaller button that presses A and B together. */
+    fun configureForSystem(system: ConsoleSystem, wii: WiiController = WiiController.NUNCHUK, ab: Boolean = false) {
+        hold(emptySet())
         sticks.forEach(::release)
         consoleSystem = system
         wiiController = wii
@@ -266,6 +315,17 @@ class VirtualControllerView @JvmOverloads constructor(
             }
             ConsoleSystem.WII -> configureWii(wii)
         }
+        if (ab && system.hasAb) {
+            val faces = buttons.filter { it.slot == Slot.FACE }
+            val a = faces.first { it.id == NativeEmulator.BTN_A }
+            // In the corner the others leave free, or above two that are level
+            val (x, y) = if (faces.size == 4) -1.9f to -1.9f else if (system == ConsoleSystem.NES) 0f to -1.5f else -1.05f to -1.42f
+            face(PadMapping.AB, "AB", a.color, a.textColor, x, y, AB_SIZE)
+        }
+        // Between Select and Start, or after the others
+        val row = buttons.filter { it.slot == Slot.SYSTEM }
+        val menu = Button(PadMapping.MENU, ControlArt.MENU, Slot.SYSTEM, theme.pill, theme.pillText, caption = "MENU")
+        buttons.add(buttons.indexOf(row.last()) + (if (row.size == 2) 0 else 1), menu)
         layoutControls(width, height)
         invalidate()
     }
@@ -331,7 +391,8 @@ class VirtualControllerView @JvmOverloads constructor(
         if (w <= 0 || h <= 0) return
         val dp = resources.displayMetrics.density
         val twoScreens = consoleSystem == ConsoleSystem.NDS || consoleSystem == ConsoleSystem.N3DS
-        frame = DeviceLayout(w, h, aspect, topInset, min(8 * dp, w * 0.02f).toInt(), twoScreens)
+        fun device(wrap: Boolean) = DeviceLayout(w, h, aspect, topInset, min(8 * dp, w * 0.02f).toInt(), twoScreens, wrap)
+        frame = device(wrap = showGrips)
         portrait = frame.portrait
         val top = if (portrait) frame.shellTop.toFloat() else 0f
         val areaH = h - top
@@ -350,30 +411,41 @@ class VirtualControllerView @JvmOverloads constructor(
         val rightHalf = (faceTo - faceFrom) / 2 + ROOM
         val gripScale = if (showGrips) frame.gripScale(max(leftHalf, rightHalf) * 2 * unit) else 0f
         grips = gripScale > 0
+        if (!portrait && !grips && showGrips) frame = device(wrap = false)
         if (grips) unit *= gripScale
         captionPaint.textSize = unit * 0.25f
 
         val leftX = if (grips) frame.gripCenter(leftHalf * unit, cutoutLeft) else w * (if (portrait) 0.235f else 0.115f)
         val rightX = if (grips) w - frame.gripCenter(rightHalf * unit, cutoutRight) else w * (if (portrait) 0.765f else 0.885f)
 
+        leftCenter = leftX
         rightCenter = rightX
-        dpadX = leftX
-        dpadY = if (leftStick) y(0.715f, 0.74f) else y(0.50f, 0.60f)
-        dpadReach = unit * dpadSize
+        val pad = touchLayout[DPAD]
+        dpadX = leftX + pad.dx * w
+        dpadY = (if (leftStick) y(0.715f, 0.74f) else y(0.50f, 0.60f)) + pad.dy * h
+        dpadReach = unit * dpadSize * pad.scale
         for (s in sticks) {
             val left = s.index == NativeEmulator.ANALOG_LEFT
             s.cx = if (left) leftX else rightX
             s.cy = if (left) y(0.375f, 0.40f) else y(0.76f, 0.80f)
             s.radius = unit * (if (left) 1.0f else 0.72f)
+            val change = touchLayout[s.piece]
+            s.cx += change.dx * w
+            s.cy += change.dy * h
+            s.radius *= change.scale
         }
 
-        val br = unit * FACE
         val faceX = if (grips) rightX - (faceFrom + faceTo) / 2 * unit else rightX
         val faceY = if (rightStick) y(0.42f, 0.46f) else y(0.50f, 0.60f)
         for (b in faces) {
-            b.cx = faceX + b.dx * br
-            b.cy = faceY + b.dy * br
-            b.hw = br * b.scale
+            val change = touchLayout[b.piece]
+            // Each group grows around its own middle
+            val pivotX = if (b.isAb) b.dx else 0f
+            val pivot = if (b.isAb) b.dy else 0f
+            val radius = unit * FACE
+            b.cx = faceX + (pivotX + (b.dx - pivotX) * change.scale) * radius + change.dx * w
+            b.cy = faceY + (pivot + (b.dy - pivot) * change.scale) * radius + change.dy * h
+            b.hw = radius * b.scale * change.scale
             b.hh = b.hw
         }
 
@@ -389,56 +461,250 @@ class VirtualControllerView @JvmOverloads constructor(
         }
 
         val system = buttons.filter { it.slot == Slot.SYSTEM }
-        val captioned = system.any { it.caption.isNotEmpty() }
+        val captioned = system.any { it.id != PadMapping.MENU && it.caption.isNotEmpty() }
         val gap = unit * (if (captioned) 1.75f else 1.25f)
         fun row(buttons: List<Button>, middle: Float) = buttons.forEachIndexed { i, b ->
             b.hw = unit * (if (captioned) 0.52f else 0.34f)
             b.hh = unit * (if (captioned) 0.19f else 0.34f)
             b.cx = middle + (i - (buttons.size - 1) / 2f) * gap
-            b.cy = y(0.90f, 0.91f)
+            b.cy = y(if (captioned) 0.90f else 0.885f, 0.91f)
         }
         if (grips) {
-            // Out of the picture: the first on the left, the others on the right
-            row(system.take(1), leftX)
-            row(system.drop(1), rightX)
+            // Out of the picture: some on the left, the others on the right
+            val left = if (system.size > 3) 2 else 1
+            row(system.take(left), leftX)
+            row(system.drop(left), rightX)
         } else {
             row(system, w * 0.5f)
         }
-        renderArt(w, h, rightStick)
+        for (b in buttons) if (b.slot != Slot.FACE) {
+            val change = touchLayout[b.piece]
+            b.cx += change.dx * w
+            b.cy += change.dy * h
+            b.hw *= change.scale
+            b.hh *= change.scale
+        }
+        // Whatever happened to the layout since, nothing may end up out of reach
+        nudges.clear()
+        for (piece in pieces()) {
+            val (dx, dy) = backInside(bounds(piece))
+            if (dx == 0f && dy == 0f) continue
+            shift(piece, dx, dy)
+            nudges[piece] = dx to dy
+        }
+        if (moving) return
+        look = skin.palette(theme, customColors)
+        renderShells(w, h, rightStick)
+        renderControls()
     }
 
-    private fun renderArt(w: Int, h: Int, rightStick: Boolean) {
-        val dp = resources.displayMetrics.density
-        look = skin.palette(theme, customColors)
+    /* ---- Pieces: what the player can move and resize ---- */
+
+    private fun pieces(): List<String> = listOf(DPAD) + sticks.map { it.piece } + buttons.map { it.piece }.distinct()
+
+    private fun bounds(piece: String): RectF {
+        if (piece == DPAD) return around(dpadX, dpadY, dpadReach * SEAT, dpadReach * SEAT)
+        sticks.firstOrNull { it.piece == piece }?.let { return around(it.cx, it.cy, it.radius * 1.1f, it.radius * 1.1f) }
+        val all = RectF()
+        for (b in buttons) if (b.piece == piece) all.union(around(b.cx, b.cy, b.hw, b.hh).apply { if (b.caption.isNotEmpty()) bottom += unit * 0.45f })
+        return all
+    }
+
+    private fun around(x: Float, y: Float, hw: Float, hh: Float) = RectF(x - hw, y - hh, x + hw, y + hh)
+
+    private fun shift(piece: String, dx: Float, dy: Float) {
+        if (piece == DPAD) { dpadX += dx; dpadY += dy }
+        for (s in sticks) if (s.piece == piece) { s.cx += dx; s.cy += dy }
+        for (b in buttons) if (b.piece == piece) { b.cx += dx; b.cy += dy }
+    }
+
+    private fun backInside(r: RectF): Pair<Float, Float> {
+        fun back(from: Float, to: Float, size: Int) = if (from < 0) -from else if (to > size) max(size - to, -from) else 0f
+        return back(r.left, r.right, width) to back(r.top, r.bottom, height)
+    }
+
+    /** What the player is changing. Touches move controls instead of playing while [editing]. */
+    var editing = false
+        set(value) {
+            releaseAll()
+            field = value
+            selected = null
+            invalidate()
+        }
+    var onEdit: (() -> Unit)? = null
+    private var selected: String? = null
+    /** Whether pieces jump to a grid, which is symmetrical to the middle of the screen. */
+    var snap = true
+        set(value) { field = value; invalidate() }
+    private val cell get() = min(width, height) / 27f
+    /** Where the finger wants the middle of the piece, though the grid may have it elsewhere. */
+    private var wantX = 0f
+    private var dragging = false
+    private var wantY = 0f
+    private var moving = false
+    /** How far [layoutControls] had to move pieces to keep them on the screen. */
+    private val nudges = mutableMapOf<String, Pair<Float, Float>>()
+    private var grabX = 0f
+    private var grabY = 0f
+    private var pinch = 0f
+    private var pinchScale = 1f
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+    val hasSelection get() = selected != null
+
+    /** The size of the chosen control, or of the first one if none is, as then all change together. */
+    var editScale: Float
+        get() = touchLayout[selected ?: DPAD].scale
+        set(value) {
+            var next = touchLayout
+            for (piece in selected?.let(::listOf) ?: pieces()) next = next.with(piece, next[piece].copy(scale = value))
+            applyEdit(next)
+            renderControls(selected)
+        }
+
+    /** Puts the chosen control back, or all of them. */
+    fun resetEdit() {
+        touchLayout = selected?.let { touchLayout.with(it, TouchLayout.Change()) } ?: TouchLayout()
+        onEdit?.invoke()
+    }
+
+    /** Only moves things around, as painting all of them again would be too slow while a finger drags. */
+    private fun applyEdit(next: TouchLayout) {
+        moving = true
+        touchLayout = next
+        moving = false
+    }
+
+    private fun edit(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val x = event.x
+                val y = event.y
+                val slop = unit * 0.3f
+                // Small ones first, as a big one can lie around them
+                selected = pieces().filter { p -> bounds(p).apply { inset(-slop, -slop) }.contains(x, y) }
+                    .minByOrNull { bounds(it).let { b -> b.width() * b.height() } }
+                grab(x, y)
+                dragging = false
+                onEdit?.invoke()
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount == 2) {
+                pinch = spread(event)
+                pinchScale = editScale
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val piece = selected
+                if (event.pointerCount >= 2) {
+                    if (piece != null && pinch > 0) editScale = pinchScale * spread(event) / pinch
+                } else if (piece != null) {
+                    if (!dragging && hypot(event.x - grabX, event.y - grabY) < ViewConfiguration.get(context).scaledTouchSlop) return
+                    dragging = true
+                    wantX += event.x - grabX
+                    wantY += event.y - grabY
+                    grabX = event.x
+                    grabY = event.y
+                    moveTo(piece, if (snap) snapped(wantX, width) else wantX, if (snap) snapped(wantY, height) else wantY)
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Go on from the finger that stays
+                val stays = if (event.actionIndex == 0) 1 else 0
+                grab(event.getX(stays), event.getY(stays))
+                pinch = 0f
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onEdit?.invoke()
+        }
+        invalidate()
+    }
+
+    private fun grab(x: Float, y: Float) {
+        grabX = x
+        grabY = y
+        val b = bounds(selected ?: return)
+        wantX = b.centerX()
+        wantY = b.centerY()
+    }
+
+    /** The lines go out from the middle, so that both sides can be the same. */
+    private fun snapped(at: Float, size: Int) = size / 2f + Math.round((at - size / 2f) / cell) * cell
+
+    /** Puts the middle of [piece] there, or as near as the edges allow. */
+    private fun moveTo(piece: String, x: Float, y: Float) {
+        val b = bounds(piece)
+        val dx = (x - b.centerX()).coerceIn(min(0f, -b.left), max(0f, width - b.right))
+        val dy = (y - b.centerY()).coerceIn(min(0f, -b.top), max(0f, height - b.bottom))
+        val now = touchLayout[piece]
+        val (nx, ny) = nudges[piece] ?: (0f to 0f)
+        applyEdit(touchLayout.with(piece, now.copy(dx = now.dx + (nx + dx) / width, dy = now.dy + (ny + dy) / height)))
+    }
+
+    private fun spread(event: MotionEvent) = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+
+    /** The ids and names of all buttons, for the player to choose from. */
+    fun buttonNames(): List<Pair<Int, String>> {
+        val dirs = listOf(NativeEmulator.BTN_UP to "D-pad up", NativeEmulator.BTN_DOWN to "D-pad down", NativeEmulator.BTN_LEFT to "D-pad left", NativeEmulator.BTN_RIGHT to "D-pad right")
+        return buttons.filter { it.id < PadMapping.MENU }.map { b ->
+            b.id to when {
+                b.label == ControlArt.HOME -> "Home"
+                b.label.isNotEmpty() -> b.label
+                else -> b.caption
+            }.let { if (it.length > 2) it.lowercase().replaceFirstChar(Char::uppercase) else it }
+        } + dirs
+    }
+
+    val hasLeftStick get() = sticks.any { it.index == NativeEmulator.ANALOG_LEFT }
+
+    private fun renderShells(w: Int, h: Int, rightStick: Boolean) {
+        if (!portrait && !grips) {
+            shell = null
+            shellIs = emptyList()
+            return
+        }
+        val f = frame
+        hole.set(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat())
+        // The arcade has the game's name in lights
+        val name = if (skin == Skin.ARCADE && gameTitle.isNotEmpty()) gameTitle else "EMBERDECK"
+        // Painting all of it takes a while, so only if it really changed
+        val now = listOf(skin, look.shell, w, h, unit, RectF(hole), f.shellTop, name, rightStick)
+        if (now == shellIs && shell != null) return
+        shellIs = now
+        val glass = RectF(hole.left - f.rim, hole.top - f.rim, hole.right + f.rim, hole.bottom + f.rim + f.strip)
+        val deck = RectF(0f, if (portrait) f.shellTop.toFloat() else 0f, w.toFloat(), h.toFloat())
+        val line = min(resources.displayMetrics.density, min(w, h) / 390f)
+        shell = ShellArt.render(skin, look.shell, w, h, unit, line, ShellArt.Screen(hole, glass, f.strip.toFloat(), name), deck).also { art ->
+            if (portrait && !rightStick && skin != Skin.BLUEPRINT) with(ShellArt) { Canvas(art).speaker(w * 0.88f, deck.top + deck.height() * 0.905f, unit * 0.8f) }
+        }
+    }
+
+    private fun isOnBody(x: Float, y: Float) = shell != null && !hole.contains(x, y)
+
+    /** Whether the picture is behind the controls, without a console body. */
+    val isFloating get() = shell == null
+
+    /** All of them, or [only] one piece. */
+    private fun renderControls(only: String? = null) {
         val finish = skin.finish
-        val parts = when {
-            portrait -> listOf(RectF(0f, frame.shellTop.toFloat(), w.toFloat(), h.toFloat()))
-            grips -> listOf(RectF(0f, 0f, frame.side + 1f, h.toFloat()), RectF(frame.pictureLeft + frame.pictureWidth - 1f, 0f, w.toFloat(), h.toFloat()))
-            else -> emptyList()
-        }
-        val line = min(dp, min(w, h) / 390f)
-        shells = parts.map { part ->
-            val art = ShellArt.render(skin, look.shell, w, h, part, unit, 26 * line, line)
-            if (portrait && !rightStick) with(ShellArt) { Canvas(art).speaker(w * 0.88f, part.height() * 0.905f, unit * 0.8f) }
-            art to part
-        }
-        var faces = 0
+        val order = buttons.filter { it.slot == Slot.FACE }.map { it.id } // AB is the last
         for (b in buttons) {
             val size = when (b.slot) {
-                Slot.FACE -> b.hh * 0.92f
+                Slot.FACE -> b.hh * (if (b.isAb) 0.8f else 0.92f)
                 Slot.SYSTEM -> b.hh * 1.15f
                 else -> b.hh * (if (b.label.length > 2) 0.82f else 1.05f)
             }
             val face = b.slot == Slot.FACE
-            val color = if (face) skin.face(b.color, faces++, customColors) else look.pill
+            val color = if (face) skin.face(b.color, order.indexOf(b.id), customColors) else look.pill
+            if (only != null && b.piece != only) continue
             // On the original, some system buttons have an ink of their own
             val ink = if (face) skin.ink(b.textColor, color) else if (skin == Skin.CONSOLE || skin == Skin.CLEAR) b.textColor else look.pillText
             b.up = ControlArt.button(b.hw, b.hh, color, ink, b.label, size, false, finish, skin.accent)
             b.down = ControlArt.button(b.hw, b.hh, color, ink, b.label, size, true, finish, skin.accent)
         }
-        dpadSeat = ControlArt.dish(dpadReach * SEAT, 0.20f)
-        dpadArt = ControlArt.dpad(dpadReach, look.dpad, finish, skin.accent)
+        if (only == null || only == DPAD) {
+            dpadSeat = ControlArt.dish(dpadReach * SEAT, 0.20f)
+            dpadArt = ControlArt.dpad(dpadReach, look.dpad, finish, skin.accent)
+        }
         for (s in sticks) {
+            if (only != null && s.piece != only) continue
             val original = skin == Skin.CONSOLE || skin == Skin.CLEAR
             s.seat = ControlArt.dish(s.radius * 1.10f, 0.46f)
             s.knob = ControlArt.stick(s.radius * 0.68f, if (original) s.color else look.stick, if (original) s.textColor else look.pillText, s.label, finish, skin.accent)
@@ -454,27 +720,59 @@ class VirtualControllerView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         artPaint.alpha = 255
-        val solid = portrait || grips
         demoPicture?.let {
             canvas.drawColor(Color.BLACK)
             val f = frame
             canvas.drawBitmap(it, null, RectF(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat()), artPaint)
         }
-        for ((art, part) in shells) canvas.drawBitmap(art, part.left, part.top, artPaint)
+        shell?.let { canvas.drawBitmap(it, 0f, 0f, artPaint) }
         // Over the picture the controls let some of the game through
-        artPaint.alpha = if (solid) 255 else 205
+        fun onBody(x: Float, y: Float) = isOnBody(x, y).also { artPaint.alpha = ((opacity ?: if (it) 1f else 0.8f) * 255).toInt() }
 
+        onBody(dpadX, dpadY)
         canvas.centered(dpadSeat, dpadX, dpadY)
         drawDpad(canvas)
         for (s in sticks) {
+            onBody(s.cx, s.cy)
             canvas.centered(s.seat, s.cx, s.cy)
             val travel = s.radius * 0.42f
             canvas.centered(s.knob, s.cx + s.x * travel, s.cy + s.y * travel)
         }
-        captionPaint.color = if (solid) look.caption else Color.argb(190, 255, 255, 255)
         for (b in buttons) {
+            captionPaint.color = if (onBody(b.cx, b.cy)) look.caption else Color.WHITE
+            captionPaint.alpha = artPaint.alpha
             canvas.centered(if (b.id in activeButtonIds) b.down else b.up, b.cx, b.cy)
             if (b.caption.isNotEmpty()) canvas.drawText(b.caption, b.cx, b.cy + b.hh + unit * 0.38f, captionPaint)
+        }
+        if (editing) drawOutlines(canvas)
+    }
+
+    private fun drawOutlines(canvas: Canvas) {
+        val dp = resources.displayMetrics.density
+        outline.pathEffect = null
+        if (snap) {
+            outline.strokeWidth = max(1f, dp * 0.5f)
+            for (size in listOf(width, height)) for (i in -(size / 2 / cell).toInt()..(size / 2 / cell).toInt()) {
+                outline.color = Color.argb(if (i == 0) 120 else 38, 255, 255, 255)
+                val at = size / 2f + i * cell
+                if (size == width) canvas.drawLine(at, 0f, at, height.toFloat(), outline) else canvas.drawLine(0f, at, width.toFloat(), at, outline)
+            }
+        }
+        val mine = selected?.let(::bounds)
+        for (piece in pieces()) {
+            val chosen = piece == selected
+            // A line through everything that is level with the chosen one
+            if (mine != null && !chosen) bounds(piece).let { b ->
+                outline.pathEffect = null
+                outline.color = context.lookColor(R.attr.gold)
+                outline.strokeWidth = 1.5f * dp
+                if (abs(b.centerY() - mine.centerY()) < 1.5f) canvas.drawLine(min(b.centerX(), mine.centerX()), b.centerY(), max(b.centerX(), mine.centerX()), b.centerY(), outline)
+                if (abs(b.centerX() - mine.centerX()) < 1.5f) canvas.drawLine(b.centerX(), min(b.centerY(), mine.centerY()), b.centerX(), max(b.centerY(), mine.centerY()), outline)
+            }
+            outline.color = if (chosen) context.lookColor(R.attr.ember) else Color.argb(150, 255, 255, 255)
+            outline.strokeWidth = (if (chosen) 3 else 1) * dp
+            outline.pathEffect = if (chosen) null else DashPathEffect(floatArrayOf(5 * dp, 4 * dp), 0f)
+            canvas.drawRoundRect(bounds(piece).apply { inset(-3 * dp, -3 * dp) }, 12 * dp, 12 * dp, outline)
         }
     }
 
@@ -505,6 +803,10 @@ class VirtualControllerView @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (demoPicture != null) return false
+        if (editing) {
+            edit(event)
+            return true
+        }
         val action = event.actionMasked
         val idx = event.actionIndex
         val pid = event.getPointerId(idx)
@@ -523,6 +825,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 sticks.firstOrNull { it.pointerId == pid }?.let(::release)
                 if (pid == screenPointerId) releaseScreenTouch()
                 if (pid == dpadPointerId) releaseDpad()
+                else if (PadMapping.MENU in activeButtonIds && hitTestButton(event.getX(idx), event.getY(idx)) == PadMapping.MENU) post { onMenu?.invoke() }
             }
             MotionEvent.ACTION_CANCEL -> {
                 sticks.forEach(::release)
@@ -549,6 +852,8 @@ class VirtualControllerView @JvmOverloads constructor(
                 onScreenTouch?.invoke(x, y, true)
                 hitAny = true
             } else if (id == dpadPointerId) {
+                // Everything since the last event, or quick turns would be missed
+                for (n in 0 until event.historySize) dpad.move(event.getHistoricalX(i, n), event.getHistoricalY(i, n))
                 dpad.move(x, y)
                 newActive += dpadButtons()
                 hitAny = true
@@ -562,16 +867,13 @@ class VirtualControllerView @JvmOverloads constructor(
                     newActive += dpadButtons()
                 }
                 // The console body itself never counts as touching the game's screen
-                hitAny = hitAny || button != null || id == dpadPointerId || shells.any { it.second.contains(x, y) }
+                hitAny = hitAny || button != null || id == dpadPointerId || isOnBody(x, y)
             }
         }
 
-        for (old in activeButtonIds) if (old !in newActive) NativeEmulator.nativeSetButtonState(0, old, false)
-        val pressed = newActive.filter { it !in activeButtonIds }
-        for (cur in pressed) NativeEmulator.nativeSetButtonState(0, cur, true)
-        if (hapticsEnabled && pressed.isNotEmpty()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        activeButtonIds.clear()
-        activeButtonIds += newActive
+        val more = newActive.any { it !in activeButtonIds }
+        hold(newActive)
+        if (hapticsEnabled && more) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         invalidate()
         return hitAny
     }
@@ -625,6 +927,11 @@ class VirtualControllerView @JvmOverloads constructor(
     private fun rgb(hex: Int) = 0xFF000000.toInt() or hex
 
     private companion object {
+        const val DPAD = "dpad"
+        const val FACES = "faces"
+        const val AB = "ab"
+        const val AB_SIZE = 0.76f
+
         /** All in units: the radius of a face button, a D-pad's seat against the D-pad, and the space beside them. */
         const val FACE = 0.63f
         const val SEAT = 1.20f

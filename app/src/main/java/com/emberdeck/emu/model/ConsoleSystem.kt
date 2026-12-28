@@ -121,6 +121,9 @@ enum class ConsoleSystem(
         accentColorHex = 0xFF1E88E5
     );
 
+    /** Dolphin's controllers have buttons that mean something else each. */
+    val hasAb: Boolean get() = this != WII
+
     val defaultCore: CoreSpec get() = cores.first()
 
     /** The first core each system had. Its save states carry no core name. */

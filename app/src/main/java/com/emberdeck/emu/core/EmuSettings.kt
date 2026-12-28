@@ -2,8 +2,10 @@ package com.emberdeck.emu.core
 
 import android.content.Context
 import com.emberdeck.emu.model.ConsoleSystem
+import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
+import com.emberdeck.emu.model.TouchLayout
 import com.emberdeck.emu.model.WiiController
 import org.json.JSONObject
 
@@ -37,6 +39,51 @@ class EmuSettings(context: Context) {
     var grips: Boolean
         get() = prefs.getBoolean("grips", true)
         set(v) = prefs.edit().putBoolean("grips", v).apply()
+
+    /** Whether the touch controls go away while a controller is connected. */
+    var hideWithPad: Boolean
+        get() = prefs.getBoolean("hide_with_pad", true)
+        set(v) = prefs.edit().putBoolean("hide_with_pad", v).apply()
+
+    /** How solid the touch controls are, in percent, or null for the usual: more over the picture than on the body. */
+    var touchOpacity: Int?
+        get() = prefs.getInt("touch_opacity", -1).takeIf { it >= 0 }
+        set(v) = prefs.edit().putInt("touch_opacity", v ?: -1).apply()
+
+    /** Whether controls jump to a grid while the player moves them. */
+    var snapToGrid: Boolean
+        get() = prefs.getBoolean("snap_grid", true)
+        set(v) = prefs.edit().putBoolean("snap_grid", v).apply()
+
+    /** One more button that presses A and B together. There is more room for it beside two buttons than four. */
+    fun getAb(system: ConsoleSystem): Boolean =
+        system.hasAb && prefs.getBoolean("ab_${system.id}", system == ConsoleSystem.NES || system == ConsoleSystem.GBC || system == ConsoleSystem.GBA)
+
+    fun setAb(system: ConsoleSystem, on: Boolean) = prefs.edit().putBoolean("ab_${system.id}", on).apply()
+
+    /** Whether the D-pad can press two directions at once in this game. The Pokemon games only know one. */
+    fun getDiagonals(romId: String, title: String): Boolean =
+        prefs.getBoolean("diagonals_$romId", !Regex("pok[eé]mon", RegexOption.IGNORE_CASE).containsMatchIn(title))
+
+    fun setDiagonals(romId: String, on: Boolean) = prefs.edit().putBoolean("diagonals_$romId", on).apply()
+
+    /** Each Wii controller has buttons of its own, so they are remembered apart. */
+    private fun controls(system: ConsoleSystem, wii: WiiController) =
+        if (system == ConsoleSystem.WII) "${system.id}_${wii.id}" else system.id
+
+    fun getPadMapping(system: ConsoleSystem, wii: WiiController): PadMapping =
+        PadMapping.load(prefs.getString("pad_${controls(system, wii)}", null))
+
+    fun setPadMapping(system: ConsoleSystem, wii: WiiController, mapping: PadMapping) =
+        save("pad_${controls(system, wii)}", mapping.save().takeIf { mapping != PadMapping.DEFAULT })
+
+    fun getTouchLayout(system: ConsoleSystem, wii: WiiController, portrait: Boolean): TouchLayout =
+        TouchLayout.load(prefs.getString("touch_${controls(system, wii)}_$portrait", null))
+
+    fun setTouchLayout(system: ConsoleSystem, wii: WiiController, portrait: Boolean, layout: TouchLayout) =
+        save("touch_${controls(system, wii)}_$portrait", layout.save().takeIf { !layout.isDefault })
+
+    private fun save(key: String, value: String?) = prefs.edit().putString(key, value).apply()
 
     fun getShader(system: ConsoleSystem): Int =
         prefs.getInt("shader_${system.id}", defaultShader(system))
@@ -95,7 +142,7 @@ class EmuSettings(context: Context) {
     }
 
     companion object {
-        private val PER_GAME = listOf("core_", "wii_controller_")
+        private val PER_GAME = listOf("core_", "wii_controller_", "diagonals_")
 
         fun defaultShader(system: ConsoleSystem): Int = when (system) {
             ConsoleSystem.NES, ConsoleSystem.SNES -> NativeEmulator.SHADER_CRT

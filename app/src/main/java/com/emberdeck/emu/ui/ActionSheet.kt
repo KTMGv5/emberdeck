@@ -12,13 +12,14 @@ import com.emberdeck.emu.databinding.ItemSheetRowBinding
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 
-/** One line of an [ActionSheet]. With [on] it is a switch and the sheet stays open. */
+/** One line of an [ActionSheet]. With [on] it is a switch and the sheet stays open, as it does with [live], a detail that can change. */
 class SheetRow(
     val icon: Int,
     val title: String,
     val detail: String = "",
     val on: Boolean? = null,
     val tint: Int = 0,
+    val live: (() -> String)? = null,
     val action: (Boolean) -> Unit
 ) {
     companion object {
@@ -28,7 +29,9 @@ class SheetRow(
 
 /** A list of choices that slides up from the bottom. */
 object ActionSheet {
-    fun show(activity: AppCompatActivity, title: String, rows: List<SheetRow>, note: String = "") {
+    /** Returns what brings the [SheetRow.live] details up to date. */
+    fun show(activity: AppCompatActivity, title: String, rows: List<SheetRow>, note: String = ""): () -> Unit {
+        val live = mutableListOf<() -> Unit>()
         val dialog = BottomSheetDialog(activity)
         val dp = activity.resources.displayMetrics.density
         val pad = (20 * dp).toInt()
@@ -54,8 +57,12 @@ object ActionSheet {
             b.icon.setImageResource(row.icon)
             b.icon.imageTintList = ColorStateList.valueOf(if (row.tint != 0) row.tint else activity.lookColor(R.attr.gold))
             b.title.text = row.title
-            b.detail.text = row.detail
-            b.detail.visibility = if (row.detail.isEmpty()) View.GONE else View.VISIBLE
+            fun detail(text: String) {
+                b.detail.text = text
+                b.detail.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+            }
+            detail(row.live?.invoke() ?: row.detail)
+            if (row.live != null) live += { detail(row.live.invoke()) }
             if (row.on != null) {
                 b.toggle.visibility = View.VISIBLE
                 b.toggle.isChecked = row.on
@@ -65,7 +72,7 @@ object ActionSheet {
                     b.toggle.toggle()
                     row.action(b.toggle.isChecked)
                 } else {
-                    dialog.dismiss()
+                    if (row.live == null) dialog.dismiss()
                     row.action(true)
                 }
             }
@@ -76,5 +83,6 @@ object ActionSheet {
         dialog.behavior.skipCollapsed = true
         dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
         dialog.show()
+        return { live.forEach { it() } }
     }
 }

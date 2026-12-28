@@ -3,7 +3,6 @@ package com.emberdeck.emu.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.RectF
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.Palette
 import com.emberdeck.emu.model.Skin
@@ -23,7 +22,7 @@ object SkinPreview {
         val art = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         Canvas(art).apply {
             val tall = (w * 1.3f).toInt()
-            drawBitmap(ShellArt.render(skin, look.shell, w, tall + 1, RectF(0f, 0f, w.toFloat(), tall.toFloat()), unit, 0f, 0f), 0f, 0f, null)
+            drawBitmap(ShellArt.render(skin, look.shell, w, tall, unit, 0f), 0f, 0f, null)
             fun put(b: Bitmap, x: Float, y: Float) = drawBitmap(b, x - b.width / 2f, y - b.height / 2f, null)
             put(ControlArt.dish(unit * 1.2f, 0.20f), w * 0.29f, h * 0.5f)
             put(ControlArt.dpad(unit, look.dpad, skin.finish, skin.accent), w * 0.29f, h * 0.5f)

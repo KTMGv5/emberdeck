@@ -30,8 +30,19 @@ class DeviceLayoutTest {
     @Test
     fun uprightTheBodyMeetsThePicture() {
         val gbc = layout(1080, 2340, 10f / 9)
-        assertEquals(gbc.pictureTop + gbc.pictureHeight + 20, gbc.shellTop)
-        assertEquals(200, gbc.pictureTop)
+        // Glass, a name below it, and a gap
+        assertEquals(gbc.pictureTop + gbc.pictureHeight + gbc.rim + gbc.strip + 20f, gbc.shellTop.toFloat(), 2f)
+        assertEquals(200f + gbc.rim, gbc.pictureTop.toFloat(), 2f)
+    }
+
+    @Test
+    fun theBodyGoesAllAround() {
+        for ((a, b) in screens) for (shape in shapes) for (two in listOf(false, true)) for (l in listOf(layout(a, b, shape, two), layout(b, a, shape, two))) {
+            val name = "${l.width} x ${l.height} $shape"
+            assertTrue(name, l.pictureTop - l.rim > 0 && l.bottomInset - l.rim > 0)
+            assertTrue(name, !l.portrait || l.pictureLeft - l.rim > 0)
+            assertEquals(name, l.height, l.topInset + l.pictureHeight + l.bottomInset)
+        }
     }
 
     @Test

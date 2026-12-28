@@ -155,6 +155,13 @@ object ControlArt {
     }
 
     const val HOME = "⌂"
+    const val MENU = "☰"
+
+    /** Three bars, one above the other. */
+    private fun bars(half: Float) = Path().apply {
+        val thick = half * 0.17f
+        for (y in listOf(-0.62f, 0f, 0.62f)) addRoundRect(RectF(-half, y * half - thick, half, y * half + thick), thick, thick, Path.Direction.CW)
+    }
 
     /** A round or capsule button. */
     fun button(hw: Float, hh: Float, color: Int, labelColor: Int, label: String, textSize: Float, pressed: Boolean, finish: Finish = Finish.PLASTIC, accent: Int = 0): Bitmap {
@@ -194,6 +201,7 @@ object ControlArt {
             }
             val ink = if (finish == Finish.GLOW && pressed) Color.WHITE else labelColor
             if (label == HOME) drawPath(house(textSize * 0.52f), paint().apply { this.color = ink })
+            else if (label == MENU) drawPath(bars(textSize * 0.55f), paint().apply { this.color = ink })
             else if (label.isNotEmpty()) engraved(label, textSize, ink)
         }
     }

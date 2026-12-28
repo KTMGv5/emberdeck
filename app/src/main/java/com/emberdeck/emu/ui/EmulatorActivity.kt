@@ -5,16 +5,17 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.res.Configuration
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.text.format.DateUtils
-import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -32,6 +33,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.R
@@ -52,6 +54,7 @@ import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
+import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.WiiController
@@ -82,6 +85,9 @@ class EmulatorActivity : AppCompatActivity() {
     private lateinit var sramPath: String
 
     private var touchControlsVisible = true
+    private var touchTile: MaterialButton? = null
+    private var padName: String? = null
+    private val pads = PadInput(::padTarget)
     private var fastForward = false
     private var muted = false
     private lateinit var settings: EmuSettings
@@ -159,7 +165,7 @@ class EmulatorActivity : AppCompatActivity() {
         applyColors(live = false)
         NativeEmulator.rumbleListener = ::rumble
         applySkin()
-        binding.virtualController.configureForSystem(system, wiiController)
+        applyControls()
 
         binding.glSurfaceView.onGameLoaded = { ok, err ->
             binding.loadingOverlay.visibility = View.GONE
@@ -177,6 +183,7 @@ class EmulatorActivity : AppCompatActivity() {
             } else {
                 val coreName = NativeEmulator.nativeGetCoreName()
                 gameStarted = true
+                wakeQuickBar()
                 if (system == ConsoleSystem.WII) plugInWiiController()
                 applyCheats()
                 startAchievements()
@@ -196,6 +203,7 @@ class EmulatorActivity : AppCompatActivity() {
         NativeEmulator.nativeSetAmbient(settings.ambientGlow)
         NativeEmulator.nativeSetMuted(false)
         binding.virtualController.hapticsEnabled = settings.haptics
+        binding.virtualController.onMenu = { if (!menuOpen) openMenu() }
         binding.virtualController.onScreenTouch = binding.glSurfaceView::stylus
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
@@ -211,8 +219,9 @@ class EmulatorActivity : AppCompatActivity() {
         binding.tvLoading.text = "Starting $romTitle"
         setupQuickBar()
         setupPauseMenu()
+        setupLayoutEditor()
         onBackPressedDispatcher.addCallback(this) {
-            if (menuOpen) closeMenu() else openMenu()
+            if (editing) stopEditing() else if (menuOpen) closeMenu() else openMenu()
         }
 
         binding.glSurfaceView.startEmulation(
@@ -230,6 +239,9 @@ class EmulatorActivity : AppCompatActivity() {
         enableImmersiveMode()
         resumedAt = SystemClock.elapsedRealtime()
         binding.glSurfaceView.onResume()
+        inputManager.registerInputDeviceListener(padListener, null)
+        checkPads()
+        tv.start()
         autoSaveJob?.cancel()
         autoSaveJob = lifecycleScope.launch {
             while (isActive) {
@@ -247,6 +259,9 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        inputManager.unregisterInputDeviceListener(padListener)
+        tv.stop()
+        pads.releaseAll() // their release would go to another app
         followJob?.cancel()
         autoSaveJob?.cancel()
         autoSaveJob = null
@@ -297,12 +312,14 @@ class EmulatorActivity : AppCompatActivity() {
         val ctrl = binding.virtualController
         ctrl.setPicture(pictureAspect, top, cutout.left, cutout.right)
         placeQuickBar(barTop)
-        val bottom = if (portrait && touchControlsVisible && ctrl.width == w) ctrl.frame.bottomInset else 0
-        NativeEmulator.nativeSetPictureInsets(top, bottom)
+        // The picture goes exactly into the hole of the console body
+        val body = touchControlsVisible && ctrl.width == w && ctrl.height == h
+        NativeEmulator.nativeSetPictureInsets(if (body) ctrl.frame.topInset else top, if (body) ctrl.frame.bottomInset else 0)
 
         val side = ((if (portrait) 16 else 44) * dp).toInt()
         fitTiles(w - 2 * side)
         val edge = (14 * dp).toInt()
+        binding.layoutEditor.root.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = barTop }
         binding.pauseMenu.menuContent.setPadding(side, edge + if (portrait) cutout.top else 0, side, edge)
         if (menuOpen) refreshSlots()
     }
@@ -339,6 +356,7 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.skin = settings.skin
         binding.virtualController.customColors = settings.skinColors
         binding.virtualController.showGrips = settings.grips
+        binding.virtualController.gameTitle = romTitle
         if (gameStarted) placePicture()
     }
 
@@ -346,6 +364,8 @@ class EmulatorActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         // Buttons move under the player's fingers, so let go of whatever was held
         binding.virtualController.releaseAll()
+        applyTouchLayout()
+        if (editing) refreshEditor()
         if (system == ConsoleSystem.N3DS) applyScreenLayout()
     }
 
@@ -416,7 +436,58 @@ class EmulatorActivity : AppCompatActivity() {
             fastForward = !fastForward
             NativeEmulator.nativeSetFastForward(fastForward)
             binding.btnFastForward.isChecked = fastForward
+            wakeQuickBar()
         }
+        placeMenuButton()
+    }
+
+    /** The console body has a Menu button of its own, but a screen reader can't find that one. */
+    private fun placeMenuButton() {
+        val needed = !touchControlsVisible || readsAloud
+        binding.btnMenu.visibility = if (needed) View.VISIBLE else View.GONE
+    }
+
+    private val readsAloud get() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+
+    private val fadeQuickBar = Runnable {
+        if (readsAloud) return@Runnable
+        val bar = binding.quickBar
+        // While fast forward is on, a hint of it stays
+        val rest = if (fastForward) 0.35f else 0f
+        bar.animate().alpha(rest).setDuration(400).withEndAction {
+            // So that touches go through to the game
+            if (rest == 0f && bar.visibility == View.VISIBLE) bar.visibility = View.INVISIBLE
+        }.start()
+    }
+
+    /** Shows the quick bar for a few seconds. */
+    private fun wakeQuickBar() {
+        if (menuOpen || editing) return
+        val bar = binding.quickBar
+        bar.removeCallbacks(fadeQuickBar)
+        bar.animate().cancel()
+        bar.alpha = 1f
+        bar.visibility = View.VISIBLE
+        bar.postDelayed(fadeQuickBar, BAR_SHOWN_MS)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> if (gameStarted && wakesQuickBar(event.x, event.y)) {
+                wakeQuickBar()
+                binding.quickBar.removeCallbacks(fadeQuickBar) // not while a finger holds rewind
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (gameStarted && binding.quickBar.alpha == 1f && binding.quickBar.visibility == View.VISIBLE) wakeQuickBar()
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    /** A tap where the bar is, or on the picture if the game itself has no use for that. */
+    private fun wakesQuickBar(x: Float, y: Float): Boolean {
+        val bar = binding.quickBar
+        val near = 12 * resources.displayMetrics.density
+        if (x in bar.x - near..bar.x + bar.width + near && y in bar.y - near..bar.y + bar.height + near) return true
+        return !system.hasTouchPointer && (!touchControlsVisible || binding.virtualController.isOnPicture(x, y))
     }
 
     private fun plugInWiiController() {
@@ -440,7 +511,7 @@ class EmulatorActivity : AppCompatActivity() {
                 setOnClickListener {
                     wiiController = option
                     settings.setWiiController(romId, option)
-                    binding.virtualController.configureForSystem(system, option)
+                    applyControls()
                     plugInWiiController()
                 }
             })
@@ -578,6 +649,9 @@ class EmulatorActivity : AppCompatActivity() {
         menu.tvMenuTitle.text = romTitle
         menu.btnResume.setOnClickListener { closeMenu() }
         menu.btnExit.setOnClickListener { finish() }
+        menu.btnEditLayout.setOnClickListener { startEditing() }
+        menu.btnPadButtons.setOnClickListener { PadRemap(this, system, wiiController) { pads.mapping = it }.show() }
+        menu.btnTv.setOnClickListener { showTvDialog() }
         menu.btnLink.setOnClickListener { showLinkDialog() }
         menu.btnReset.setOnClickListener {
             if (refusedWhileLinked()) return@setOnClickListener
@@ -614,7 +688,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
         markFilter()
 
-        for (skin in Skin.entries) {
+        for (skin in Skin.available) {
             val b = ItemFilterBinding.inflate(layoutInflater, menu.skinRow, true)
             b.name.text = skin.label
             b.card.contentDescription = skin.label
@@ -636,10 +710,21 @@ class EmulatorActivity : AppCompatActivity() {
             if (!it) vibrator?.cancel()
             binding.virtualController.hapticsEnabled = it
         }
-        addOption(R.drawable.ic_gamepad, "Touch controls", touchControlsVisible) {
-            touchControlsVisible = it
-            binding.virtualController.visibility = if (it) View.VISIBLE else View.GONE
+        touchTile = addOption(R.drawable.ic_gamepad, "Touch controls", touchControlsVisible) {
+            if (it != touchControlsVisible) showTouchControls(it)
+        }
+        addOption(R.drawable.ic_eye, "Hide with pad", settings.hideWithPad) {
+            settings.hideWithPad = it
+            if (padName != null) showTouchControls(!it)
+        }
+        if (system.hasAb) addOption(R.drawable.ic_gamepad, "AB button", settings.getAb(system)) {
+            settings.setAb(system, it)
+            applyControls()
             placePicture()
+        }
+        addOption(R.drawable.ic_gamepad, "Diagonals", settings.getDiagonals(romId, matchName)) {
+            settings.setDiagonals(romId, it)
+            binding.virtualController.diagonals = it
         }
         addOption(R.drawable.ic_glow, "Ambient glow", settings.ambientGlow) {
             settings.ambientGlow = it
@@ -653,7 +738,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private fun addOption(icon: Int, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    private fun addOption(icon: Int, label: String, checked: Boolean, onChange: (Boolean) -> Unit): MaterialButton {
         val group = binding.pauseMenu.tileOptions
         val tile = ItemTileBinding.inflate(layoutInflater, group, true).root
         fun name(on: Boolean) {
@@ -667,6 +752,7 @@ class EmulatorActivity : AppCompatActivity() {
             name(on)
             onChange(on)
         }
+        return tile
     }
 
     private fun markFilter() = mark(binding.pauseMenu.filterRow, settings.getShader(system))
@@ -723,11 +809,15 @@ class EmulatorActivity : AppCompatActivity() {
         }
         // A linked partner keeps running, so pausing would desync or drop the connection
         binding.glSurfaceView.paused = !NativeEmulator.nativeIsLinkActive()
+        pads.releaseAll()
+        setSticks(0f, 0f, 0f, 0f)
         NativeEmulator.nativeSetRewinding(false)
         binding.virtualController.releaseAll()
         for (id in NativeEmulator.BTN_B..NativeEmulator.BTN_R3) {
             NativeEmulator.nativeSetButtonState(0, id, false)
         }
+        binding.quickBar.removeCallbacks(fadeQuickBar)
+        binding.quickBar.animate().cancel()
         binding.quickBar.visibility = View.GONE
         refreshSlots()
         refreshFilters()
@@ -742,7 +832,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun closeMenu() {
         binding.pauseMenu.root.visibility = View.GONE
-        binding.quickBar.visibility = View.VISIBLE
+        wakeQuickBar()
         binding.glSurfaceView.paused = false
     }
 
@@ -788,6 +878,25 @@ class EmulatorActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /* ---- On a big screen ---- */
+
+    private val tv by lazy {
+        TvOutput(this, binding.glSurfaceView) { name ->
+            if (name != null) Toast.makeText(this, "The game is on $name. Your phone is the controller.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showTvDialog() {
+        val name = tv.name
+        ActionSheet.show(this, "Play on a TV", listOf(
+            SheetRow(R.drawable.ic_tv, "Choose a TV", "Mirrors your phone to a Chromecast or another TV") {
+                if (!TvOutput.chooseMirror(this)) Toast.makeText(this, "This phone can't mirror its screen. A USB-C cable may work.", Toast.LENGTH_LONG).show()
+            },
+            SheetRow(R.drawable.ic_eye, "Hide the touch controls", "For playing with a controller, so the TV shows only the game", on = !touchControlsVisible) { showTouchControls(!it) }
+        ), if (name != null) "The game is on $name now." else
+            "Turn the phone sideways to fill the TV. Over the air there is a short delay, so quick games are easier with a cable. A TV or monitor on a USB-C cable shows only the game, if your phone can do that.")
     }
 
     /* ---- Linking two phones ---- */
@@ -896,6 +1005,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun askForAddress() {
         val input = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
             hint = "192.168.1.42"
             inputType = android.text.InputType.TYPE_CLASS_PHONE
         }
@@ -972,82 +1082,181 @@ class EmulatorActivity : AppCompatActivity() {
             if (event.action == KeyEvent.ACTION_UP) closeMenu()
             return true
         }
+        // The phone's own Back always goes back, even if a controller has one that does something else
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && !PadInput.isFromPad(event)) return super.dispatchKeyEvent(event)
+        val pressed = event.action == KeyEvent.ACTION_DOWN
+        if (menuOpen || editing) {
+            // Here a controller moves between the choices, and only the menu button keeps its meaning
+            val menuKey = pads.mapping[event.keyCode] == PadMapping.MENU && !PadMapping.isDirection(event.keyCode)
+            if (!menuKey) return super.dispatchKeyEvent(event)
+            if (pressed && event.repeatCount == 0) if (editing) stopEditing() else closeMenu()
+            return true
+        }
+        // Before the views, or Enter would press a button of the quick bar
+        if (pads.key(event.keyCode, pressed)) return true
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
-            if (menuOpen) closeMenu() else openMenu()
-            return true
-        }
-        // With the menu open the pad navigates it instead of playing the game
-        val btn = if (menuOpen) null else mapKeyCodeToButton(keyCode)
-        if (btn != null && event.repeatCount == 0) {
-            NativeEmulator.nativeSetButtonState(0, btn, true)
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        val btn = if (menuOpen) null else mapKeyCodeToButton(keyCode)
-        if (btn != null) {
-            NativeEmulator.nativeSetButtonState(0, btn, false)
-            return true
-        }
-        return super.onKeyUp(keyCode, event)
-    }
-
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
-        val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-        if (!menuOpen && isJoystick && event.action == MotionEvent.ACTION_MOVE) {
-            val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-            val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_LEFT, hatX < -0.5f)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_RIGHT, hatX > 0.5f)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_UP, hatY < -0.5f)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_DOWN, hatY > 0.5f)
-
-            val lx = (event.getAxisValue(MotionEvent.AXIS_X) * 32767f).toInt().toShort()
-            val ly = (event.getAxisValue(MotionEvent.AXIS_Y) * 32767f).toInt().toShort()
-            val rx = (event.getAxisValue(MotionEvent.AXIS_Z) * 32767f).toInt().toShort()
-            val ry = (event.getAxisValue(MotionEvent.AXIS_RZ) * 32767f).toInt().toShort()
-            NativeEmulator.nativeSetAnalogState(0, NativeEmulator.ANALOG_LEFT, NativeEmulator.AXIS_X, lx)
-            NativeEmulator.nativeSetAnalogState(0, NativeEmulator.ANALOG_LEFT, NativeEmulator.AXIS_Y, ly)
-            NativeEmulator.nativeSetAnalogState(0, NativeEmulator.ANALOG_RIGHT, NativeEmulator.AXIS_X, rx)
-            NativeEmulator.nativeSetAnalogState(0, NativeEmulator.ANALOG_RIGHT, NativeEmulator.AXIS_Y, ry)
-
-            val lt = event.getAxisValue(MotionEvent.AXIS_LTRIGGER)
-            val rt = event.getAxisValue(MotionEvent.AXIS_RTRIGGER)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_L2, lt > 0.5f)
-            NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_R2, rt > 0.5f)
-            return true
-        }
-        return super.onGenericMotionEvent(event)
+        if (menuOpen || editing || !PadInput.isJoystickMove(event)) return super.onGenericMotionEvent(event)
+        val (lx, ly) = PadInput.withoutDrift(event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
+        val (rx, ry) = PadInput.withoutDrift(event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ))
+        // On consoles without a stick, the left one is a second D-pad
+        pads.axes(PadInput.keysOf(event), if (binding.virtualController.hasLeftStick) emptySet() else PadInput.directions(lx, ly))
+        setSticks(lx, ly, rx, ry)
+        return true
     }
 
-    private fun mapKeyCodeToButton(keyCode: Int): Int? = when (keyCode) {
-        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_Z -> NativeEmulator.BTN_B
-        KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_X -> NativeEmulator.BTN_A
-        KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_A -> NativeEmulator.BTN_Y
-        KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_S -> NativeEmulator.BTN_X
-        KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_Q -> NativeEmulator.BTN_L
-        KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_W -> NativeEmulator.BTN_R
-        KeyEvent.KEYCODE_BUTTON_L2 -> NativeEmulator.BTN_L2
-        KeyEvent.KEYCODE_BUTTON_R2 -> NativeEmulator.BTN_R2
-        KeyEvent.KEYCODE_BUTTON_THUMBL -> NativeEmulator.BTN_L3
-        KeyEvent.KEYCODE_BUTTON_THUMBR -> NativeEmulator.BTN_R3
-        KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_SHIFT_RIGHT -> NativeEmulator.BTN_SELECT
-        KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_ENTER -> NativeEmulator.BTN_START
-        KeyEvent.KEYCODE_DPAD_UP -> NativeEmulator.BTN_UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> NativeEmulator.BTN_DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> NativeEmulator.BTN_LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> NativeEmulator.BTN_RIGHT
-        else -> null
+    private fun setSticks(lx: Float, ly: Float, rx: Float, ry: Float) {
+        fun set(stick: Int, axis: Int, value: Float) = NativeEmulator.nativeSetAnalogState(0, stick, axis, (value * 32767f).toInt().toShort())
+        set(NativeEmulator.ANALOG_LEFT, NativeEmulator.AXIS_X, lx)
+        set(NativeEmulator.ANALOG_LEFT, NativeEmulator.AXIS_Y, ly)
+        set(NativeEmulator.ANALOG_RIGHT, NativeEmulator.AXIS_X, rx)
+        set(NativeEmulator.ANALOG_RIGHT, NativeEmulator.AXIS_Y, ry)
+    }
+
+    private fun padTarget(target: Int, pressed: Boolean) {
+        when (target) {
+            PadMapping.MENU -> if (pressed) openMenu()
+            PadMapping.REWIND -> NativeEmulator.nativeSetRewinding(pressed)
+            PadMapping.AB -> {
+                NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_A, pressed)
+                NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_B, pressed)
+            }
+            PadMapping.FAST_FORWARD -> if (pressed) binding.btnFastForward.performClick()
+            else -> NativeEmulator.nativeSetButtonState(0, target, pressed)
+        }
+    }
+
+    /* ---- Controllers coming and going ---- */
+
+    private val inputManager by lazy { getSystemService(InputManager::class.java) }
+    private val padListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(id: Int) = checkPads()
+        override fun onInputDeviceRemoved(id: Int) = checkPads()
+        override fun onInputDeviceChanged(id: Int) = checkPads()
+    }
+
+    private fun checkPads() {
+        val before = padName
+        val now = PadInput.connected(inputManager)
+        padName = now
+        if ((before == null) == (now == null)) return
+        if (now != null) {
+            if (!settings.hideWithPad) return
+            showTouchControls(false)
+            if (gameStarted) Toast.makeText(this, "$now connected, touch controls hidden", Toast.LENGTH_SHORT).show()
+        } else {
+            pads.releaseAll()
+            setSticks(0f, 0f, 0f, 0f)
+            showTouchControls(true)
+            if (!gameStarted) return
+            // Its battery may have run out in the middle of a jump
+            if (!menuOpen && !editing) openMenu()
+            Toast.makeText(this, "Controller disconnected", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showTouchControls(on: Boolean) {
+        if (editing) {
+            touchAfterEditing = on
+            return
+        }
+        touchControlsVisible = on
+        touchTile?.isChecked = on
+        binding.virtualController.releaseAll()
+        binding.virtualController.visibility = if (on) View.VISIBLE else View.GONE
+        placeMenuButton()
+        wakeQuickBar()
+        placePicture()
+    }
+
+    /* ---- Moving and resizing the touch controls ---- */
+
+    private val editing get() = binding.virtualController.editing
+    private var touchAfterEditing = true
+
+    /** What is on the controls, where, and what a controller's buttons do. */
+    private fun applyControls() {
+        binding.virtualController.configureForSystem(system, wiiController, settings.getAb(system))
+        binding.virtualController.opacity = settings.touchOpacity?.let { it / 100f }
+        binding.virtualController.diagonals = settings.getDiagonals(romId, matchName)
+        pads.mapping = settings.getPadMapping(system, wiiController)
+        applyTouchLayout()
+    }
+
+    private fun applyTouchLayout() {
+        binding.virtualController.touchLayout = settings.getTouchLayout(system, wiiController, isPortrait)
+    }
+
+    private fun setupLayoutEditor() {
+        val editor = binding.layoutEditor
+        val controls = binding.virtualController
+        fun save() = settings.setTouchLayout(system, wiiController, isPortrait, controls.touchLayout)
+        controls.onEdit = {
+            save()
+            refreshEditor()
+        }
+        editor.sizeSlider.setLabelFormatter { "${(it * 100).toInt()}%" }
+        editor.opacitySlider.setLabelFormatter { "${it.toInt()}%" }
+        editor.sizeSlider.addOnChangeListener { _, value, byPlayer ->
+            if (byPlayer) {
+                controls.editScale = value
+                save()
+            }
+        }
+        editor.opacitySlider.addOnChangeListener { _, value, byPlayer ->
+            if (byPlayer) {
+                settings.touchOpacity = value.toInt()
+                controls.opacity = value / 100f
+            }
+        }
+        editor.cbSnap.isChecked = settings.snapToGrid
+        controls.snap = settings.snapToGrid
+        editor.cbSnap.setOnCheckedChangeListener { _, on ->
+            settings.snapToGrid = on
+            controls.snap = on
+        }
+        editor.btnEditorReset.setOnClickListener {
+            if (!controls.hasSelection) {
+                settings.touchOpacity = null
+                controls.opacity = null
+            }
+            controls.resetEdit()
+        }
+        editor.btnEditorDone.setOnClickListener { stopEditing() }
+    }
+
+    private fun refreshEditor() {
+        val editor = binding.layoutEditor
+        val one = binding.virtualController.hasSelection
+        editor.tvEditorHint.text = if (one) "Drag to move, pinch or slide to resize. Tap an empty place to let go."
+        else "Tap a control to change it. With none chosen, the size is for all of them."
+        editor.btnEditorReset.text = if (one) "Reset this one" else "Reset all"
+        editor.opacitySlider.value = (settings.touchOpacity ?: if (binding.virtualController.isFloating) 80 else 100).toFloat().coerceIn(15f, 100f)
+        editor.sizeSlider.value = binding.virtualController.editScale.coerceIn(editor.sizeSlider.valueFrom, editor.sizeSlider.valueTo)
+    }
+
+    /** From the pause menu, so the game stands still already. */
+    private fun startEditing() {
+        touchAfterEditing = touchControlsVisible
+        showTouchControls(true)
+        binding.virtualController.editing = true
+        binding.pauseMenu.root.visibility = View.GONE
+        refreshEditor()
+        binding.layoutEditor.root.visibility = View.VISIBLE
+    }
+
+    private fun stopEditing() {
+        binding.virtualController.editing = false
+        binding.layoutEditor.root.visibility = View.GONE
+        showTouchControls(touchAfterEditing)
+        closeMenu()
     }
 
     companion object {
         private const val RUMBLE_MS = 700L
+        private const val BAR_SHOWN_MS = 3000L
         const val EXTRA_SYSTEM_ID = "extra_system_id"
         const val EXTRA_ROM_PATH = "extra_rom_path"
         const val EXTRA_ROM_TITLE = "extra_rom_title"

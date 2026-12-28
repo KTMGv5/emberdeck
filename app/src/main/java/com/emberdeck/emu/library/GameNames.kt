@@ -76,7 +76,8 @@ object GameNames {
         val regions = Name(title).regions.ifEmpty { Name(best).regions }
         return listOf(best) + all.drop(1).filter {
             val name = Name(it)
-            name.device != null && (name.regions intersect (regions + "world")).isNotEmpty()
+            name.device != null && (name.regions intersect (regions + "world")).isNotEmpty() &&
+                (name.revision == null || name.revision == Name(title).revision)
         }
     }
 

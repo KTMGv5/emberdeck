@@ -46,9 +46,12 @@ object CheatCodes {
 
 /** The collection of known codes that comes with the app. */
 class CheatCollection(private val context: Context) {
-    class Found(val cheats: List<Cheat>, val otherVersion: String?)
+    /** [lists]: all there are for the game, best first. [otherVersion]: what the codes were made for, if not for this one. */
+    class Found(val cheats: List<Cheat>, val otherVersion: String?, val lists: List<String>)
 
-    suspend fun find(system: ConsoleSystem, title: String): Found = withContext(Dispatchers.IO) {
+    /** [chosen]: the list to use, or null for those that fit best. */
+    suspend fun find(system: ConsoleSystem, title: String, chosen: String? = null): Found = withContext(Dispatchers.IO) {
+        var all = emptyList<String>()
         var wanted = emptyMap<String, String>()
         val lists = HashMap<String, List<Cheat>>()
         ZipInputStream(context.assets.open("cheats/${system.id}.zip").buffered(1 shl 16)).use { zip ->
@@ -57,7 +60,9 @@ class CheatCollection(private val context: Context) {
                 if (entry.name == "names.txt") {
                     val names = zip.readBytes().decodeToString().split('\n')
                     val numbers = names.withIndex().associate { (i, name) -> name to i.toString() }
-                    wanted = GameNames.matchCheats(title, names).associateBy { numbers.getValue(it) }
+                    all = GameNames.match(title, names)
+                    val use = if (chosen in all) listOf(chosen!!) else GameNames.matchCheats(title, names)
+                    wanted = use.associateBy { numbers.getValue(it) }
                     if (wanted.isEmpty()) break
                 } else wanted[entry.name]?.let { name ->
                     lists[name] = zip.readBytes().decodeToString().split('\n').map { Cheat(it.substringBefore('\t'), it.substringAfter('\t')) }
@@ -68,7 +73,7 @@ class CheatCollection(private val context: Context) {
         val cheats = wanted.values.flatMap { lists[it].orEmpty() }.distinctBy { it.code }
             .filter { CheatCodes.parse(system, it.code) != null }
         val best = wanted.values.firstOrNull()
-        Found(cheats, best?.takeIf { GameNames.isOtherVersion(title, it) })
+        Found(cheats, best?.takeIf { GameNames.isOtherVersion(title, it) }, all)
     }
 }
 
@@ -78,10 +83,14 @@ class GameCheats(private val file: File, private val system: ConsoleSystem) {
         private set
     var on: Set<String> = emptySet()
         private set
+    /** The version of the game whose codes the player wants, or null for the one that fits best. */
+    var list: String? = null
+        private set
 
     init {
         runCatching {
             val saved = JSONObject(file.readText())
+            list = saved.optString("list").ifEmpty { null }
             val list = saved.getJSONArray("mine")
             mine = List(list.length()) { i -> list.getJSONObject(i).let { Cheat(it.getString("name"), it.getString("code")) } }
             val active = saved.getJSONArray("on")
@@ -107,13 +116,21 @@ class GameCheats(private val file: File, private val system: ConsoleSystem) {
         save()
     }
 
+    /** Codes of another version would do something else in this one, so only [known] and the player's own stay on. */
+    fun use(newList: String?, known: List<Cheat>) {
+        list = newList
+        val fine = (known + mine).map { it.code }.toSet()
+        on = on.filterTo(LinkedHashSet()) { it in fine }
+        save()
+    }
+
     fun allOff() {
         on = emptySet()
         save()
     }
 
     private fun save() {
-        if (mine.isEmpty() && on.isEmpty()) {
+        if (mine.isEmpty() && on.isEmpty() && list == null) {
             file.delete()
             return
         }
@@ -121,7 +138,7 @@ class GameCheats(private val file: File, private val system: ConsoleSystem) {
         for (cheat in mine) list.put(JSONObject().put("name", cheat.name).put("code", cheat.code))
         file.parentFile?.mkdirs()
         val next = File(file.path + ".tmp")
-        next.writeText(JSONObject().put("mine", list).put("on", JSONArray(on)).toString(2))
+        next.writeText(JSONObject().put("mine", list).put("on", JSONArray(on)).put("list", list).toString(2))
         next.renameTo(file)
     }
 }

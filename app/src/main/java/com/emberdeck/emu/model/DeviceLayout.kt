@@ -1,22 +1,29 @@
 package com.emberdeck.emu.model
 
 /**
- * Where the game's picture and the console body around it go, so that the two always touch.
- * Upright the body rises to just under the picture. Sideways it fills the space on both sides of it.
+ * Where the game's picture goes on a screen that is drawn as one whole console. The picture sits
+ * behind a pane of glass with the body all around it, and the controls are below it when upright and
+ * on both sides of it when sideways.
  */
 class DeviceLayout(
     val width: Int,
     val height: Int,
     aspect: Float,
-    /** Kept free above the picture when upright, for the camera and the quick buttons. */
+    /** Kept free above the glass when upright, for the camera and the quick buttons. */
     top: Int,
-    /** Between the picture and the body when upright. */
-    private val gap: Int,
-    twoScreens: Boolean
+    /** Between the glass and the controls when upright. */
+    gap: Int,
+    twoScreens: Boolean,
+    /** Sideways, whether the body goes around the picture. Without it the picture is as big as it can be. */
+    wrap: Boolean = true
 ) {
     val portrait = height > width
 
-    /** Where the body starts when upright, or the full height. */
+    /** How far the glass reaches past the picture, and how much further below it, for a name. */
+    val rim: Int
+    val strip: Int
+
+    /** Where the part with the controls starts when upright, or the full height. */
     val shellTop: Int
     val pictureLeft: Int
     val pictureTop: Int
@@ -25,27 +32,39 @@ class DeviceLayout(
 
     init {
         if (portrait) {
-            // Two stacked screens need the extra room, and thumbs need the rest
-            val lowest = height * (if (twoScreens) 0.62f else 0.56f)
-            val ideal = top + width / aspect + gap
-            shellTop = ideal.coerceIn(height * HIGHEST, lowest).toInt()
+            // Two stacked screens need all the room there is
+            rim = (width * (if (twoScreens) 0.012f else 0.022f)).toInt()
+            strip = if (twoScreens) 0 else (width * 0.05f).toInt()
+            val body = (width * (if (twoScreens) 0.012f else 0.022f)).toInt()
+            val lowest = (height * (if (twoScreens) 0.62f else 0.56f)).toInt()
+            val around = top + 2 * rim + strip + gap
+            val fullWidth = width - 2 * (rim + body)
+            val room = (lowest - around).coerceAtLeast(1)
+            pictureHeight = minOf(fullWidth / aspect, room.toFloat()).toInt().coerceAtLeast(1)
+            pictureWidth = minOf(fullWidth, (pictureHeight * aspect).toInt())
+            val ideal = around + pictureHeight
+            shellTop = maxOf(ideal, (height * HIGHEST).toInt())
+            pictureTop = top + rim + (shellTop - ideal) / 2
         } else {
+            rim = if (wrap) (height * 0.018f).toInt() else 0
+            strip = 0
+            val margin = if (wrap) rim + (height * 0.022f).toInt() else 0
+            val room = height - 2 * margin
+            val fits = room * aspect <= width
+            pictureHeight = if (fits) room else (width / aspect).toInt()
+            pictureWidth = if (fits) (room * aspect).toInt() else width
             shellTop = height
+            pictureTop = (height - pictureHeight) / 2
         }
-        val areaTop = if (portrait) top else 0
-        val areaHeight = (if (portrait) shellTop - gap - top else height).coerceAtLeast(1)
-        val full = areaHeight * aspect
-        pictureWidth = if (full <= width) full.toInt() else width
-        pictureHeight = if (full <= width) areaHeight else (width / aspect).toInt()
         pictureLeft = (width - pictureWidth) / 2
-        pictureTop = areaTop + (areaHeight - pictureHeight) / 2
     }
 
-    /** How much of the bottom the picture may not use when upright. */
-    val bottomInset get() = height - shellTop + gap
+    /** What the picture may not use of the top and bottom of the screen. */
+    val topInset get() = pictureTop
+    val bottomInset get() = height - pictureTop - pictureHeight
 
-    /** Free on each side of the picture when sideways. */
-    val side get() = if (portrait) 0 else pictureLeft
+    /** Free on each side of the glass when sideways. */
+    val side get() = if (portrait) 0 else (pictureLeft - rim).coerceAtLeast(0)
 
     /**
      * How much the controls must shrink to fit beside the picture if they need [need] pixels,

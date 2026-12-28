@@ -2,10 +2,13 @@ package com.emberdeck.emu.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.opengl.EGL14
+import android.opengl.EGLSurface
 import android.opengl.GLSurfaceView
 import android.util.AttributeSet
 import android.util.Log
 import android.view.MotionEvent
+import android.view.Surface
 import com.emberdeck.emu.core.NativeEmulator
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -201,6 +204,62 @@ class EmulatorGLSurfaceView @JvmOverloads constructor(
     // Libretro pointer range is [-0x7FFF, +0x7FFF]
     private fun toPointer(f: Float): Short = ((f.coerceIn(0f, 1f) * 2f - 1f) * 0x7FFF).toInt().toShort()
 
+    /* ---- The same picture on a TV ---- */
+
+    private class Tv(val display: android.opengl.EGLDisplay, val surface: EGLSurface, val width: Int, val height: Int)
+
+    /** GL thread. */
+    private var tv: Tv? = null
+
+    /** Draws every frame on [surface] too, or no longer if it is null. Returns once the old one isn't used any more. */
+    fun showOnTv(surface: Surface?, width: Int, height: Int) {
+        val latch = CountDownLatch(1)
+        queueEvent {
+            tv?.let { EGL14.eglDestroySurface(it.display, it.surface) }
+            tv = null
+            if (surface != null && surface.isValid) tv = openTv(surface, width, height)
+            latch.countDown()
+        }
+        try {
+            latch.await(1000L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+    }
+
+    private fun openTv(surface: Surface, width: Int, height: Int): Tv? {
+        val display = EGL14.eglGetCurrentDisplay()
+        val context = EGL14.eglGetCurrentContext()
+        val id = IntArray(1)
+        val count = IntArray(1)
+        val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
+        if (!EGL14.eglQueryContext(display, context, EGL14.EGL_CONFIG_ID, id, 0) ||
+            !EGL14.eglChooseConfig(display, intArrayOf(EGL14.EGL_CONFIG_ID, id[0], EGL14.EGL_NONE), 0, configs, 0, 1, count, 0) || count[0] < 1
+        ) return null
+        val window = try {
+            EGL14.eglCreateWindowSurface(display, configs[0], surface, intArrayOf(EGL14.EGL_NONE), 0)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+        if (window == null || window == EGL14.EGL_NO_SURFACE) {
+            Log.w("Emberdeck-EGL", "No surface for the TV: ${EGL14.eglGetError()}")
+            return null
+        }
+        return Tv(display, window, width, height)
+    }
+
+    private fun drawOnTv() {
+        val tv = tv ?: return
+        val context = EGL14.eglGetCurrentContext()
+        val draw = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
+        val read = EGL14.eglGetCurrentSurface(EGL14.EGL_READ)
+        if (EGL14.eglMakeCurrent(tv.display, tv.surface, tv.surface, context)) {
+            EGL14.eglSwapInterval(tv.display, 0) // the phone's screen sets the pace, not both
+            NativeEmulator.nativeRenderAlone(tv.width, tv.height)
+            EGL14.eglSwapBuffers(tv.display, tv.surface)
+        }
+        EGL14.eglMakeCurrent(tv.display, draw, read, context)
+    }
+
     private inner class EmuRenderer : Renderer {
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             NativeEmulator.nativeInitGL()
@@ -221,6 +280,7 @@ class EmulatorGLSurfaceView @JvmOverloads constructor(
                 if (paused) NativeEmulator.nativeIdleAchievements() else NativeEmulator.nativeRunFrame()
             }
             NativeEmulator.nativeRender()
+            drawOnTv()
         }
     }
 

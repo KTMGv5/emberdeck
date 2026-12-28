@@ -225,6 +225,11 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetButtonState(
 }
 
 JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeRenderAlone(JNIEnv * /*env*/, jobject /*thiz*/, jint w, jint h) {
+    gHost.renderFrameAlone(w, h);
+}
+
+JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeSetAnalogState(
     JNIEnv * /*env*/, jobject /*thiz*/, jint port, jint index, jint axisId, jshort value) {
     gHost.setAnalogState(port, index, axisId, static_cast<int16_t>(value));

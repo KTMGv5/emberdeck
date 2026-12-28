@@ -22,7 +22,8 @@ class ControlsPreviewActivity : AppCompatActivity() {
         view.demoPicture = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(96, 150, 120)) }
         view.configureForSystem(
             system,
-            WiiController.fromId(intent.getStringExtra("wii")) ?: WiiController.NUNCHUK
+            WiiController.fromId(intent.getStringExtra("wii")) ?: WiiController.NUNCHUK,
+            ab = intent.getBooleanExtra("ab", true)
         )
         setContentView(view)
         WindowCompat.setDecorFitsSystemWindows(window, false)

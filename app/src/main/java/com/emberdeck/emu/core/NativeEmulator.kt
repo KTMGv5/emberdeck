@@ -102,6 +102,8 @@ object NativeEmulator {
     /** GL thread only, once a game is loaded. */
     external fun nativeSetControllerDevice(device: Int)
     external fun nativeSetButtonState(port: Int, id: Int, pressed: Boolean)
+    /** GL thread only, with another surface current: draws the frame on it, with nothing else around. */
+    external fun nativeRenderAlone(width: Int, height: Int)
     external fun nativeSetAnalogState(port: Int, index: Int, axisId: Int, value: Short)
     external fun nativeSetPointerState(x: Short, y: Short, pressed: Boolean)
     external fun nativeSetShaderMode(mode: Int)

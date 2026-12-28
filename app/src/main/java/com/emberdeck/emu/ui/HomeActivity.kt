@@ -96,6 +96,7 @@ class HomeActivity : AppCompatActivity() {
         }
     }
 
+    private val patches = PatchScreens(this, { romLibrary }, ::refreshLibrary) { launchRom(it) }
     private val externalCores = ExternalCoreScreens(this, { coreManager }, { romLibrary.queryFileName(it) })
 
     private val pickBiosLauncher = registerForActivityResult(
@@ -157,6 +158,7 @@ class HomeActivity : AppCompatActivity() {
         backups = SaveBackups(this, gameFolder)
         boxArt = BoxArt(this)
         pictureFor = savedInstanceState?.getString("pictureFor")
+        patches.restore(savedInstanceState)
         if (savedInstanceState == null && !WelcomeActivity.wasSeen(this)) {
             startActivity(Intent(this, WelcomeActivity::class.java))
         }
@@ -191,6 +193,7 @@ class HomeActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("pictureFor", pictureFor)
+        patches.save(outState)
     }
 
     override fun onResume() {
@@ -288,6 +291,8 @@ class HomeActivity : AppCompatActivity() {
             SheetRow(R.drawable.ic_backup, "Save backups", if (backups.isPossible) "After every game" else "Needs a games folder") { showBackups() },
             SheetRow.heading("Playing"),
             SheetRow(R.drawable.ic_vibration, "Vibration", on = settings.haptics) { settings.haptics = it },
+            SheetRow(R.drawable.ic_gamepad, "Controller buttons", "Choose what each one does") { PadRemap.choose(this) },
+            SheetRow(R.drawable.ic_eye, "Hide touch controls", "While a controller is connected", on = settings.hideWithPad) { settings.hideWithPad = it },
             SheetRow(R.drawable.ic_glow, "Ambient glow", "Colors of the game around the picture", on = settings.ambientGlow) { settings.ambientGlow = it },
             SheetRow(R.drawable.ic_trophy, "RetroAchievements", if (account.isSignedIn) "Signed in as ${account.user}" else "Not signed in") { showAchievementAccount() },
             SheetRow(R.drawable.ic_bluetooth, "Bluetooth link play", "Allow it for trading between phones") { requestMultiplayerPermissions() },
@@ -394,10 +399,12 @@ class HomeActivity : AppCompatActivity() {
         }
         val pad = (22 * resources.displayMetrics.density).toInt()
         val name = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
             hint = "User name"
             isSingleLine = true
         }
         val password = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
             hint = "Password"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
@@ -458,6 +465,7 @@ class HomeActivity : AppCompatActivity() {
                 pickFolderLauncher.launch(WelcomeActivity.START_FOLDER)
             })
             add(SheetRow(R.drawable.ic_plus, "Copy one game into the app") { pickRomLauncher.launch(arrayOf("*/*")) })
+            add(SheetRow(R.drawable.ic_patch, "Patch a game", "For fan translations and changed games") { patches.chooseGame() })
             add(SheetRow(R.drawable.ic_eye, "Show the games I hid") {
                 val n = romLibrary.unhideAll()
                 toast(if (n == 0) "No hidden games" else "$n ${if (n == 1) "game is" else "games are"} back")
@@ -501,6 +509,8 @@ class HomeActivity : AppCompatActivity() {
                 refreshLibrary()
             },
             SheetRow(R.drawable.ic_edit, "Rename") { showRename(entry) },
+            if (entry.system !in RomLibrary.PATCHABLE) null
+            else SheetRow(R.drawable.ic_patch, "Apply a patch", "Makes a changed copy from an IPS, UPS, BPS or xdelta file") { patches.choosePatch(entry) },
             SheetRow(R.drawable.ic_image, if (hasPicture) "Change the picture" else "Choose a picture", if (hasPicture) "" else "From your photos") {
                 pictureFor = entry.id
                 pickPictureLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -521,6 +531,7 @@ class HomeActivity : AppCompatActivity() {
     private fun showRename(entry: RomEntry) {
         val pad = (22 * resources.displayMetrics.density).toInt()
         val name = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
             setText(entry.label)
             isSingleLine = true
             selectAll()
