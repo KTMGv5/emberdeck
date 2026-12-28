@@ -55,6 +55,7 @@ import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
+import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
@@ -82,6 +83,7 @@ class EmulatorActivity : AppCompatActivity() {
     private lateinit var romPath: String
     private lateinit var romTitle: String
     private var matchName = ""
+    private var saveName = ""
     private lateinit var corePath: String
     private lateinit var sramPath: String
 
@@ -133,10 +135,10 @@ class EmulatorActivity : AppCompatActivity() {
         gameView = if (vulkan) EmulatorVulkanView(this) else EmulatorGLSurfaceView(this)
         binding.root.addView(gameView as View, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val saveBaseName = File(romPath).nameWithoutExtension
-        sramPath = File(coreManager.savesDir, "${system.id}_$saveBaseName.srm").absolutePath
-
-        library.find(romId)?.address?.let { LinkedFiles.register(this, romPath, Uri.parse(it)) }
+        val entry = library.find(romId)
+        saveName = entry?.saves ?: File(romPath).nameWithoutExtension
+        sramPath = coreManager.saveFile(system, saveName).absolutePath
+        entry?.address?.let { LinkedFiles.register(this, romPath, Uri.parse(it)) }
 
         if (romPath.isEmpty() || corePath.isEmpty()) {
             Toast.makeText(this, "Missing ROM or core path", Toast.LENGTH_LONG).show()
@@ -167,6 +169,8 @@ class EmulatorActivity : AppCompatActivity() {
             // Original detail uses the software renderer, which is the most accurate
             val mode = if (settings.getDetail(system) == 1) "software" else "opengl"
             NativeEmulator.nativeSetCoreOption("melonds_render_mode", mode, false)
+            applyScreenLayout()
+            applyTouchMode()
         }
         if (system == ConsoleSystem.N3DS) {
             ThreeDsSaves.sync(coreManager.savesDir, coreId)
@@ -193,6 +197,7 @@ class EmulatorActivity : AppCompatActivity() {
                     .show()
             } else {
                 val coreName = NativeEmulator.nativeGetCoreName()
+                game.withGame({ NativeEmulator.nativePictureScale() }) { scale -> if (scale != null) pictureScale = scale }
                 gameStarted = true
                 wakeQuickBar()
                 if (system == ConsoleSystem.WII) plugInWiiController()
@@ -223,7 +228,21 @@ class EmulatorActivity : AppCompatActivity() {
                 .show()
         }
 
-        NativeEmulator.nativeSetShaderMode(settings.getShader(system))
+        game.onEnded = { why ->
+            if (!isFinishing) MaterialAlertDialogBuilder(this)
+                .setTitle("The game has ended")
+                .setMessage(why.ifBlank { "It switched the console off, or crashed." })
+                .setPositiveButton("Start again") { _, _ ->
+                    intent.putExtra(EXTRA_RESUME, false)
+                    game.stopEmulationSync(sramPath)
+                    recreate()
+                }
+                .setNegativeButton("Close") { _, _ -> finish() }
+                .setCancelable(false)
+                .show()
+        }
+
+        applyFilter(settings.getShader(system))
         pictureScale = if (system.detailOption == null) 1 else settings.getDetail(system)
         NativeEmulator.nativeSetPictureScale(pictureScale)
         NativeEmulator.nativeSetAmbient(settings.ambientGlow)
@@ -231,6 +250,7 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.hapticsEnabled = settings.haptics
         binding.virtualController.onMenu = { if (!menuOpen) openMenu() }
         binding.virtualController.onScreenTouch = game::stylus
+        binding.virtualController.touchesGame = { x, y -> system.hasTouchPointer && game.isOnPicture(x, y) }
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
         }
@@ -269,6 +289,7 @@ class EmulatorActivity : AppCompatActivity() {
         inputManager.registerInputDeviceListener(padListener, null)
         checkPads()
         tv.start()
+        linkManager.setAway(false)
         autoSaveJob?.cancel()
         autoSaveJob = lifecycleScope.launch {
             while (isActive) {
@@ -292,6 +313,8 @@ class EmulatorActivity : AppCompatActivity() {
         followJob?.cancel()
         autoSaveJob?.cancel()
         autoSaveJob = null
+        // Before anything waits for the game, which may be waiting for the other phone
+        if (isFinishing) linkManager.stop() else linkManager.setAway(true)
         // Flush SRAM / unload BEFORE pausing the GLThread so saves actually hit disk
         if (isFinishing) {
             game.stopEmulationSync(sramPath) { saveAutoState() }
@@ -402,17 +425,52 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.releaseAll()
         applyTouchLayout()
         if (editing) refreshEditor()
-        if (system == ConsoleSystem.N3DS) applyScreenLayout()
+        if (system in TWO_SCREENS) applyScreenLayout()
     }
 
     private val isPortrait get() = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
 
     /** Portrait and landscape each remember their own arrangement. */
     private fun applyScreenLayout() {
-        val layout = settings.getScreenLayout(isPortrait)
-        NativeEmulator.nativeSetCoreOption(ScreenLayout.OPTION, layout.optionValue(coreId), true)
+        val layout: Any = if (system == ConsoleSystem.NDS) settings.getDsLayout(isPortrait).also {
+            NativeEmulator.nativeSetCoreOption(DsLayout.OPTION, it.optionValue, true)
+        } else settings.getScreenLayout(isPortrait).also {
+            NativeEmulator.nativeSetCoreOption(ScreenLayout.OPTION, it.optionValue(coreId), true)
+        }
         val chips = binding.pauseMenu.chipLayout
         for (i in 0 until chips.childCount) (chips.getChildAt(i) as Chip).let { it.isChecked = it.tag == layout }
+    }
+
+    /** With a controller the right stick moves a pointer over the DS's touch screen, and R2 touches there. */
+    private fun applyTouchMode() {
+        if (system != ConsoleSystem.NDS) return
+        val pad = PadInput.connected(inputManager) != null
+        NativeEmulator.nativeSetCoreOption("melonds_touch_mode", if (pad) "auto" else "touch", true)
+        NativeEmulator.nativeSetCoreOption("melonds_show_cursor", if (pad) "timeout" else "disabled", true)
+    }
+
+    private fun nextDsLayout() {
+        val all = DsLayout.entries
+        val next = all[(settings.getDsLayout(isPortrait).ordinal + 1) % all.size]
+        settings.setDsLayout(isPortrait, next)
+        applyScreenLayout()
+        Toast.makeText(this, next.label, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The core has a combination of buttons for it, which the game doesn't notice. */
+    private fun moveLid() {
+        fun press(on: Boolean) {
+            val keys = listOf(NativeEmulator.BTN_L2, NativeEmulator.BTN_Y)
+            // Y on its own would be for the game
+            for (key in if (on) keys else keys.asReversed()) NativeEmulator.nativeSetButtonState(0, key, on)
+        }
+        press(true)
+        binding.root.postDelayed({ press(false) }, 100)
+    }
+
+    private fun applyFilter(mode: Int) {
+        NativeEmulator.nativeSetShaderMode(mode)
+        game.curved = mode == NativeEmulator.SHADER_CRT
     }
 
     private fun applyColors(live: Boolean) {
@@ -431,11 +489,12 @@ class EmulatorActivity : AppCompatActivity() {
 
     /* ---- Auto-resume ---- */
 
-    private val autoStateFile get() = coreManager.autoStateFile(system, romPath, corePath)
+    private val autoStateFile get() = coreManager.autoStateFile(system, saveName, corePath)
 
-    /** GL thread. 3D consoles are skipped: their states are too big to write while closing. */
+    /** GL thread. 3DS and Wii are skipped: their states are too big to write while closing. */
     private fun saveAutoState() {
-        if (!system.defaultHwGl) NativeEmulator.nativeSaveState(autoStateFile.path)
+        if (game.ended) return
+        if (system.resumes) NativeEmulator.nativeSaveState(autoStateFile.path)
         if (romId.isNotEmpty()) Screenshots.capture(library.screenshotFile(romId))
     }
 
@@ -559,19 +618,42 @@ class EmulatorActivity : AppCompatActivity() {
         val menu = binding.pauseMenu
         menu.tvLayout.visibility = View.VISIBLE
         menu.chipLayout.visibility = View.VISIBLE
-        for (layout in ScreenLayout.entries) {
-            menu.chipLayout.addView(Chip(this).apply {
-                id = View.generateViewId()
-                tag = layout
-                text = layout.label
-                isCheckable = true
-                isChecked = layout == settings.getScreenLayout(isPortrait)
-                setOnClickListener {
-                    settings.setScreenLayout(isPortrait, layout)
-                    applyScreenLayout()
-                }
-            })
+        for (layout in ScreenLayout.entries) addLayoutChip(layout, layout.label, layout == settings.getScreenLayout(isPortrait)) {
+            settings.setScreenLayout(isPortrait, layout)
         }
+    }
+
+    private fun setupDsMenu() {
+        if (system != ConsoleSystem.NDS) return
+        val menu = binding.pauseMenu
+        menu.tvLayout.visibility = View.VISIBLE
+        menu.chipLayout.visibility = View.VISIBLE
+        for (layout in DsLayout.entries) addLayoutChip(layout, layout.label, layout == settings.getDsLayout(isPortrait)) {
+            settings.setDsLayout(isPortrait, layout)
+        }
+        ItemTileBinding.inflate(layoutInflater, menu.tileActions, true).root.apply {
+            text = "Close or open lid"
+            setIconResource(R.drawable.ic_reset)
+            updateLayoutParams { height = menu.btnExit.layoutParams.height }
+            setOnClickListener {
+                closeMenu()
+                moveLid()
+            }
+        }
+    }
+
+    private fun addLayoutChip(layout: Any, label: String, chosen: Boolean, choose: () -> Unit) {
+        binding.pauseMenu.chipLayout.addView(Chip(this).apply {
+            id = View.generateViewId()
+            tag = layout
+            text = label
+            isCheckable = true
+            isChecked = chosen
+            setOnClickListener {
+                choose()
+                applyScreenLayout()
+            }
+        })
     }
 
     private fun setupCoreChips() {
@@ -679,7 +761,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
     }
 
-    private val cheats by lazy { GameCheats(coreManager.cheatFile(system, romPath), system) }
+    private val cheats by lazy { GameCheats(coreManager.cheatFile(system, saveName), system) }
 
     private fun applyCheats(always: Boolean = false) {
         if (system !in CheatCodes.supported) return
@@ -698,6 +780,7 @@ class EmulatorActivity : AppCompatActivity() {
         setupDetailChips()
         setupGraphicsChips()
         setupThreeDsChips()
+        setupDsMenu()
         setupCoreChips()
         val menu = binding.pauseMenu
         menu.tvMenuTitle.text = romTitle
@@ -736,7 +819,7 @@ class EmulatorActivity : AppCompatActivity() {
             b.card.tag = mode
             b.card.setOnClickListener {
                 settings.setShader(system, mode)
-                NativeEmulator.nativeSetShaderMode(mode)
+                applyFilter(mode)
                 markFilter()
             }
         }
@@ -832,7 +915,7 @@ class EmulatorActivity : AppCompatActivity() {
             if (b.picture.drawable == null) b.picture.setImageBitmap(SkinPreview.render(this, b.card.tag as Skin, settings.skinColors, system))
         }
         val scale = pictureScale
-        val twoScreens = system == ConsoleSystem.NDS || system == ConsoleSystem.N3DS
+        val twoScreens = system in TWO_SCREENS
         game.withGame({ FilterPreview.sample(scale, twoScreens) }) { sample ->
             val picture = FilterPreview.orFlame(this, sample)
             for (item in binding.pauseMenu.filterRow.children) {
@@ -900,7 +983,7 @@ class EmulatorActivity : AppCompatActivity() {
                 row = LinearLayout(this)
                 rows.addView(row, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             }
-            val file = coreManager.stateFile(system, romPath, coreId, slot)
+            val file = coreManager.stateFile(system, saveName, coreId, slot)
             val thumb = File(file.path + ".png")
             val b = ItemStateSlotBinding.inflate(layoutInflater, row, true)
             val used = file.exists()
@@ -1106,6 +1189,8 @@ class EmulatorActivity : AppCompatActivity() {
         if (link.message.isEmpty()) binding.tvLinkBadge.visibility = View.GONE
         else showBadge(link.message + address, passing = link.state == LinkManager.State.IDLE || link.message.startsWith("Linked"))
         if (link.state != LinkManager.State.LINKED) {
+            // The menu can stop the game again
+            if (linkWatch != null && menuOpen) game.paused = true
             linkWatch?.cancel()
             linkWatch = null
         } else if (linkWatch == null) {
@@ -1196,6 +1281,10 @@ class EmulatorActivity : AppCompatActivity() {
                 NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_B, pressed)
             }
             PadMapping.FAST_FORWARD -> if (pressed) binding.btnFastForward.performClick()
+            PadMapping.LID -> if (pressed && system == ConsoleSystem.NDS) moveLid()
+            NativeEmulator.BTN_R3 -> if (system != ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, target, pressed) else if (pressed) nextDsLayout()
+            // A DS has none, and the core would take it as half of what closes the lid
+            NativeEmulator.BTN_L2 -> if (system != ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, target, pressed)
             else -> NativeEmulator.nativeSetButtonState(0, target, pressed)
         }
     }
@@ -1214,6 +1303,7 @@ class EmulatorActivity : AppCompatActivity() {
         val now = PadInput.connected(inputManager)
         padName = now
         if ((before == null) == (now == null)) return
+        applyTouchMode()
         if (now != null) {
             if (!settings.hideWithPad) return
             showTouchControls(false)
@@ -1329,6 +1419,7 @@ class EmulatorActivity : AppCompatActivity() {
     companion object {
         private const val RUMBLE_MS = 700L
         private const val BAR_SHOWN_MS = 3000L
+        private val TWO_SCREENS = setOf(ConsoleSystem.NDS, ConsoleSystem.N3DS)
         const val EXTRA_SYSTEM_ID = "extra_system_id"
         const val EXTRA_ROM_PATH = "extra_rom_path"
         const val EXTRA_ROM_TITLE = "extra_rom_title"

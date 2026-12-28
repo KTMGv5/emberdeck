@@ -14,3 +14,17 @@ enum class ScreenLayout(val id: String, val label: String, private val azahar: S
         fun fromId(id: String?): ScreenLayout? = entries.firstOrNull { it.id == id }
     }
 }
+
+/** How the two DS screens are arranged. */
+enum class DsLayout(val id: String, val label: String, val optionValue: String) {
+    STACKED("stacked", "Stacked", "top-bottom"),
+    SIDE_BY_SIDE("side", "Side by side", "left-right"),
+    BIG_TOP("big_top", "Big top screen", "largescreen-top"),
+    BIG_TOUCH("big_touch", "Big touch screen", "largescreen-bottom");
+
+    companion object {
+        const val OPTION = "melonds_screen_layout1"
+
+        fun fromId(id: String?): DsLayout = entries.firstOrNull { it.id == id } ?: STACKED
+    }
+}

@@ -16,6 +16,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Makes a changed copy of a game with a patch file the player has. Create it with the activity. */
 class PatchScreens(
@@ -50,18 +51,28 @@ class PatchScreens(
         activity.lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val bytes = activity.contentResolver.openInputStream(uri)?.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(1 shl 16)
-                        while (true) {
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            out.write(buffer, 0, n)
-                            if (out.size() > MAX_PATCH) throw PatchProblem("This file is too big for a patch.")
-                        }
-                        out.toByteArray()
-                    } ?: throw PatchProblem("The file can't be read.")
-                    Patcher.unpack(library().queryFileName(uri) ?: "Patched game", bytes)
+                    // On disk first: a buffer that grows would need three times the memory
+                    val copy = File.createTempFile("patch", null, activity.cacheDir)
+                    try {
+                        activity.contentResolver.openInputStream(uri)?.use { input ->
+                            copy.outputStream().use { out ->
+                                val buffer = ByteArray(1 shl 16)
+                                var size = 0L
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    size += n
+                                    if (size > MAX_PATCH) throw PatchProblem("This file is too big for a patch.")
+                                    out.write(buffer, 0, n)
+                                }
+                            }
+                        } ?: throw PatchProblem("The file can't be read.")
+                        Patcher.unpack(library().queryFileName(uri) ?: "Patched game", copy.readBytes())
+                    } catch (_: OutOfMemoryError) {
+                        throw PatchProblem("This patch needs more memory than this phone gives an app.")
+                    } finally {
+                        copy.delete()
+                    }
                 }
             }
             result.onSuccess { (name, patch) -> askName(game, name, patch) }.onFailure(::explain)

@@ -137,7 +137,7 @@
 
         <activity
             android:name=".ui.EmulatorActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|smallestScreenSize|screenLayout|uiMode|density|fontScale|locale|layoutDirection"
             android:exported="false"
             android:screenOrientation="fullUser"
             android:theme="@style/Theme.Emberdeck.Fullscreen" />

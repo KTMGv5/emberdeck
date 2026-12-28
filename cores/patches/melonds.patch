@@ -1,3 +1,39 @@
+diff --git a/src/FATStorage.cpp b/src/FATStorage.cpp
+index c9dbe7db..41e00f11 100644
+--- a/src/FATStorage.cpp
++++ b/src/FATStorage.cpp
+@@ -1121,7 +1121,13 @@ bool FATStorage::Load(const std::string& filename, u64 size, const std::optional
+     if (res == FR_OK)
+     {
+         if (hasdir)
++        {
++            // The directory is only brought up to date when a game ends properly, and the image may be from
++            // before there was one. Importing removes what isn't in the index, so save that first.
++            if (!isnew && !needformat)
++                ExportChanges(*sourcedir);
+             ImportDirectory(*sourcedir);
++        }
+     }
+ 
+     f_unmount("0:");
+diff --git a/src/GPU_OpenGL.cpp b/src/GPU_OpenGL.cpp
+index 48533694..8412b5b7 100644
+--- a/src/GPU_OpenGL.cpp
++++ b/src/GPU_OpenGL.cpp
+@@ -845,6 +845,13 @@ void GLRenderer::DownscaleCapture(int width, int height, int layer)
+     // downscale a hi-res capture buffer to 1x IR, and convert to RGBA5551
+     // we need to do this with a shader so we can accurately downscale color components
+ 
++    // a game can ask for this at any time, so nothing may be left over from the last thing drawn
++    glDisable(GL_BLEND);
++    glDisable(GL_DEPTH_TEST);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_SCISSOR_TEST);
++    glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++
+     glUseProgram(CapDownShader);
+ 
+     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 diff --git a/src/OpenGL_shaders/2DCompositorFS.glsl b/src/OpenGL_shaders/2DCompositorFS.glsl
 index 1de6ef04..9424f88f 100644
 --- a/src/OpenGL_shaders/2DCompositorFS.glsl

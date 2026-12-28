@@ -4,6 +4,7 @@
 #include "decimator.h"
 #include <aaudio/AAudio.h>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <vector>
@@ -22,11 +23,16 @@ public:
 private:
     static aaudio_data_callback_result_t dataCallback(
         AAudioStream *stream, void *userData, void *audioData, int32_t numFrames);
+    static void errorCallback(AAudioStream *stream, void *userData, aaudio_result_t error);
+    bool reopen();
 
     AAudioStream *stream_ = nullptr;
     double inputSampleRate_ = 48000.0;
     int outputSampleRate_ = 48000;
     std::atomic<bool> muted_{false};
+    std::atomic<bool> lost_{false}; // headphones came or went, and the stream with them
+    bool playing_ = false;          // between start() and stop(), whether there is a stream or not
+    std::chrono::steady_clock::time_point lastTry_{};
 
     Decimator decimator_; // producer thread only
 

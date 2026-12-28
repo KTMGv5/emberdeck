@@ -12,6 +12,7 @@ object GameNames {
         "usa", "europe", "japan", "world", "australia", "germany", "france", "spain", "italy", "korea", "china",
         "netherlands", "sweden", "brazil", "canada", "asia", "taiwan", "uk", "scandinavia", "russia"
     )
+    private val and = Regex("(?<![a-z0-9])and(?![a-z0-9])")
     private val devices = setOf("game genie", "gameshark", "action replay", "pro action replay", "codebreaker", "code breaker", "xploder", "goldfinger")
     private val unfinished = Regex("beta|proto|demo|sample|kiosk|pirate|unl|hack|^b\\d*$|^h\\d*$|^t\\d*$|^p\\d*$")
 
@@ -24,11 +25,14 @@ object GameNames {
         val device = tags.firstOrNull { it in devices }
     }
 
-    /** Letters and digits only, with a leading article where it is spoken. */
+    /**
+     * Letters and digits only, with a leading article where it is spoken. "&" is written as "and", as "_",
+     * or not at all, so none of these count.
+     */
     private fun key(title: String): String {
         val article = Regex("^(.*?), (The|A|An|Le|La|Les|Die|Der|Das|El)\\b(.*)$").find(title.replace('_', ','))
         val spoken = article?.let { (_, main, word, rest) -> "$word $main$rest" } ?: title
-        return Normalizer.normalize(spoken, Normalizer.Form.NFD).lowercase().replace("&", "and").filter { it in 'a'..'z' || it in '0'..'9' }
+        return Normalizer.normalize(spoken, Normalizer.Form.NFD).lowercase().replace(and, " ").filter { it in 'a'..'z' || it in '0'..'9' }
     }
 
     private operator fun MatchResult.component1() = value

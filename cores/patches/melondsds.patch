@@ -55,6 +55,32 @@ index d8b1062..e3054fd 100644
  endif()
  
  if (HAVE_OPENGL)
+diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
+index bb52319..20c3efe 100644
+--- a/src/libretro/core/core.hpp
++++ b/src/libretro/core/core.hpp
+@@ -96,6 +96,9 @@ namespace MelonDsDs {
+         bool MpSendPacket(const Packet &p) noexcept;
+         std::optional<Packet> MpNextPacket() noexcept;
+         std::optional<Packet> MpNextPacketBlock() noexcept;
++        std::optional<Packet> MpNextReplyBlock() noexcept;
++        void MpPeerLeft() noexcept { _mpState.PeerLeft(); }
++        bool MpPeerSilent() const noexcept { return !_mpState.IsReady() || _mpState.PeerSilent(); }
+         bool MpActive() const noexcept;
+ 
+         void WriteNdsSave(std::span<const std::byte> savedata, uint32_t writeoffset, uint32_t writelen) noexcept;
+diff --git a/src/libretro/environment.cpp b/src/libretro/environment.cpp
+index 2608b2e..b401937 100644
+--- a/src/libretro/environment.cpp
++++ b/src/libretro/environment.cpp
+@@ -812,6 +812,7 @@ PUBLIC_SYMBOL void retro_set_environment(retro_environment_t cb) {
+         .start = &MelonDsDs::MpStarted,
+         .receive = &MelonDsDs::MpReceived,
+         .stop = &MelonDsDs::MpStopped,
++        .disconnected = &MelonDsDs::MpPeerLeft,
+     };
+     environment(RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE, &netpacket_callback);
+ 
 diff --git a/src/libretro/gles.cpp b/src/libretro/gles.cpp
 new file mode 100644
 index 0000000..f82097b
@@ -285,23 +311,162 @@ index b7a6e16..5419015 100644
      fpos.z = 0.0;
      fpos.w = 1.0;
      gl_Position = fpos;
+diff --git a/src/libretro/input/cursor.cpp b/src/libretro/input/cursor.cpp
+index 98b8766..1699c1e 100644
+--- a/src/libretro/input/cursor.cpp
++++ b/src/libretro/input/cursor.cpp
+@@ -68,9 +68,16 @@ void CursorState::Update(const CoreConfig& config, const ScreenLayoutData& layou
+ 
+     if (_touchMode == TouchMode::Pointer || _touchMode == TouchMode::Auto) {
+         _pointerRawPosition = pointer.RawPosition();
+-        _pointerCursorTouching = pointer.IsTouching();
+         _pointerCursorPosition = layout.TransformPointerInput(_pointerRawPosition);
+         _hybridTouchPosition = layout.TransformPointerInputToHybridScreen(_pointerRawPosition);
++        if (!pointer.IsTouching()) {
++            _pointerIgnored = false;
++        } else if (!_pointerDown) {
++            // A touch may be dragged past the edge, but it has to begin on the touch screen
++            _pointerIgnored = !IsPointerOnTouchScreen(layout);
++        }
++        _pointerDown = pointer.IsTouching();
++        _pointerCursorTouching = _pointerDown && !_pointerIgnored;
+ 
+         if (pointer.CursorActive()) {
+             // If the player moved, pressed, or released the pointer within the past frame...
+@@ -182,6 +189,21 @@ void CursorState::ResetCursorTimeout() noexcept {
+     _cursorTimeout = _maxCursorTimeout * 60; // TODO: Make this use real time instead of frames (see retro::last_frame_time)
+ }
+ 
++bool CursorState::IsPointerOnTouchScreen(const ScreenLayoutData& layout) const noexcept {
++    auto inside = [](ivec2 p) {
++        return p.x >= 0 && p.y >= 0 && p.x < NDS_SCREEN_SIZE<int>.x && p.y < NDS_SCREEN_SIZE<int>.y;
++    };
++    switch (layout.Layout()) {
++        case ScreenLayout::HybridBottom:
++        case ScreenLayout::FlippedHybridBottom:
++            if (inside(_hybridTouchPosition)) return true;
++            // The small copy may not be shown at all
++            return layout.HybridSmallScreenLayout() != HybridSideScreenDisplay::One && inside(_pointerCursorPosition);
++        default:
++            return inside(_pointerCursorPosition);
++    }
++}
++
+ uvec2 CursorState::ConsoleTouchPosition(const ScreenLayoutData& layout) const noexcept {
+     uvec2 clampedTouch;
+ 
+diff --git a/src/libretro/input/cursor.hpp b/src/libretro/input/cursor.hpp
+index 774b10b..d839a7c 100644
+--- a/src/libretro/input/cursor.hpp
++++ b/src/libretro/input/cursor.hpp
+@@ -53,18 +53,23 @@ namespace MelonDsDs {
+     private:
+         [[nodiscard]] bool IsCursorInputInBounds() const noexcept;
+         [[nodiscard]] glm::uvec2 ConsoleTouchPosition(const ScreenLayoutData& layout) const noexcept;
++        [[nodiscard]] bool IsPointerOnTouchScreen(const ScreenLayoutData& layout) const noexcept;
+         bool _cursorSettingsDirty = true;
+         CursorMode _cursorMode;
+         TouchMode _touchMode;
+         unsigned _cursorTimeout = 0;
+         unsigned _maxCursorTimeout;
+-        glm::vec2 _joystickCursorPosition;
++        glm::vec2 _joystickCursorPosition { 128, 96 }; // the middle of the touch screen
+         glm::ivec2 _pointerCursorPosition;
+         glm::i16vec2 _joystickRawDirection;
+         glm::i16vec2 _pointerRawPosition;
+         glm::uvec2 _consoleTouchPosition;
+         bool _isTouchReleased;
+         bool _pointerCursorTouching;
++        // The finger is down, wherever it is
++        bool _pointerDown = false;
++        // It went down beside the touch screen, so it counts for nothing until it is lifted
++        bool _pointerIgnored = false;
+         bool _joypadCursorTouching;
+         retro_perf_tick_t _joypadCursorLastUpdate;
+         retro_perf_tick_t _pointerCursorLastUpdate;
+diff --git a/src/libretro/input/joypad.cpp b/src/libretro/input/joypad.cpp
+index fabccaa..b89f625 100644
+--- a/src/libretro/input/joypad.cpp
++++ b/src/libretro/input/joypad.cpp
+@@ -90,6 +90,7 @@ void JoypadState::Update(const InputPollResult& poll) noexcept {
+     _previousToggleLidButton = _toggleLidButton;
+     if (_joystickSpeedupCursorButton){
+         _toggleLidButton = poll.JoypadButtons & (1 << RETRO_DEVICE_ID_JOYPAD_Y);
++        if (_toggleLidButton) _consoleButtons |= 1 << 11; // the game isn't meant to see this Y
+     } else {
+         _toggleLidButton = false;
+     }
 diff --git a/src/libretro/libretro.cpp b/src/libretro/libretro.cpp
-index b56f23a..0676305 100644
+index b56f23a..c24c8c1 100644
 --- a/src/libretro/libretro.cpp
 +++ b/src/libretro/libretro.cpp
-@@ -405,6 +405,10 @@ u16 Platform::MP_RecvReplies(u8* packets, u64 timestamp, u16 aidmask, void*) {
-         if(p.PacketType() != MelonDsDs::Packet::Type::Reply) {
+@@ -344,6 +344,10 @@ extern "C" void MelonDsDs::MpStopped() noexcept {
+     MelonDsDs::Core.MpStopped();
+ }
+ 
++extern "C" void MelonDsDs::MpPeerLeft(uint16_t) noexcept {
++    MelonDsDs::Core.MpPeerLeft();
++}
++
+ int DeconstructPacket(u8 *data, u64 *timestamp, const std::optional<MelonDsDs::Packet> &o_p) {
+     if (!o_p.has_value()) {
+         return 0;
+@@ -384,6 +388,8 @@ int Platform::MP_SendAck(u8* data, int len, u64 timestamp, void*) {
+ 
+ int Platform::MP_RecvHostPacket(u8* data, u64 * timestamp, void*) {
+     std::optional<MelonDsDs::Packet> o_p = MelonDsDs::Core.MpNextPacketBlock();
++    // Less than 0 tells the console that the host is gone. It would wait here again and again otherwise.
++    if (!o_p && MelonDsDs::Core.MpPeerSilent()) return -1;
+     return DeconstructPacket(data, timestamp, o_p);
+ }
+ 
+@@ -392,9 +398,8 @@ u16 Platform::MP_RecvReplies(u8* packets, u64 timestamp, u16 aidmask, void*) {
+         return 0;
+     }
+     u16 ret = 0;
+-    int loops = 0;
+     while((ret & aidmask) != aidmask) {
+-        std::optional<MelonDsDs::Packet> o_p = MelonDsDs::Core.MpNextPacketBlock();
++        std::optional<MelonDsDs::Packet> o_p = MelonDsDs::Core.MpNextReplyBlock();
+         if(!o_p.has_value()) {
+             return ret;
+         }
+@@ -402,12 +407,18 @@ u16 Platform::MP_RecvReplies(u8* packets, u64 timestamp, u16 aidmask, void*) {
+         if(p.Timestamp() < (timestamp - 32)) {
              continue;
          }
+-        if(p.PacketType() != MelonDsDs::Packet::Type::Reply) {
 +        if(p.Aid() == 0 || p.Length() == 0) {
 +            // The other console heard us and has nothing to send. There are only two of us, so don't wait on.
 +            return ret;
 +        }
++        // A 12-byte header, then a frame of the length it gives. The console copies that many bytes,
++        // so what the other phone claims has to be true.
++        const uint8_t* reply = static_cast<const uint8_t*>(p.Data());
++        if (p.Length() < 12 + 24 || p.Length() > 1024 || (reply[10] | reply[11] << 8) != p.Length() - 12) {
+             continue;
+         }
          ret |= 1<<p.Aid();
-         memcpy(&packets[(p.Aid()-1)*1024], p.Data(), std::min(p.Length(), (uint64_t)1024));
-         loops++;
+-        memcpy(&packets[(p.Aid()-1)*1024], p.Data(), std::min(p.Length(), (uint64_t)1024));
+-        loops++;
++        memcpy(&packets[(p.Aid()-1)*1024], reply, p.Length());
+     }
+     return ret;
+ }
+diff --git a/src/libretro/libretro.hpp b/src/libretro/libretro.hpp
+index 1ef81b9..f49147e 100644
+--- a/src/libretro/libretro.hpp
++++ b/src/libretro/libretro.hpp
+@@ -43,6 +43,7 @@ namespace MelonDsDs {
+     extern "C" void MpStarted(uint16_t client_id, retro_netpacket_send_t send_fn, retro_netpacket_poll_receive_t poll_receive_fn) noexcept;
+     extern "C" void MpReceived(const void* buf, size_t len, uint16_t client_id) noexcept;
+     extern "C" void MpStopped() noexcept;
++    extern "C" void MpPeerLeft(uint16_t client_id) noexcept;
+ }
+ 
+ #endif //MELONDS_DS_LIBRETRO_HPP
 diff --git a/src/libretro/net/mp.cpp b/src/libretro/net/mp.cpp
-index caa185d..cac0f66 100644
+index caa185d..8ccb825 100644
 --- a/src/libretro/net/mp.cpp
 +++ b/src/libretro/net/mp.cpp
 @@ -15,7 +15,9 @@
@@ -315,7 +480,7 @@ index caa185d..cac0f66 100644
  #include <libretro.h>
  #include <retro_assert.h>
  #include <retro_endianness.h>
-@@ -24,7 +26,14 @@ using namespace MelonDsDs;
+@@ -24,7 +26,16 @@ using namespace MelonDsDs;
  // How many successive timeouts before
  // the player gets notified they are not supposed to use a VPN.
  constexpr int SUCCESSIVE_TIMEOUTS_WARNING = 6;
@@ -324,6 +489,8 @@ index caa185d..cac0f66 100644
 +// Once the other console has gone quiet, waiting that long every time would only slow this one down
 +constexpr long RECV_TIMEOUT_QUIET_MS = 8;
 +constexpr int QUIET_AFTER = 4;
++// The game stands still while it waits, so after this long it is told that the host is gone
++constexpr std::chrono::seconds SILENCE_LIMIT {2};
 +// Frames that arrive while the game isn't listening are out of date by the time it does
 +constexpr size_t MAX_WAITING_PACKETS = 64;
 +// Type of the packet that carries a console's address
@@ -331,7 +498,7 @@ index caa185d..cac0f66 100644
  
  uint64_t swapToNetwork(uint64_t n) {
      return swap_if_little64(n);
-@@ -103,9 +112,51 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
+@@ -103,45 +114,108 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
      _pollFn = pollFn;
  }
  
@@ -340,7 +507,10 @@ index caa185d..cac0f66 100644
 +    _mac = mac;
 +    _sameMac = true; // until we hear otherwise
 +    _timeoutCount = 0;
++    _peerGone = false;
++    _silentSince = std::nullopt;
 +    receivedPackets = {};
++    receivedReplies = {};
 +    std::vector<uint8_t> packet(HeaderSize, 0);
 +    packet[9] = INTRODUCTION;
 +    packet.insert(packet.end(), mac.begin(), mac.end());
@@ -378,43 +548,104 @@ index caa185d..cac0f66 100644
 +    std::vector<uint8_t> copy(static_cast<const uint8_t*>(buf), static_cast<const uint8_t*>(buf) + len);
 +    if (_sameMac) SwapAddresses(copy.data() + HeaderSize, len - HeaderSize);
 +    // The Wi-Fi hardware's buffer has 2048 bytes, and only numbers up to 15 exist
-+    if (len - HeaderSize > 2048 || copy[8] > 15) return;
-+    if (receivedPackets.size() >= MAX_WAITING_PACKETS) receivedPackets.pop();
++    if (len - HeaderSize > 2048 || copy[8] > 15 || copy[9] > 2) return;
++    _silentSince = std::nullopt;
 +    Packet p = Packet::parsePk(copy.data(), len);
      if(p.PacketType() == Packet::Type::Cmd) {
          _hostId = client_id;
          //retro::debug("Host client id is {}", client_id);
-@@ -132,12 +183,16 @@ std::optional<Packet> MpState::NextPacket() noexcept {
- std::optional<Packet> MpState::NextPacketBlock() noexcept {
+     }
+-    receivedPackets.push(std::move(p));
++    auto& queue = p.PacketType() == Packet::Type::Reply ? receivedReplies : receivedPackets;
++    if (queue.size() >= MAX_WAITING_PACKETS) queue.pop();
++    queue.push(std::move(p));
++}
++
++std::optional<Packet> MpState::Take(std::queue<Packet>& from) noexcept {
++    if (from.empty()) return std::nullopt;
++    _timeoutCount = 0;
++    _silentSince = std::nullopt;
++    Packet p = std::move(from.front());
++    from.pop();
++    return p;
+ }
+ 
+ std::optional<Packet> MpState::NextPacket() noexcept {
      retro_assert(IsReady());
-     if (receivedPackets.empty()) {
+-    if(receivedPackets.empty()) {
++    if (receivedPackets.empty()) {
+         _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
+         _pollFn();
+     }
+-    if(receivedPackets.empty()) {
+-        return std::nullopt;
+-    } else {
+-        _timeoutCount = 0;
+-        Packet p = receivedPackets.front();
+-        receivedPackets.pop();
+-        return p;
+-    }
++    return Take(receivedPackets);
+ }
+ 
+ std::optional<Packet> MpState::NextPacketBlock() noexcept {
++    return Wait(receivedPackets);
++}
++
++std::optional<Packet> MpState::NextReplyBlock() noexcept {
++    return Wait(receivedReplies);
++}
++
++bool MpState::PeerSilent() const noexcept {
++    return _peerGone || (_silentSince && std::chrono::steady_clock::now() - *_silentSince > SILENCE_LIMIT);
++}
++
++std::optional<Packet> MpState::Wait(std::queue<Packet>& on) noexcept {
+     retro_assert(IsReady());
+-    if (receivedPackets.empty()) {
 -        for(std::clock_t start = std::clock(); std::clock() < (start + (RECV_TIMEOUT_MS * CLOCKS_PER_SEC / 1000));) {
-+        // Real time, not std::clock(), which counts the work of all threads
-+        const auto end = std::chrono::steady_clock::now() +
-+            std::chrono::milliseconds(_timeoutCount >= QUIET_AFTER ? RECV_TIMEOUT_QUIET_MS : RECV_TIMEOUT_MS);
-+        while (std::chrono::steady_clock::now() < end) {
-             _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
-             _pollFn();
-             if(!receivedPackets.empty()) {
-                 return NextPacket();
-             }
-+            std::this_thread::sleep_for(std::chrono::microseconds(150));
-         }
-     } else {
-         return NextPacket();
+-            _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
+-            _pollFn();
+-            if(!receivedPackets.empty()) {
+-                return NextPacket();
+-            }
+-        }
+-    } else {
+-        return NextPacket();
++    if (!on.empty()) return Take(on);
++    // Real time, not std::clock(), which counts the work of all threads
++    const auto start = std::chrono::steady_clock::now();
++    const auto end = start + std::chrono::milliseconds(_timeoutCount >= QUIET_AFTER ? RECV_TIMEOUT_QUIET_MS : RECV_TIMEOUT_MS);
++    // Polling can also bring the news that the other console has left
++    while (!_peerGone && std::chrono::steady_clock::now() < end) {
++        _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
++        _pollFn();
++        if (!on.empty()) return Take(on);
++        std::this_thread::sleep_for(std::chrono::microseconds(150));
+     }
++    if (_peerGone) return std::nullopt;
++    if (!_silentSince) _silentSince = start;
+     _timeoutCount++;
+     if (_timeoutCount >= SUCCESSIVE_TIMEOUTS_WARNING && !_warnedHighLatency) {
+         retro::set_warn_message("LAN Multiplayer will NOT work using VPNs or tunnels such as Hamachi!");
 diff --git a/src/libretro/net/mp.hpp b/src/libretro/net/mp.hpp
-index f6b5dfc..bef6a6e 100644
+index f6b5dfc..84ff05b 100644
 --- a/src/libretro/net/mp.hpp
 +++ b/src/libretro/net/mp.hpp
-@@ -14,6 +14,7 @@
+@@ -14,9 +14,11 @@
      with melonDS DS. If not, see http://www.gnu.org/licenses/.
  */
  #pragma once
 +#include <array>
  #include <cstdint>
- #include <queue>
+-#include <queue>
++#include <chrono>
  #include <optional>
-@@ -63,10 +64,15 @@ public:
++#include <queue>
+ #include <vector>
+ #include <libretro.h>
+ 
+@@ -63,15 +65,33 @@ public:
      void SetSendFn(retro_netpacket_send_t sendFn) noexcept;
      void SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept;
      bool IsReady() const noexcept;
@@ -423,15 +654,33 @@ index f6b5dfc..bef6a6e 100644
      void SendPacket(const Packet &p) noexcept;
      std::optional<Packet> NextPacket() noexcept;
      std::optional<Packet> NextPacketBlock() noexcept;
++    // Like NextPacketBlock, for the answers to what we sent as the host
++    std::optional<Packet> NextReplyBlock() noexcept;
++    // The other console won't send any more, so nothing waits for it
++    void PeerLeft() noexcept { _peerGone = true; }
++    // The other console has left, or has been silent for so long that it might as well have
++    bool PeerSilent() const noexcept;
  private:
++    std::optional<Packet> Take(std::queue<Packet>& from) noexcept;
++    std::optional<Packet> Wait(std::queue<Packet>& on) noexcept;
 +    void SwapAddresses(uint8_t* data, size_t len) const noexcept;
 +    std::array<uint8_t, 6> _mac {};
 +    bool _sameMac = false;
      bool _warnedHighLatency = false;
      int _timeoutCount = 0;
++    bool _peerGone = false;
++    // When we first waited in vain, if nothing has come since
++    std::optional<std::chrono::steady_clock::time_point> _silentSince;
      retro_netpacket_send_t _sendFn;
+     retro_netpacket_poll_receive_t _pollFn;
+     std::optional<uint16_t> _hostId;
+     std::queue<Packet> receivedPackets;
++    // Apart from the others, which a host would otherwise throw away while it waits for these
++    std::queue<Packet> receivedReplies;
+ };
+ }
 diff --git a/src/libretro/platform/mp.cpp b/src/libretro/platform/mp.cpp
-index 30ee4c2..fa16853 100644
+index 30ee4c2..76c709e 100644
 --- a/src/libretro/platform/mp.cpp
 +++ b/src/libretro/platform/mp.cpp
 @@ -34,6 +34,9 @@ void MelonDsDs::CoreState::MpStarted(retro_netpacket_send_t send, retro_netpacke
@@ -444,6 +693,21 @@ index 30ee4c2..fa16853 100644
      if (retro::set_fastforwarding_override(FASTFORWARD_OVERRIDE_FORBIDDEN)) {
          retro::info("Disabled fastforwarding for multiplayer");
      }
+@@ -81,6 +84,14 @@ std::optional<MelonDsDs::Packet> MelonDsDs::CoreState::MpNextPacketBlock() noexc
+     return _mpState.NextPacketBlock();
+ }
+ 
++std::optional<MelonDsDs::Packet> MelonDsDs::CoreState::MpNextReplyBlock() noexcept {
++    ZoneScopedN(TracyFunction);
++    if(!_mpState.IsReady()) {
++        return std::nullopt;
++    }
++    return _mpState.NextReplyBlock();
++}
++
+ bool MelonDsDs::CoreState::MpActive() const noexcept {
+     return _mpState.IsReady();
+ }
 diff --git a/src/libretro/render/opengl.cpp b/src/libretro/render/opengl.cpp
 index d2aec34..d380578 100644
 --- a/src/libretro/render/opengl.cpp

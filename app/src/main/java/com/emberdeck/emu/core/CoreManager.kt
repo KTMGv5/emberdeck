@@ -34,8 +34,10 @@ class CoreManager(private val context: Context) {
     val statesDir: File
         get() = File(context.filesDir, "states").apply { mkdirs() }
 
-    fun cheatFile(system: ConsoleSystem, romPath: String) =
-        File(context.filesDir, "cheats/${system.id}_${File(romPath).nameWithoutExtension}.json")
+    fun saveFile(system: ConsoleSystem, saves: String) = File(savesDir, "${system.id}_$saves.srm")
+
+    fun cheatFile(system: ConsoleSystem, saves: String) =
+        File(context.filesDir, "cheats/${system.id}_$saves.json")
 
     private fun bundledFile(coreSpec: CoreSpec) =
         File(context.applicationInfo.nativeLibraryDir, "lib${coreSpec.fileName}")
@@ -66,47 +68,59 @@ class CoreManager(private val context: Context) {
     }
 
     /**
-     * The core for one game: the player's pick, or the system's first. Games with save states from
+     * [saves] is always [com.emberdeck.emu.library.RomEntry.saves]. The core for one game: the player's pick, or the system's first. Games with save states from
      * the core a system started out with stay with it, as only that core can read them.
      */
-    fun getCoreForGame(system: ConsoleSystem, romPath: String, picked: String?): CoreSpec? {
+    fun getCoreForGame(system: ConsoleSystem, saves: String, picked: String?): CoreSpec? {
         val installed = system.cores.filter { isCoreInstalled(it) }
-        val preferred = picked ?: system.originalCoreId.takeIf { hasStates(system, romPath, it) }
+        val preferred = picked ?: system.originalCoreId.takeIf { hasStates(system, saves, it) }
         return installed.firstOrNull { it.id == preferred } ?: installed.firstOrNull()
     }
 
-    private fun hasStates(system: ConsoleSystem, romPath: String, coreId: String): Boolean {
+    private fun hasStates(system: ConsoleSystem, saves: String, coreId: String): Boolean {
         val spec = system.cores.first { it.id == coreId }
-        return (1..4).any { stateFile(system, romPath, coreId, it).exists() } ||
-            listOf(spec.fileName, "lib${spec.fileName}").any { autoStateFile(system, romPath, it).exists() }
+        return (1..4).any { stateFile(system, saves, coreId, it).exists() } ||
+            listOf(spec.fileName, "lib${spec.fileName}").any { autoStateFile(system, saves, it).exists() }
     }
 
     /** Where the game is picked up again. */
-    fun autoStateFile(system: ConsoleSystem, romPath: String, coreFileName: String) = File(
+    fun autoStateFile(system: ConsoleSystem, saves: String, coreFileName: String) = File(
         statesDir,
-        "${system.id}_${File(romPath).nameWithoutExtension}.${File(coreFileName).nameWithoutExtension}.auto.state"
+        "${system.id}_$saves.${File(coreFileName).nameWithoutExtension}.auto.state"
     )
 
     /** One core can't read another's states. The first core each system had keeps the plain name. */
-    fun stateFile(system: ConsoleSystem, romPath: String, coreId: String, slot: Int): File {
+    fun stateFile(system: ConsoleSystem, saves: String, coreId: String, slot: Int): File {
         val core = if (coreId == system.originalCoreId) "" else ".$coreId"
-        return File(statesDir, "${system.id}_${File(romPath).nameWithoutExtension}$core.slot$slot.state")
+        return File(statesDir, "${system.id}_$saves$core.slot$slot.state")
     }
 
     fun getInstalledCoreSpecForSystem(system: ConsoleSystem): CoreSpec? {
         return system.cores.firstOrNull { isCoreInstalled(it) }
     }
 
-    suspend fun importBiosFile(uri: Uri, fileName: String): Result<File> = withContext(Dispatchers.IO) {
+    /** Returns what to tell the player. */
+    suspend fun importBiosFile(uri: Uri, fileName: String): Result<String> = withContext(Dispatchers.IO) {
+        val copy = File.createTempFile("bios", null, context.cacheDir)
         try {
-            val safeName = File(fileName).name
-            val dest = File(systemDir, safeName)
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { out -> input.copyTo(out) }
-            } ?: return@withContext Result.failure(IllegalStateException("Unable to read BIOS file"))
-            Result.success(dest)
+                FileOutputStream(copy).use { out ->
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        check(copy.length() <= BiosFiles.MAX_SIZE) { "This file is too big for a BIOS." }
+                    }
+                }
+            } ?: error("The file can't be read.")
+            val bios = BiosFiles.recognise(File(fileName).name, copy.readBytes())
+            for (name in bios.names) copy.copyTo(File(systemDir, name), overwrite = true)
+            Result.success(bios.told)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            copy.delete()
         }
     }
 

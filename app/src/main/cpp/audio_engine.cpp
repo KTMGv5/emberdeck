@@ -24,6 +24,8 @@ aaudio_data_callback_result_t AudioEngine::dataCallback(
         std::memset(out, 0, samplesNeeded * sizeof(int16_t));
         self->lastOutL_ = 0;
         self->lastOutR_ = 0;
+        // What isn't heard is gone, or it would all come late when the sound is back
+        self->readPos_.store(self->writePos_.load(std::memory_order_acquire), std::memory_order_release);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
@@ -63,6 +65,21 @@ aaudio_data_callback_result_t AudioEngine::dataCallback(
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 
+void AudioEngine::errorCallback(AAudioStream * /*stream*/, void *userData, aaudio_result_t error) {
+    // The stream can't be closed from here, so the thread that runs the game does it
+    LOGI("The audio device is gone: %d", error);
+    static_cast<AudioEngine *>(userData)->lost_.store(true);
+}
+
+bool AudioEngine::reopen() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastTry_ < std::chrono::milliseconds(500)) return false;
+    lastTry_ = now;
+    const double rate = inputSampleRate_;
+    stop();
+    return start(rate);
+}
+
 bool AudioEngine::start(double inputSampleRate) {
     const double sanitizedIn = (inputSampleRate > 8000.0 && inputSampleRate <= 768000.0)
         ? inputSampleRate : 48000.0;
@@ -72,6 +89,8 @@ bool AudioEngine::start(double inputSampleRate) {
     }
     stop();
 
+    playing_ = true;
+    lost_.store(false);
     inputSampleRate_ = sanitizedIn;
     readPos_.store(0);
     writePos_.store(0);
@@ -96,6 +115,7 @@ bool AudioEngine::start(double inputSampleRate) {
     AAudioStreamBuilder_setChannelCount(builder, 2);
     AAudioStreamBuilder_setSampleRate(builder, AAUDIO_UNSPECIFIED);
     AAudioStreamBuilder_setDataCallback(builder, dataCallback, this);
+    AAudioStreamBuilder_setErrorCallback(builder, errorCallback, this);
 
     aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &stream_);
     AAudioStreamBuilder_delete(builder);
@@ -121,6 +141,7 @@ bool AudioEngine::start(double inputSampleRate) {
     if (res != AAUDIO_OK) {
         LOGE("AAudio requestStart failed: %d", res);
         stop();
+        playing_ = true; // still wanted
         return false;
     }
 
@@ -130,6 +151,7 @@ bool AudioEngine::start(double inputSampleRate) {
 }
 
 void AudioEngine::stop() {
+    playing_ = false;
     if (stream_) {
         AAudioStream_requestStop(stream_);
         AAudioStream_close(stream_);
@@ -151,7 +173,9 @@ void AudioEngine::flush() {
 }
 
 void AudioEngine::pushSamples(const int16_t *data, size_t frames) {
-    if (!stream_ || !data || frames == 0) return;
+    if (!data || frames == 0) return;
+    if (playing_ && (!stream_ || lost_.load())) reopen();
+    if (!stream_) return;
     if (decimator_.factor() > 1) {
         const auto &fewer = decimator_.process(data, frames);
         if (fewer.empty()) return;

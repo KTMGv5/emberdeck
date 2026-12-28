@@ -39,6 +39,9 @@ data class PadMapping(private val targets: Map<Int, Int>) {
         /** A and B together. */
         const val AB = 103
 
+        /** DS only: closes the console, or opens it again. */
+        const val LID = 104
+
         /** By place rather than by letter: the lower button of an Xbox pad is the lower one here too. */
         val DEFAULT = PadMapping(mapOf(
             KeyEvent.KEYCODE_BUTTON_A to NativeEmulator.BTN_B, KeyEvent.KEYCODE_Z to NativeEmulator.BTN_B,

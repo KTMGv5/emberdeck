@@ -108,7 +108,7 @@ class HomeActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = coreManager.importBiosFile(uri, name)
             res.onSuccess {
-                Toast.makeText(this@HomeActivity, "BIOS imported: ${it.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@HomeActivity, it, Toast.LENGTH_LONG).show()
             }.onFailure { err ->
                 Toast.makeText(this@HomeActivity, err.message ?: "BIOS import failed", Toast.LENGTH_LONG).show()
             }
@@ -355,7 +355,7 @@ class HomeActivity : AppCompatActivity() {
     private fun confirmRestore(backup: SaveBackups.Backup) {
         MaterialAlertDialogBuilder(this)
             .setTitle("Go back to ${describeTime(backup)}?")
-            .setMessage("Games in this backup return to how they were then. Your saves of today are backed up first, so you can undo this.")
+            .setMessage("Games in this backup return to how they were then. Your saves of today are backed up first, so you can undo this.\n\nSave states of DS, 3DS and Wii games are only kept as they are now, so those on this phone stay.")
             .setPositiveButton("Restore") { _, _ -> restore(backup) }
             .setNegativeButton("Cancel", null)
             .show()
@@ -668,7 +668,7 @@ class HomeActivity : AppCompatActivity() {
                 return
             }
         }
-        val core = coreManager.getCoreForGame(entry.system, entry.path, EmuSettings(this).getCore(entry.id))
+        val core = coreManager.getCoreForGame(entry.system, entry.saves, EmuSettings(this).getCore(entry.id))
         val coreFile = core?.let(coreManager::getCoreFile)
         if (coreFile == null) {
             externalCores.offerMissing(entry.system, ::showCoreManager) { launchRom(entry, resume) }

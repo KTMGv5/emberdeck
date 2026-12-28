@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
 class GraphicsChoice(private val context: Context) {
     private val prefs = context.getSharedPreferences("graphics", Context.MODE_PRIVATE)
 
-    /** Whether there is a choice at all. 3DS games need a newer Vulkan than ours does. */
+    /** Whether there is a choice at all. 3DS games need a newer Vulkan than ours does, and other 3D cores have none. */
     fun hasVulkan(system: ConsoleSystem, coreId: String): Boolean =
         coreId !in WITHOUT_VULKAN && context.packageManager.hasSystemFeature(
             PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, if (system == ConsoleSystem.N3DS) VULKAN_1_1 else VULKAN_1_0
@@ -78,7 +78,7 @@ class GraphicsChoice(private val context: Context) {
         const val REPORT = "vulkan_crash.txt"
         private const val VULKAN_1_0 = 0x400003
         private const val VULKAN_1_1 = 0x401000
-        private val WITHOUT_VULKAN = listOf("citra", "dolphin")
+        private val WITHOUT_VULKAN = listOf("citra", "dolphin", "melondsds")
 
         /** [reason]: one of [ApplicationExitInfo], or null if Android can't say, when a crash is the likeliest. */
         fun wasCrash(reason: Int?): Boolean = reason == null || reason in listOf(

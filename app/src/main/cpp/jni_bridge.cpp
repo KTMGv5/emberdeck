@@ -363,6 +363,16 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeGetCoreName(JNIEnv *env, jobjec
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeHasEnded(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.hasEnded() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativePictureScale(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.pictureScale();
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeHasNetpacket(JNIEnv * /*env*/, jobject /*thiz*/) {
     return gHost.hasNetpacketInterface() ? JNI_TRUE : JNI_FALSE;
 }

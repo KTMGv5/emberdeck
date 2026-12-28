@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.emberdeck.emu.BuildConfig
 import com.emberdeck.emu.R
 import com.emberdeck.emu.core.EmuSettings
+import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.WiiController
@@ -35,6 +36,9 @@ class PadRemap(
                 row(R.drawable.ic_rewind, PadMapping.REWIND, "Rewind while held"),
                 row(R.drawable.ic_fast_forward, PadMapping.FAST_FORWARD, "Fast forward on or off"),
                 if (!system.hasAb) null else row(R.drawable.ic_gamepad, PadMapping.AB, "A and B together"),
+                if (system != ConsoleSystem.NDS) null else row(R.drawable.ic_image, NativeEmulator.BTN_R3, "Next screen layout"),
+                if (system != ConsoleSystem.NDS) null else row(R.drawable.ic_edit, NativeEmulator.BTN_R2, "Touch where the right stick points"),
+                if (system != ConsoleSystem.NDS) null else row(R.drawable.ic_reset, PadMapping.LID, "Close or open the lid"),
                 SheetRow.heading("All of them"),
                 SheetRow(R.drawable.ic_reset, "Go back to the usual buttons", live = { "" }) { change(PadMapping.DEFAULT) }
             ),

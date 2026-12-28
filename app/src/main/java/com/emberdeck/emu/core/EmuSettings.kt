@@ -3,6 +3,7 @@ package com.emberdeck.emu.core
 import android.content.Context
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.PadMapping
+import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.TouchLayout
@@ -97,6 +98,11 @@ class EmuSettings(context: Context) {
 
     fun setScreenLayout(portrait: Boolean, layout: ScreenLayout) =
         prefs.edit().putString("3ds_layout_$portrait", layout.id).apply()
+
+    fun getDsLayout(portrait: Boolean): DsLayout = DsLayout.fromId(prefs.getString("nds_layout_$portrait", null))
+
+    fun setDsLayout(portrait: Boolean, layout: DsLayout) =
+        prefs.edit().putString("nds_layout_$portrait", layout.id).apply()
 
     /** Colours as on the handheld's own screen rather than vivid ones. */
     fun getRealColors(system: ConsoleSystem): Boolean =

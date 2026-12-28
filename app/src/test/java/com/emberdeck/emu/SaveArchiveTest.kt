@@ -1,5 +1,6 @@
 package com.emberdeck.emu
 
+import com.emberdeck.emu.library.SaveFiles
 import com.emberdeck.emu.backup.SaveArchive
 import com.emberdeck.emu.library.GameSorter
 import com.emberdeck.emu.library.RomEntry
@@ -128,5 +129,65 @@ class SaveArchiveTest {
         assertEquals("gone", back.id)
         assertFalse(back.missing)
         assertEquals(70L, back.playSeconds)
+    }
+
+    @Test
+    fun savesFollowTheirGameToAnotherName() {
+        val mine = listOf("saves/gba_a.srm", "saves/gba_a.srm.mGBA.rtc", "states/gba_a.slot1.state", "states/gba_a.slot1.state.png", "states/gba_a.mgba.slot2.state", "states/gba_a.libmgba_libretro_android.auto.state", "cheats/gba_a.json")
+        val others = listOf("saves/gba_a.b.srm", "states/gba_a.b.slot1.state", "saves/gba_ab.srm", "saves/nds_a.srm")
+        (mine + others).forEach { put(it, it) }
+        SaveFiles.copy(app, listOf(SaveFiles.Change(ConsoleSystem.GBA, "a", "a-1")))
+        for (path in mine) assertEquals(path, text(path.replace("gba_a", "gba_a-1")))
+        assertEquals(mine.size * 2 + others.size, app.walkTopDown().count { it.isFile })
+
+        put("saves/gba_a-1.srm", "one")
+        put("saves/gba_a.srm", "two")
+        SaveFiles.move(app, listOf(SaveFiles.Change(ConsoleSystem.GBA, "a", "a-1"), SaveFiles.Change(ConsoleSystem.GBA, "a-1", "a")))
+        assertEquals("one", text("saves/gba_a.srm"))
+        assertEquals("two", text("saves/gba_a-1.srm"))
+        for (path in others) assertEquals(path, text(path))
+    }
+
+    private fun big(path: String, first: Byte) = put(path, "").apply {
+        writeBytes(ByteArray((SaveArchive.BIG_STATE + 1).toInt()).also { it[0] = first })
+        setLastModified(1_700_000_000_000)
+    }
+
+    @Test
+    fun bigStatesKeepTheirPictures() {
+        put("saves/nds_Kart.srm", "then")
+        big("states/nds_Kart.slot1.state", 1)
+        put("states/nds_Kart.slot1.state.png", "then")
+        big("states/nds_Kart.melondsds_libretro_android.auto.state", 1)
+        assertEquals(listOf("saves/nds_Kart.srm"), SaveArchive.collect(app))
+        assertEquals(setOf("nds_Kart.slot1.state", "nds_Kart.slot1.state.png"), SaveArchive.bigStates(app).map { it.name }.toSet())
+        // As older versions did it, with the picture
+        SaveArchive.write(app, listOf("saves/nds_Kart.srm", "states/nds_Kart.slot1.state.png"), emptyMap(), zip.outputStream())
+        put("states/nds_Kart.slot1.state.png", "now")
+        put("saves/nds_Kart.srm", "now")
+        restore()
+        assertEquals("then", text("saves/nds_Kart.srm"))
+        assertEquals("now", text("states/nds_Kart.slot1.state.png"))
+        assertTrue(File(app, "states/nds_Kart.slot1.state").exists())
+        // It is newer than the save, and would win
+        assertFalse(File(app, "states/nds_Kart.melondsds_libretro_android.auto.state").exists())
+    }
+
+    @Test
+    fun dsHomebrewAndWifiIdentityAreKept() {
+        val card = "saves/melonDS DS/dldi_sd_card/save/game.sav"
+        put(card, "then")
+        put("system/melonDS DS/wfcsettings.bin", "me")
+        put("system/bios7.bin", "not a save")
+        big("saves/melonDS DS/dldi_sd_card/music.bin", 1)
+        put("saves/melonDS DS/dldi_sd_card/Game.NDS", "a game, not a save")
+        assertEquals(listOf(card, "system/melonDS DS/wfcsettings.bin"), SaveArchive.collect(app))
+        backUp()
+        put(card, "now")
+        put("saves/melonDS DS/dldi_sd_card/save/later.sav", "now")
+        restore()
+        assertEquals("then", text(card))
+        assertEquals(null, text("saves/melonDS DS/dldi_sd_card/save/later.sav"))
+        assertTrue(File(app, "saves/melonDS DS/dldi_sd_card/music.bin").exists())
     }
 }

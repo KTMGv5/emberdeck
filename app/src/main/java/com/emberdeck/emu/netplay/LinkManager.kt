@@ -6,6 +6,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
@@ -50,6 +51,13 @@ class LinkManager(
     private var ownReady = false
     private var peerReady = false
     @Volatile private var bluetoothStuck = false
+    @Volatile private var lastHeard = 0L
+    /** An Emberdeck from before there were heartbeats is only gone when the line is. */
+    @Volatile private var peerBeats = false
+    @Volatile private var peerAway = false
+    private var lastBeat = 0L
+    private var silent = false
+    private var away = false
 
     val isActive get() = state != State.IDLE
 
@@ -98,6 +106,9 @@ class LinkManager(
             peerName = connection.peerName
             ownReady = false
             peerReady = false
+            peerBeats = false
+            peerAway = false
+            silent = false
             set(State.CHECKING, "Connecting with $peerName…")
             connection.start({ received(mine, connection, it) }) { fail(mine, "The link to $peerName has ended.") }
             val own = ownGame ?: return@post
@@ -113,6 +124,7 @@ class LinkManager(
         to.send(NetpacketFrame(NetpacketFrame.APP, words.joinToString("\n") { it.toString().replace('\n', ' ') }.toByteArray()))
 
     private fun received(mine: Int, from: LinkConnection, frame: NetpacketFrame) {
+        lastHeard = SystemClock.elapsedRealtime()
         if (frame.kind == NetpacketFrame.CORE) {
             NativeEmulator.nativeOnNetpacketReceived(if (host) 1 else 0, frame.payload)
             return
@@ -130,6 +142,10 @@ class LinkManager(
                 if (mine != attempt) return@post
                 peerReady = true
                 startIfReady()
+            }
+            "beat" -> {
+                peerAway = words.getOrNull(1) == "away"
+                peerBeats = true
             }
             "no" -> fail(mine, words.getOrElse(1) { "The other phone can't link." })
         }
@@ -180,6 +196,34 @@ class LinkManager(
         }
         Log.i(TAG, "linked over ${if (to.overWifi) "Wi-Fi" else "Bluetooth"} as ${if (host) "host" else "guest"}")
         set(State.LINKED, linkedText())
+        lastHeard = SystemClock.elapsedRealtime()
+        lastBeat = lastHeard
+        beat(attempt)
+    }
+
+    /** Every second. A phone that is switched off or out of reach doesn't hang up, so silence has to tell. */
+    private fun beat(mine: Int) {
+        val to = line ?: return
+        if (mine != attempt || state != State.LINKED) return
+        val now = SystemClock.elapsedRealtime()
+        // This phone slept, and what the other one sent is still on its way in
+        if (now - lastBeat > 3 * BEAT_MS) lastHeard = now
+        lastBeat = now
+        say(to, "beat", if (away) "away" else "here")
+        val quiet = if (peerBeats) now - lastHeard else 0
+        if (quiet > GONE_MS) return fail(mine, "The link to $peerName has ended.")
+        val was = silent
+        silent = quiet > WAITING_MS || peerAway
+        if (peerAway) show("$peerName has left the game for a moment…")
+        else if (silent) show("Waiting for $peerName…")
+        else if (was) show(linkedText())
+        main.postDelayed({ beat(mine) }, BEAT_MS)
+    }
+
+    /** Whether this phone's player is in another app, where the game stands still. */
+    fun setAway(now: Boolean) {
+        away = now
+        if (state == State.LINKED) line?.let { say(it, "beat", if (now) "away" else "here") }
     }
 
     /** DS games wait for the other console many times a second, each time as long as the radio takes. */
@@ -203,7 +247,7 @@ class LinkManager(
 
     /** What the core says about a link that is running, as a text to show, or null for "all is well". */
     fun report(status: Int) {
-        if (state != State.LINKED) return
+        if (state != State.LINKED || silent) return
         when (status) {
             1 -> show("Getting both games ready…")
             3 -> show("Waiting for $peerName…")
@@ -230,6 +274,8 @@ class LinkManager(
         line = null
         if (old != null) {
             NativeEmulator.packetSendListener = null
+            // The DS core may be waiting for the other phone right now, and this ends that at once
+            if (ownGame?.system == ConsoleSystem.NDS.id) NativeEmulator.nativeOnPeerDisconnected(if (host) 1 else 0)
             inGame { NativeEmulator.nativeStopNetpacket() }
             old.closeAfterSending()
         }
@@ -246,6 +292,9 @@ class LinkManager(
     companion object {
         private const val TAG = "Emberdeck-Link"
         private const val VERSION = 2
+        private const val BEAT_MS = 1000L
+        private const val WAITING_MS = 3000L
+        private const val GONE_MS = 15_000L
         /** These cores run both phones' consoles (cores/link), so they need both games. */
         val RUNS_BOTH = setOf("mgba", "sameboy")
 

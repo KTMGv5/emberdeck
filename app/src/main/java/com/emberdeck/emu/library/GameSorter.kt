@@ -1,6 +1,7 @@
 package com.emberdeck.emu.library
 
 import com.emberdeck.emu.model.ConsoleSystem
+import java.util.zip.CRC32
 
 /** Decides which files are games, and for which console. */
 object GameSorter {
@@ -62,7 +63,7 @@ object GameSorter {
 
     fun isArchive(name: String) = name.substringAfterLast('.', "").lowercase() in archives
 
-    /** Saves are named after the game, so this has to stay as it is. */
+    /** Files in the app and saves are named with this, so it has to stay as it is. */
     fun safeName(name: String) = name.replace(Regex("[^a-zA-Z0-9._()\\- ]"), "_")
 
     /**
@@ -73,12 +74,13 @@ object GameSorter {
     fun merge(library: List<RomEntry>, files: List<FoundFile>, now: Long, newId: () -> String): List<RomEntry> {
         val imported = library.filterNot { isLinked(it.path) }
         val known = library.filter { isLinked(it.path) }
-        val copies = imported.map { it.system to it.fileName }.toSet()
+        val copies = imported.groupBy { it.system to it.fileName }
 
         val found = LinkedHashMap<String, Pair<FoundFile, ConsoleSystem>>()
         for (file in files.sortedBy { (it.folders + it.name).joinToString("/") }) {
             val system = systemOf(file) ?: continue
-            if (system to safeName(file.name) in copies) continue
+            // One of another size only has the same name, like a patched game named after the original
+            if (copies[system to safeName(file.name)].orEmpty().any { file.sizeBytes <= 0 || it.sizeBytes == file.sizeBytes }) continue
             val folder = LinkedFiles.ROOT + file.folders.joinToString("") { safeName(it) + "/" }
             var path = folder + safeName(file.name)
             var n = 2
@@ -86,18 +88,32 @@ object GameSorter {
             found[path] = file to system
         }
 
-        val byPath = known.associateBy { it.path }
-        val homeless = known.filter { it.path !in found }.toMutableList()
+        // The surest signs first: the very same file, then its place, then its name
+        val before = HashMap<String, RomEntry>()
+        val homeless = known.toMutableList()
+        fun match(fits: (String, FoundFile, RomEntry) -> Boolean) {
+            for ((path, value) in found) {
+                val (file, system) = value
+                if (path in before) continue
+                val old = homeless.firstOrNull { it.system == system && fits(path, file, it) } ?: continue
+                before[path] = old
+                homeless -= old
+            }
+        }
+        fun title(file: FoundFile) = file.name.substringBeforeLast('.')
+        match { _, file, old -> old.address == file.address && old.fileName == safeName(file.name) }
+        match { path, file, old -> old.path == path && maybeSameFile(old, title(file)) }
+        match { _, file, old -> old.fileName == safeName(file.name) && maybeSameFile(old, title(file)) }
+
         val current = found.map { (path, value) ->
             val (file, system) = value
-            val old = byPath[path]?.takeIf { it.system == system }
-                ?: homeless.firstOrNull { it.system == system && it.fileName == safeName(file.name) }?.also { homeless -= it }
+            val old = before[path]
             old?.copy(
                 path = path, address = file.address, sizeBytes = file.sizeBytes, missing = false,
                 checked = old.checked.takeIf { old.sizeBytes == file.sizeBytes } // another file by now
             )
                 ?: RomEntry(
-                    id = newId(), title = file.name.substringBeforeLast('.'), fileName = safeName(file.name), path = path,
+                    id = newId(), title = title(file), fileName = safeName(file.name), path = path,
                     system = system, sizeBytes = file.sizeBytes, addedAt = now, address = file.address
                 )
         }
@@ -105,27 +121,79 @@ object GameSorter {
     }
 
     /**
-     * Adds what a backup knew about games: playtime, favorites. Those not here are kept as missing,
-     * for when their files return. Also returns which id each game of the backup has now.
+     * Whether a file called [title] can be [game], whose own name in the app is the same: "a&" and "a+"
+     * both become "a_", but aren't one game. Games from before we kept the real name may be either.
+     */
+    fun maybeSameFile(game: RomEntry, title: String) = game.title == title || game.title == safeName(game.title)
+
+    /** "a.gba", "a (2).gba", "a (3).gba" and so on. */
+    fun numbered(name: String): Sequence<String> {
+        val base = name.substringBeforeLast('.')
+        val type = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        return sequenceOf(name) + generateSequence(2) { it + 1 }.map { "$base ($it)$type" }
+    }
+
+    /**
+     * Gives every game a name for its saves that no other game of its console has. That is the file's
+     * name, as it always was. If several want it, it goes to the one played last, whose save it is.
+     */
+    fun nameSaves(games: List<RomEntry>): List<RomEntry> {
+        if (games.all { it.saveName != null }) return games
+        val taken = games.mapNotNull { game -> game.saveName?.let { game.system to it } }.toMutableSet()
+        val names = HashMap<String, String>()
+        for (game in games.filter { it.saveName == null }.sortedWith(compareByDescending<RomEntry> { it.lastPlayedAt }.thenBy { it.addedAt }.thenBy { it.path.count { c -> c == '/' } }.thenBy { it.path })) {
+            var name = game.saves
+            var salt = 0
+            while (!taken.add(game.system to name)) name = "${game.saves}-${mark("${game.path}\n${game.title}\n${salt++}")}"
+            names[game.id] = name
+        }
+        return games.map { if (it.saveName == null) it.copy(saveName = names[it.id]) else it }
+    }
+
+    private fun mark(text: String) = "%08x".format(CRC32().apply { update(text.toByteArray()) }.value)
+
+    /**
+     * Adds what a backup knew about games: playtime, favorites, what their saves are called. Those not
+     * here are kept as missing, for when their files return. Also returns which id each game of the
+     * backup has now.
      */
     fun restore(library: List<RomEntry>, backup: List<RomEntry>): Pair<List<RomEntry>, Map<String, String>> {
         val now = library.toMutableList()
-        val ids = backup.associate { old ->
-            val at = now.indexOfFirst { it.system == old.system && it.fileName == old.fileName }
-            if (at < 0) {
-                now += old.copy(path = "${LinkedFiles.ROOT}restored/${old.id}/${old.fileName}", address = "missing:", missing = true)
-                return@associate old.id to old.id
+        val free = library.indices.toMutableSet()
+        val named = mutableSetOf<Int>()
+        val old = nameSaves(backup)
+        val ids = HashMap<String, String>()
+        fun match(fits: (RomEntry, RomEntry) -> Boolean) {
+            for (then in old) {
+                if (then.id in ids) continue
+                val at = free.firstOrNull { now[it].system == then.system && now[it].fileName == then.fileName && fits(now[it], then) } ?: continue
+                free -= at
+                named += at
+                val game = now[at]
+                now[at] = game.copy(
+                    favorite = game.favorite || then.favorite,
+                    customName = game.customName ?: then.customName,
+                    playSeconds = maxOf(game.playSeconds, then.playSeconds),
+                    lastPlayedAt = maxOf(game.lastPlayedAt, then.lastPlayedAt),
+                    saveName = then.saveName
+                )
+                ids[then.id] = game.id
             }
-            val game = now[at]
-            now[at] = game.copy(
-                favorite = game.favorite || old.favorite,
-                customName = game.customName ?: old.customName,
-                playSeconds = maxOf(game.playSeconds, old.playSeconds),
-                lastPlayedAt = maxOf(game.lastPlayedAt, old.lastPlayedAt)
-            )
-            old.id to game.id
         }
-        return now to ids
+        match { game, then -> game.path == then.path && maybeSameFile(then, game.title) }
+        match { game, then -> game.title == then.title }
+        match { game, then -> maybeSameFile(then, game.title) || maybeSameFile(game, then.title) }
+        for (then in old) {
+            if (then.id in ids) continue
+            named += now.size
+            now += then.copy(path = "${LinkedFiles.ROOT}restored/${then.id}/${then.fileName}", address = "missing:", missing = true)
+            ids[then.id] = then.id
+        }
+        // A game the backup doesn't know makes way for one that had its name then
+        val wanted = named.map { now[it].system to now[it].saveName }.toSet()
+        return nameSaves(now.mapIndexed { i, game ->
+            if (i !in named && game.system to game.saveName in wanted) game.copy(saveName = null) else game
+        }) to ids
     }
 
     // A constant, so this does not load the native part of LinkedFiles

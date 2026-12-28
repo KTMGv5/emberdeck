@@ -301,6 +301,7 @@ class VirtualControllerView @JvmOverloads constructor(
                 shoulder(NativeEmulator.BTN_L, "L", true)
                 shoulder(NativeEmulator.BTN_R, "R", false)
                 selectStart()
+                system(NativeEmulator.BTN_L3, "", "MIC") // blows into the microphone while it is held
             }
             ConsoleSystem.N3DS -> {
                 theme = Palette(rgb(0x8A1A36), rgb(0x2A282D), rgb(0x2F2C32), rgb(0xE9E3E6), rgb(0xF3C9D3), rgb(0x8F939C))
@@ -681,6 +682,9 @@ class VirtualControllerView @JvmOverloads constructor(
     /** Whether the picture is behind the controls, without a console body. */
     val isFloating get() = shell == null
 
+    /** Whether the game wants to know about a finger there. One beside a button is only a miss otherwise. */
+    var touchesGame: (Float, Float) -> Boolean = { _, _ -> false }
+
     /** All of them, or [only] one piece. */
     private fun renderControls(only: String? = null) {
         val finish = skin.finish
@@ -817,7 +821,8 @@ class VirtualControllerView @JvmOverloads constructor(
                 val stick = sticks.firstOrNull { it.pointerId == -1 && hypot(x - it.cx, y - it.cy) <= it.radius * 1.25f }
                 if (stick != null) {
                     stick.pointerId = pid
-                } else if (action == MotionEvent.ACTION_POINTER_DOWN && screenPointerId == -1 && hitTestButton(x, y) == null && !onDpad(x, y)) {
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN && screenPointerId == -1 && touchesGame(x, y) && !isOnBody(x, y) &&
+                    hitTestButton(x, y) == null && !onDpad(x, y)) {
                     screenPointerId = pid
                 }
             }

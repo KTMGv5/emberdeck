@@ -9,31 +9,50 @@ import java.util.zip.ZipOutputStream
 
 /** Which of the app's files are the player's progress, and how they go into a backup and back. */
 object SaveArchive {
-    /** Save states above this size (3DS, Wii) are copied one by one, rather than into every backup. */
+    /** Save states above this size (DS, 3DS, Wii) are copied one by one, rather than into every backup. */
     const val BIG_STATE = 4L shl 20
 
     private val threeDs = setOf("Azahar", "Citra")
     private val folders = threeDs.associateWith { setOf("sdmc", "nand", "sysdata") } + ("User" to setOf("Wii", "GC"))
 
-    /** Paths relative to [filesDir] of all progress, but for [bigStates]. */
-    fun collect(filesDir: File): List<String> =
-        (File(filesDir, "saves").walkTopDown() + File(filesDir, "states").walkTopDown() + File(filesDir, "screenshots").walkTopDown() + File(filesDir, "cheats").walkTopDown() + File(filesDir, "covers").walkTopDown())
+    /** The files on the SD card that DS homebrew sees. */
+    private const val DS_CARD = "saves/melonDS DS/dldi_sd_card/"
+    /** What a DS is known by in Wi-Fi games. A save from another one is refused by some of them. */
+    private const val DS_IDENTITY = "system/melonDS DS/wfcsettings.bin"
+
+    /** Paths relative to [filesDir] of all progress, but for [bigStates] and what belongs to them. */
+    fun collect(filesDir: File): List<String> = all(filesDir).filterNot { isBig(filesDir, it) }
+
+    private fun all(filesDir: File): List<String> =
+        (listOf("saves", "states", "screenshots", "cheats", "covers").asSequence().flatMap { File(filesDir, it).walkTopDown() } + File(filesDir, DS_IDENTITY))
             .filter { it.isFile }
             .map { it.relativeTo(filesDir).invariantSeparatorsPath }
-            .filter { isProgress(it) && !(it.startsWith("states/") && File(filesDir, it).length() > BIG_STATE) }
+            .filter(::isProgress)
             .sorted().toList()
 
+    private fun isBig(filesDir: File, path: String): Boolean = when {
+        // Its picture would otherwise show another state than the one there is
+        path.startsWith("states/") -> File(filesDir, path.removeSuffix(".png")).length() > BIG_STATE
+        path.startsWith(DS_CARD) -> File(filesDir, path).length() > BIG_STATE // games and music, not saves
+        else -> false
+    }
+
+    /** With their pictures. Not those to resume from, which a restored save would have to overrule anyway. */
     fun bigStates(filesDir: File): List<File> =
-        File(filesDir, "states").listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".state") && it.length() > BIG_STATE }
+        File(filesDir, "states").listFiles().orEmpty().filter {
+            it.isFile && (it.name.endsWith(".state") || it.name.endsWith(".state.png")) && !it.name.contains(".auto.state") && isBig(filesDir, "states/${it.name}")
+        }
 
     /** Leaves out shader caches, installed updates, the Wii's SD card and copies of other saves. */
     fun isProgress(path: String): Boolean {
         val parts = path.split('/')
         if (parts.any { it == ".." || it.isEmpty() } || parts.last().endsWith(".tmp")) return false
+        if (path == DS_IDENTITY) return true
         if (parts[0] in setOf("states", "screenshots", "cheats", "covers")) return parts.size == 2
         if (parts[0] != "saves" || parts.size < 2) return false
         if (parts.size == 2) return true
         if (parts.last() in setOf("keys.txt", "aes_keys.txt", "keys.bin")) return false // see ConsoleKeys
+        if (path.startsWith(DS_CARD)) return File(path).extension.lowercase() !in setOf("nds", "dsi", "srl") // the core puts each game there
         if (parts[1] == "3ds-replaced" || parts.last().startsWith("dldi_sd_card")) return false
         val wanted = folders[parts[1]] ?: return true
         // title/<high id>/<low id>/content holds the program, data next to it the save
@@ -90,8 +109,11 @@ object SaveArchive {
      */
     fun install(unpacked: File, paths: List<String>, filesDir: File) {
         val restored = paths.toSet()
+        // The picture of a big state that stays as it is, from a backup of before these were kept apart
+        fun showsAnother(path: String) = path.endsWith(".state.png") && path.removeSuffix(".png") !in restored && isBig(filesDir, path)
         for (stale in overruling(filesDir, restored)) File(filesDir, stale).delete()
         for (path in paths) {
+            if (showsAnother(path)) continue
             val source = File(unpacked, path)
             val dest = File(filesDir, path)
             val time = source.lastModified()
@@ -111,8 +133,10 @@ object SaveArchive {
             val core = folder.split('/')[1]
             (threeDs - core).firstOrNull()?.takeIf { core in threeDs }?.let { folder.replaceFirst("saves/$core/", "saves/$it/") }
         }
-        return collect(filesDir).filter { path ->
-            path !in restored && (
+        val card = restored.any { it.startsWith(DS_CARD) }
+        return all(filesDir).filter { path ->
+            path !in restored && !(path.startsWith(DS_CARD) && isBig(filesDir, path)) && (
+                card && path.startsWith(DS_CARD) ||
                 path.endsWith(".auto.state") && games.any { path.startsWith(it) && !path.removePrefix(it).removeSuffix(".auto.state").contains('.') } ||
                     saveFolder(path)?.let { it in saveFolders || it in otherCores } == true
                 )

@@ -42,11 +42,16 @@ data class RomEntry(
     val checked: String? = null,
     /** The player's own name for it. */
     val customName: String? = null,
+    /** What its saves are called. Once it has one it stays, and no other game of the console gets the same. */
+    val saveName: String? = null,
     /** What to show. Not saved, see [RomLibrary.getAllRoms]. */
     val label: String = title
 ) {
     /** For finding box art and cheats. The file's own name can be anything. */
     val matchName get() = official ?: customName ?: title
+
+    /** [saveName], or what saves were called before games had one. */
+    val saves get() = saveName ?: fileName.substringBeforeLast('.')
 }
 
 fun formatPlayTime(seconds: Long): String = when {
@@ -155,6 +160,19 @@ class RomLibrary(private val context: Context) {
     }
 
     private fun readAll(): List<RomEntry> {
+        val games = readFile()
+        if (games.all { it.saveName != null }) return games
+        // From before saves had names of their own. Two games may have shared a save, so both go on with it.
+        return synchronized(LOCK) {
+            val before = readFile()
+            val named = GameSorter.nameSaves(before)
+            SaveFiles.copy(context.filesDir, SaveFiles.changes(before, named))
+            if (named != before) runCatching { saveAll(named) }
+            named
+        }
+    }
+
+    private fun readFile(): List<RomEntry> {
         if (!libraryFile.exists()) return emptyList()
         return try {
             parse(libraryFile.readText()).filter { it.address != null || File(it.path).exists() }
@@ -168,7 +186,10 @@ class RomLibrary(private val context: Context) {
 
     /** Takes over playtime and favorites. Returns which id each game of the backup has now. */
     fun restore(backup: String): Map<String, String> = synchronized(LOCK) {
-        val (games, ids) = GameSorter.restore(readAll(), parse(backup))
+        val before = readAll()
+        val (games, ids) = GameSorter.restore(before, parse(backup))
+        // A game may get back the name it had in the backup, and its present saves come along
+        SaveFiles.move(context.filesDir, SaveFiles.changes(before, games))
         saveAll(games)
         ids
     }
@@ -198,7 +219,8 @@ class RomLibrary(private val context: Context) {
                         hidden = o.optBoolean("hidden"),
                         official = o.optString("official").ifEmpty { null },
                         checked = o.optString("checked").ifEmpty { null },
-                        customName = o.optString("customName").ifEmpty { null }
+                        customName = o.optString("customName").ifEmpty { null },
+                        saveName = o.optString("saveName").ifEmpty { null }
                     )
                 )
             }
@@ -214,6 +236,7 @@ class RomLibrary(private val context: Context) {
         uri: Uri,
         forcedSystem: ConsoleSystem? = null
     ): Result<RomEntry> = withContext(Dispatchers.IO) {
+        var incoming: File? = null
         try {
             val givenName = queryFileName(uri) ?: "game_${System.currentTimeMillis()}.bin"
             val content = if (ConsoleSystem.detectFromFileName(givenName) != null) null
@@ -225,16 +248,20 @@ class RomLibrary(private val context: Context) {
                 )
 
             val sysDir = File(romsRoot, system.id).apply { mkdirs() }
-            val safeName = GameSorter.safeName(fileName)
-            val dest = File(sysDir, safeName)
-
+            val title = fileName.substringBeforeLast('.')
+            incoming = File.createTempFile("importing", ".tmp", sysDir)
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { out -> input.copyTo(out) }
+                FileOutputStream(incoming).use { out -> input.copyTo(out) }
             } ?: return@withContext Result.failure(IllegalStateException("Unable to read selected ROM"))
+
+            val dest = GameSorter.numbered(GameSorter.safeName(fileName)).map { File(sysDir, it) }
+                .first { !it.exists() || isSameGame(system, title, incoming, it) }
+            check(incoming.renameTo(dest)) { "Could not save the game" }
+            val safeName = dest.name
 
             val fresh = RomEntry(
                 id = UUID.randomUUID().toString(),
-                title = safeName.substringBeforeLast('.'),
+                title = title,
                 fileName = safeName,
                 path = dest.absolutePath,
                 system = system,
@@ -246,7 +273,7 @@ class RomLibrary(private val context: Context) {
                 val all = readAll()
                 // Re-importing a game keeps its favorite flag, playtime and screenshot
                 val known = all.firstOrNull { it.path == fresh.path }
-                    ?: all.firstOrNull { it.missing && it.system == system && it.fileName == safeName }
+                    ?: all.firstOrNull { it.missing && it.system == system && it.fileName == safeName && GameSorter.maybeSameFile(it, title) }
                 val merged = known?.copy(
                     path = fresh.path, address = null, missing = false, sizeBytes = fresh.sizeBytes, addedAt = fresh.addedAt,
                     official = null, checked = null
@@ -257,7 +284,28 @@ class RomLibrary(private val context: Context) {
             Result.success(entry)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            incoming?.delete()
         }
+    }
+
+    /**
+     * Whether [incoming] may take the place of [present], a file of the same name: it is the same, or
+     * another version of the game. Hacks have no name we know, so one counts as a new version of another.
+     */
+    private fun isSameGame(system: ConsoleSystem, title: String, incoming: File, present: File): Boolean {
+        val known = readAll().firstOrNull { it.path == present.path } ?: return true
+        if (!GameSorter.maybeSameFile(known, title)) return false
+        if (incoming.length() == present.length() &&
+            LinkManager.sumOf(FileInputStream(incoming)) == LinkManager.sumOf(FileInputStream(present))) return true
+        fun official(file: File) = runCatching {
+            context.assets.open("games/${system.id}.txt").bufferedReader().useLines { list ->
+                FileInputStream(file).use { GameId.identify(system, present.name, it.channel, list) }
+            }
+        }.getOrNull()
+        val new = official(incoming)
+        val old = official(present)
+        return if (new == null || old == null) new == old else GameNames.isSame(new, old)
     }
 
     /** Adds a changed copy of [game], which itself stays as it is. */
@@ -270,7 +318,10 @@ class RomLibrary(private val context: Context) {
             val outcome = open(game).use { Patcher.apply(patch, it.channel, unfinished, mayHaveHeader = game.system == ConsoleSystem.SNES) }
             val type = game.fileName.substringAfterLast('.')
             val base = GameSorter.safeName(name).take(100)
-            val dest = generateSequence(1) { it + 1 }.map { File(folder, if (it == 1) "$base.$type" else "$base ($it).$type") }.first { !it.exists() }
+            // Not the name of any other game either, or this one would take its place
+            val taken = readAll().filter { it.system == game.system }.map { it.fileName.substringBeforeLast('.').lowercase() }.toSet()
+            val dest = GameSorter.numbered("$base.$type").map { File(folder, it) }
+                .first { !it.exists() && it.nameWithoutExtension.lowercase() !in taken }
             check(unfinished.renameTo(dest)) { "Could not save the game" }
             val entry = RomEntry(
                 id = UUID.randomUUID().toString(), title = dest.nameWithoutExtension, fileName = dest.name, path = dest.absolutePath,
@@ -278,6 +329,8 @@ class RomLibrary(private val context: Context) {
             )
             synchronized(LOCK) { saveAll(readAll() + entry) }
             Result.success(entry to outcome)
+        } catch (_: OutOfMemoryError) {
+            Result.failure(PatchProblem("This patch needs more memory than this phone gives an app."))
         } catch (e: Exception) {
             Result.failure(e)
         } finally {
@@ -320,6 +373,7 @@ class RomLibrary(private val context: Context) {
                     e.official?.let { put("official", it) }
                     e.checked?.let { put("checked", it) }
                     e.customName?.let { put("customName", it) }
+                    e.saveName?.let { put("saveName", it) }
                 }
             )
         }
@@ -329,7 +383,7 @@ class RomLibrary(private val context: Context) {
     private fun saveAll(entries: List<RomEntry>) {
         // Replace atomically: a half-written file would read back as an empty library
         val tmp = File(libraryFile.path + ".tmp")
-        tmp.writeText(format(entries))
+        tmp.writeText(format(GameSorter.nameSaves(entries)))
         check(tmp.renameTo(libraryFile)) { "Could not save library" }
     }
 

@@ -126,6 +126,9 @@ enum class ConsoleSystem(
 
     val defaultCore: CoreSpec get() = cores.first()
 
+    /** Whether leaving a game can keep where it is. States of 3DS and Wii games can take over 100 MB. */
+    val resumes: Boolean get() = this != N3DS && this != WII
+
     /** The first core each system had. Its save states carry no core name. */
     val originalCoreId: String
         get() = when (this) {

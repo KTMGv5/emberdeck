@@ -88,7 +88,10 @@ public:
     std::string clockPath(const std::string &sramPath) const { return sramPath + "." + coreName_ + ".rtc"; }
 
     bool isLoaded() const { return gameLoaded_.load(); }
-    bool isHwRender() const { return hwRenderRequested_; }
+    /** True once the game has switched the console off, or crashed it. Nothing runs from then on. */
+    bool hasEnded() const { return ended_.load(); }
+    /** How much finer than on the console the picture is, which a core may not manage on every phone. */
+    int pictureScale() const { return picture_.pictureScale; }
     bool hasNetpacketInterface() const;
     // What cores/link/linkplay.h reports, or -1 if the core links in its own way. GL thread only.
     int linkStatus();
@@ -170,6 +173,8 @@ private:
 
     std::atomic<bool> coreLoaded_{false};
     std::atomic<bool> gameLoaded_{false};
+    std::atomic<bool> ended_{false};
+    std::string lastMessage_; // what the core last wanted the player to know
     std::atomic<bool> fastForward_{false};
     Bench bench_;
     std::atomic<bool> varsUpdated_{false};

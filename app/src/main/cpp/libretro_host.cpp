@@ -39,12 +39,14 @@ void LibretroHost::setupDefaultOptions() {
     std::lock_guard<std::mutex> lock(optionsMutex_);
     coreOptions_.clear();
     // Sensible Android hardware OpenGL ES defaults across cores
-    // melonDS DS / melonDS
-    // melonDS DS has no OpenGL ES renderer, so on Android it always draws in software
+    // melonDS DS
     coreOptions_["melonds_render_mode"] = "software";
     coreOptions_["melonds_opengl_better_polygons"] = "disabled"; // warps floor textures in some games
     coreOptions_["melonds_touch_mode"] = "touch";
     coreOptions_["melonds_show_cursor"] = "disabled";
+    coreOptions_["melonds_mic_input"] = "blow"; // while its button is held; we have no real microphone for it
+    coreOptions_["melonds_number_of_screen_layouts"] = "1"; // the app has its own choice
+    coreOptions_["melonds_homebrew_sync_sdcard_to_host"] = "enabled"; // as files, so that they can be backed up
     // Dolphin (Wii / GameCube)
     coreOptions_["dolphin_renderer"] = "Hardware";
     coreOptions_["dolphin_efb_scale"] = "1";
@@ -117,6 +119,8 @@ bool LibretroHost::loadCoreAndGame(
     hwContextReady_ = false;
     hwCb_ = {};
     lastError_.clear();
+    lastMessage_.clear();
+    ended_.store(false);
 
     setupDefaultOptions();
     // Aim that puts the Wii pointer under the finger, measured in Super Mario Galaxy. Discs run in
@@ -227,6 +231,14 @@ bool LibretroHost::loadCoreAndGame(
         }
         notifyHwContextReset();
     }
+    if (ended_.load()) {
+        if (lastError_.empty()) lastError_ = "The core gave up on this game";
+        unload();
+        return false;
+    }
+    // A core may have been refused OpenGL and draw by itself instead, as coarsely as the console did
+    if (!hwRenderRequested_) picture_.pictureScale = 1;
+    lastError_.clear();
 
     return true;
 }
@@ -318,6 +330,7 @@ void LibretroHost::setVulkanTv(ANativeWindow *window, int width, int height) {
 
 bool LibretroHost::initGL() {
     rendererReady_ = use<GLRenderer>().init();
+    hwContextReady_ = false; // this is a new context, and all the core had in an old one is gone
     if (rendererReady_ && gameLoaded_.load() && hwRenderRequested_) {
         ensureCoreTarget();
         notifyHwContextReset();
@@ -364,6 +377,8 @@ void LibretroHost::setRewinding(bool enabled) {
 }
 
 void LibretroHost::runCoreFrame() {
+    if (ended_.load()) return;
+    lastMessage_.clear(); // only what it says as it ends is about that
     if (bench_.on()) bench_.time(fn_run_);
     else fn_run_();
     gAchievements.frame();
@@ -389,11 +404,12 @@ void LibretroHost::runRewindStep() {
 }
 
 void LibretroHost::runFrame() {
-    if (!gameLoaded_.load() || !fn_run_) return;
+    if (!gameLoaded_.load() || !fn_run_ || ended_.load()) return;
     Renderer::CoreScope core(*renderer_);
     gNetpacketBridge.poll();
 
-    const bool wantRewind = rewindRequested_.load() && !gNetpacketBridge.isSessionActive();
+    const bool wantRewind = rewindRequested_.load() && !gNetpacketBridge.isSessionActive() &&
+                            (rewinding_ || canRewind());
     if (wantRewind != rewinding_) {
         rewinding_ = wantRewind;
         hasLastFrameTime_ = false;
@@ -576,8 +592,20 @@ bool LibretroHost::loadState(const std::string &path) {
     return fn_unserialize_(buf.data(), buf.size());
 }
 
-/** Goes through a temporary file, so that a crash can't leave half a save. */
+static bool hasContent(const std::string &path, const void *data, size_t size) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file || file.tellg() != static_cast<std::streamoff>(size)) return false;
+    std::vector<char> now(size);
+    file.seekg(0);
+    return file.read(now.data(), static_cast<std::streamsize>(size)) && memcmp(now.data(), data, size) == 0;
+}
+
+/**
+ * Goes through a temporary file, so that a crash can't leave half a save. A file that is right already
+ * keeps its time, which tells whether a save or a state is newer.
+ */
 static bool writeFile(const std::string &path, const void *data, size_t size) {
+    if (hasContent(path, data, size)) return true;
     const std::string tmpPath = path + ".tmp";
     std::ofstream ofs(tmpPath, std::ios::binary | std::ios::trunc);
     ofs.write(static_cast<const char *>(data), static_cast<std::streamsize>(size));
@@ -915,10 +943,22 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
         case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
         case RETRO_ENVIRONMENT_SET_SERIALIZATION_QUIRKS:
-        case RETRO_ENVIRONMENT_SET_MESSAGE:
-        case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+        case RETRO_ENVIRONMENT_SET_MESSAGE_EXT: // none come, as we say we only know the plain kind
         case RETRO_ENVIRONMENT_SET_ROTATION:
         case RETRO_ENVIRONMENT_SET_MINIMUM_AUDIO_LATENCY:
+            return true;
+        case RETRO_ENVIRONMENT_SET_MESSAGE: {
+            auto *message = static_cast<const retro_message *>(data);
+            if (message && message->msg) {
+                gHost.lastMessage_ = message->msg;
+                LOGI("The core says: %s", message->msg);
+            }
+            return true;
+        }
+        case RETRO_ENVIRONMENT_SHUTDOWN:
+            LOGI("The game has ended");
+            gHost.lastError_ = gHost.lastMessage_;
+            gHost.ended_.store(true);
             return true;
         case RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
             gAchievements.setMemoryMap(static_cast<const retro_memory_map *>(data));

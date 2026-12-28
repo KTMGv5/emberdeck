@@ -4,6 +4,8 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.view.View
 import com.emberdeck.emu.core.NativeEmulator
+import com.emberdeck.emu.model.PictureCurve
+import com.emberdeck.emu.model.ScreenFinger
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +28,8 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
     var onGameLoaded: ((success: Boolean, error: String) -> Unit)? = null
     /** UI thread. Nothing can be drawn any more, though the game itself may be fine. */
     var onGraphicsLost: (() -> Unit)? = null
+    /** UI thread. The game has switched the console off or crashed it. */
+    var onEnded: ((why: String) -> Unit)? = null
 
     /** Freezes the game while still drawing the last frame. */
     @Volatile
@@ -40,6 +44,10 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
     private var gameRunning: Boolean = false
     @Volatile
     var unloaded: Boolean = false
+        private set
+    /** The game itself is over, so its state is nothing to go on from. */
+    @Volatile
+    var ended: Boolean = false
         private set
 
     private data class LoadParams(
@@ -63,6 +71,7 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
         preferHwGl: Boolean
     ) {
         unloaded = false
+        ended = false
         val params = LoadParams(corePath, romPath, systemDir, saveDir, sramPath, preferHwGl)
         pendingLoad = params
         queue {
@@ -175,6 +184,11 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
         tryLoadPending()
         if (gameRunning && !unloaded) {
             if (paused) NativeEmulator.nativeIdleAchievements() else NativeEmulator.nativeRunFrame()
+            if (!ended && NativeEmulator.nativeHasEnded()) {
+                ended = true
+                val why = NativeEmulator.nativeGetLastError()
+                view.post { onEnded?.invoke(why) }
+            }
         }
     }
 
@@ -200,14 +214,30 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
     }
 
     private var stylusDown = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private val finger = ScreenFinger()
+    /** The picture is bent like a CRT's, see [PictureCurve]. */
+    var curved = false
 
     fun touch(event: MotionEvent): Boolean {
         if (!touchPointerEnabled) return false
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> stylus(event.x, event.y, true)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stylus(event.x, event.y, false)
+        val lifted = when (event.actionMasked) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> event.actionIndex
+            else -> -1
         }
+        val down = if (event.actionMasked == MotionEvent.ACTION_CANCEL) emptyList()
+            else (0 until event.pointerCount).filter { it != lifted }.map(event::getPointerId)
+        val now = finger.follow(down, event.eventTime)
+        if (now == null) stylus(lastX, lastY, false)
+        else event.findPointerIndex(now).let { stylus(event.getX(it), event.getY(it), true) }
         return true
+    }
+
+    /** Whether the game's own picture is there. */
+    fun isOnPicture(x: Float, y: Float): Boolean {
+        val (left, top, w, h) = NativeEmulator.nativeGetViewport()
+        return x >= left && y >= top && x < left + w && y < top + h
     }
 
     /** Touches the console's screen. View pixels are mapped onto the game picture. */
@@ -219,8 +249,12 @@ class GameRunner(private val view: View, private val queue: (Runnable) -> Unit) 
         val fy = (y - top) / h
         // A touch must begin on the picture, but may be dragged past its edge
         if (pressed && !stylusDown && (fx !in 0f..1f || fy !in 0f..1f)) return
+        if (!pressed && !stylusDown) return
         stylusDown = pressed
-        NativeEmulator.nativeSetPointerState(toPointer(fx), toPointer(fy), pressed)
+        lastX = x
+        lastY = y
+        val (px, py) = if (curved) PictureCurve.crt(fx, fy) else fx to fy
+        NativeEmulator.nativeSetPointerState(toPointer(px), toPointer(py), pressed)
     }
 
     // Libretro pointer range is [-0x7FFF, +0x7FFF]

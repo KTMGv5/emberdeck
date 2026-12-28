@@ -24,7 +24,7 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
     data class Backup(val name: String, val time: Long, val id: String)
 
     val isPossible get() = folder.isSet && folder.isReadable
-    val hasProgress get() = SaveArchive.collect(filesDir).any { it.startsWith("states/") || it.endsWith(".srm") || "/title/" in it && "/data/" in it }
+    val hasProgress get() = SaveArchive.bigStates(filesDir).isNotEmpty() || SaveArchive.collect(filesDir).any { it.startsWith("states/") || it.endsWith(".srm") || "/title/" in it && "/data/" in it }
 
     /** Set once the player has said what to do with the backups found in a new games folder. */
     var askedAbout: String?
@@ -69,7 +69,12 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
             folder.write(BIG_FOLDER, file.name, file)
             check(mark(file) == before) { "A game was saving at the same time" }
         }
-        if (todo.isNotEmpty()) prefs.edit().putStringSet("big", big.map(::mark).toSet()).apply()
+        // A state the player has deleted shouldn't come back with the next restore
+        val here = big.map { it.name }.toSet()
+        val deleted = done.filter { it.startsWith("${folder.label} ") }
+            .map { it.removePrefix("${folder.label} ").substringBeforeLast(' ').substringBeforeLast(' ') }.filter { it !in here }.toSet()
+        if (deleted.isNotEmpty()) for ((name, id) in folder.files(BIG_FOLDER)) if (name in deleted) folder.delete(id)
+        if (todo.isNotEmpty() || deleted.isNotEmpty()) prefs.edit().putStringSet("big", big.map(::mark).toSet()).apply()
         return todo.size
     }
 
@@ -101,8 +106,9 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
             check(paths.isNotEmpty()) { "This backup is empty" }
             if (hasProgress) save(always = true, keepAll = true)
 
-            SaveArchive.install(unpacked, paths.filterNot(::isPicture), filesDir)
+            // First, as it decides which saves belong to which game
             val ids = SaveArchive.readExtra(zip, LIBRARY)?.let { RomLibrary(context).restore(it) }.orEmpty()
+            SaveArchive.install(unpacked, paths.filterNot(::isPicture), filesDir)
             SaveArchive.readExtra(zip, SETTINGS)?.let { EmuSettings(context).restore(it, ids) }
             for (path in paths.filter(::isPicture)) {
                 val picture = File(unpacked, path)
@@ -110,9 +116,12 @@ class SaveBackups(context: Context, private val folder: GameFolder) {
                 val library = RomLibrary(context)
                 picture.copyTo((if (path.startsWith("covers/")) library.coverFile(id) else library.screenshotFile(id)).apply { parentFile!!.mkdirs() }, overwrite = true)
             }
-            for ((name, id) in folder.files(BIG_FOLDER)) {
+            val big = folder.files(BIG_FOLDER)
+            val missing = big.keys.filter { it.endsWith(".state") && !File(filesDir, "states/${File(it).name}").exists() }.toSet()
+            for ((name, id) in big) {
                 val state = File(filesDir, "states/${File(name).name}")
-                if (!name.endsWith(".state") || state.exists()) continue
+                if (name.removeSuffix(".png") !in missing || name.contains(".auto.state")) continue
+                state.parentFile!!.mkdirs()
                 val next = File(state.path + ".tmp")
                 folder.read(id, next)
                 check(next.renameTo(state)) { "Couldn't write $name" }

@@ -136,6 +136,10 @@ object NativeEmulator {
     external fun nativeLoadSRAM(path: String): Boolean
 
     external fun nativeGetLastError(): String
+    /** The game has switched the console off or crashed it, and stands still. [nativeGetLastError] may say why. */
+    external fun nativeHasEnded(): Boolean
+    /** GL thread only, once a game is loaded: how much finer than on the console the picture really is. */
+    external fun nativePictureScale(): Int
     external fun nativeGetCoreName(): String
 
     external fun nativeHasNetpacket(): Boolean
