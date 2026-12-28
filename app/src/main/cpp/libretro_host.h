@@ -6,6 +6,8 @@
 #include "renderer.h"
 #include "audio_engine.h"
 #include "rewind_buffer.h"
+#include <algorithm>
+#include <android/native_window.h>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -29,8 +31,10 @@ public:
     );
     void unload();
 
-    // Must be called on the OpenGL ES thread
+    // On the thread that draws. Whichever is called decides between OpenGL ES and Vulkan.
     bool initGL();
+    /** Takes over the reference to [window], or stops drawing if it is null. False if Vulkan doesn't work. */
+    bool setVulkanWindow(ANativeWindow *window);
     void resizeGL(int width, int height);
     void runFrame();
     void renderFrame();
@@ -53,12 +57,17 @@ public:
     void setAnalogState(int port, int index, int axisId, int16_t value);
     void setPointerState(int16_t x, int16_t y, bool pressed);
     void setShaderMode(int mode);
-    void setPictureScale(int scale) { renderer_->setPictureScale(scale); }
+    void setPictureScale(int scale) { picture_.pictureScale = std::clamp(scale, 1, 16); }
     void setFastForward(bool enabled);
     void setMuted(bool muted);
-    void setAmbient(bool enabled) { renderer_->setAmbientEnabled(enabled); }
-    void setPictureInsets(int top, int bottom) { renderer_->setPictureInsets(top, bottom); }
-    void getViewport(int out[4]) const { renderer_->getViewport(out); }
+    void setAmbient(bool enabled) { picture_.ambient = enabled; }
+    void setPictureInsets(int top, int bottom) {
+        picture_.insetTop = top;
+        picture_.insetBottom = bottom;
+    }
+    void getViewport(int out[4]) const {
+        for (int i = 0; i < 4; ++i) out[i] = picture_.viewport[i];
+    }
     void setRewinding(bool enabled);
     bool canRewind();
     /** Gets 0 to 255 when the strength changes, and again now and then while it stays above 0. */
@@ -135,7 +144,10 @@ private:
     void (*fn_link_partner_game_)(const void *, size_t) = nullptr;
     std::vector<uint8_t> linkPartner_;
 
+    PictureSettings picture_;
     std::unique_ptr<Renderer> renderer_;
+    /** Goes on with the renderer there is if it is one of these. */
+    template <typename T> T &use();
     AudioEngine audio_;
 
     std::string systemDir_;

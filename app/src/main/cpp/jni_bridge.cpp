@@ -1,3 +1,4 @@
+#include <android/native_window_jni.h>
 #include <jni.h>
 #include <string>
 #include <android/log.h>
@@ -130,6 +131,17 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeUnload(JNIEnv * /*env*/, jobjec
 JNIEXPORT jboolean JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeInitGL(JNIEnv * /*env*/, jobject /*thiz*/) {
     return gHost.initGL() ? JNI_TRUE : JNI_FALSE;
+}
+
+/** For trying it out: ./dev vulkan on. Always false in released versions. */
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeWantsVulkan(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return Bench::property("debug.emberdeck.vulkan") == "1" ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetVulkanSurface(JNIEnv *env, jobject /*thiz*/, jobject surface) {
+    return gHost.setVulkanWindow(surface ? ANativeWindow_fromSurface(env, surface) : nullptr) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

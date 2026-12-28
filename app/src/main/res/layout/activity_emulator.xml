@@ -6,11 +6,7 @@
     android:background="#000000"
     android:keepScreenOn="true">
 
-    <com.emberdeck.emu.ui.EmulatorGLSurfaceView
-        android:id="@+id/glSurfaceView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-
+    <!-- The game's picture goes behind all of this, see EmulatorActivity -->
     <com.emberdeck.emu.ui.VirtualControllerView
         android:id="@+id/virtualController"
         android:layout_width="match_parent"

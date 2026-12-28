@@ -18,13 +18,26 @@ enum class ShaderMode : int {
     GAMEBOY = 5
 };
 
+/** How the player wants the picture. Any thread may change it, and it outlives the renderers. */
+struct PictureSettings {
+    std::atomic<ShaderMode> shaderMode{ShaderMode::LINEAR};
+    /** How many times finer than on the console the core draws. */
+    std::atomic<int> pictureScale{1};
+    std::atomic<bool> ambient{true};
+    /** Pixels at the top and bottom of the surface the picture must stay out of. */
+    std::atomic<int> insetTop{0};
+    std::atomic<int> insetBottom{0};
+    /** Where the renderer has put the picture: x, y (from the top), width, height. */
+    std::atomic<int> viewport[4]{};
+};
+
 /**
- * Shows the frames of a core. This part knows no graphics API: how the picture should look is kept
- * here, and drawing it is up to the renderer for each API. All but the atomic settings belong to
- * the thread that draws.
+ * Shows the frames of a core. This part knows no graphics API: drawing
+ * is up to the renderer for each one. It belongs to the thread that draws.
  */
 class Renderer {
 public:
+    explicit Renderer(PictureSettings &settings) : settings_(settings) {}
     virtual ~Renderer() = default;
     Renderer(const Renderer &) = delete;
     Renderer &operator=(const Renderer &) = delete;
@@ -47,24 +60,11 @@ public:
         surfaceHeight_ = std::max(1, height);
     }
 
-    /* ---- How the picture looks ---- */
+    /* ---- What the core says about its picture ---- */
 
     void setPixelFormat(retro_pixel_format format) { pixelFormat_ = format; }
-    void setShaderMode(ShaderMode mode) { shaderMode_ = mode; }
-    /** How many times finer than on the console the core draws. */
-    void setPictureScale(int scale) { pictureScale_ = std::clamp(scale, 1, 16); }
     void setAspectRatio(float aspect) {
         if (aspect > 0.1f && aspect < 10.0f) aspectRatio_ = aspect;
-    }
-    /** Pixels at the top and bottom of the surface the picture must stay out of. */
-    void setPictureInsets(int top, int bottom) {
-        insetTop_ = top;
-        insetBottom_ = bottom;
-    }
-    void setAmbientEnabled(bool enabled) { ambientEnabled_ = enabled; }
-    /** Where the picture is on the surface: x, y (from the top), width, height. */
-    void getViewport(int out[4]) const {
-        for (int i = 0; i < 4; ++i) out[i] = viewport_[i];
     }
 
     /* ---- Frames ---- */
@@ -90,7 +90,6 @@ public:
     virtual void destroyCoreTarget() = 0;
 
 protected:
-    Renderer() = default;
     virtual void enterCore() = 0;
     virtual void leaveCore() = 0;
 
@@ -102,24 +101,19 @@ protected:
     }
     /** Touches on the picture go by this. */
     void rememberViewport(const PictureRect &r) {
-        viewport_[0] = r.x;
-        viewport_[1] = r.y;
-        viewport_[2] = r.w;
-        viewport_[3] = r.h;
+        settings_.viewport[0] = r.x;
+        settings_.viewport[1] = r.y;
+        settings_.viewport[2] = r.w;
+        settings_.viewport[3] = r.h;
     }
 
-    std::atomic<bool> ambientEnabled_{true};
-    std::atomic<int> insetTop_{0};
-    std::atomic<int> insetBottom_{0};
-    std::atomic<int> pictureScale_{1};
-    std::atomic<int> viewport_[4]{};
+    PictureSettings &settings_;
     int surfaceWidth_ = 1;
     int surfaceHeight_ = 1;
     unsigned frameWidth_ = 256;
     unsigned frameHeight_ = 240;
     float aspectRatio_ = 4.0f / 3.0f;
     retro_pixel_format pixelFormat_ = RETRO_PIXEL_FORMAT_RGB565;
-    ShaderMode shaderMode_ = ShaderMode::LINEAR;
     bool hasFrame_ = false;
 };
 

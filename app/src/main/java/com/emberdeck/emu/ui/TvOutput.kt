@@ -19,7 +19,7 @@ import android.widget.FrameLayout
  * Shows only the game on a TV or monitor that Android treats as a second screen: by cable, or over
  * the air if it can do more than mirror. The phone then is the controller. A Chromecast only mirrors.
  */
-class TvOutput(private val activity: Activity, private val game: EmulatorGLSurfaceView, private val onChanged: (String?) -> Unit) {
+class TvOutput(private val activity: Activity, private val game: GameView, private val onChanged: (String?) -> Unit) {
     private val manager = activity.getSystemService(DisplayManager::class.java)
     private var screen: Screen? = null
 

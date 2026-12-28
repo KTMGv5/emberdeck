@@ -19,6 +19,7 @@ add_library(
     jni_bridge.cpp
     libretro_host.cpp
     gl_renderer.cpp
+    vulkan_renderer.cpp
     audio_engine.cpp
     netpacket_bridge.cpp
     achievements.cpp
@@ -26,10 +27,26 @@ add_library(
 
 target_include_directories(emberdeck PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
+# Vulkan takes its shaders compiled. As lists of numbers they can go right into the source.
+set(SHADERS picture.vert picture.frag)
+foreach(shader ${SHADERS})
+    set(made ${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.inc)
+    add_custom_command(
+        OUTPUT ${made}
+        COMMAND ${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}/glslc -O -Werror -mfmt=num -o ${made} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}
+        DEPENDS shaders/${shader}
+        VERBATIM
+    )
+    target_sources(emberdeck PRIVATE ${made})
+endforeach()
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+target_include_directories(emberdeck PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+
 find_library(log-lib log)
 find_library(android-lib android)
 find_library(glesv3-lib GLESv3)
 find_library(egl-lib EGL)
+find_library(vulkan-lib vulkan)
 find_library(aaudio-lib aaudio)
 
 target_link_options(emberdeck PRIVATE -Wl,-z,max-page-size=16384)
@@ -38,6 +55,7 @@ target_link_libraries(
     emberdeck
     ${glesv3-lib}
     ${egl-lib}
+    ${vulkan-lib}
     ${aaudio-lib}
     ${log-lib}
     ${android-lib}

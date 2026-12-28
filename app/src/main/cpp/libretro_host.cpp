@@ -2,6 +2,7 @@
 #include "achievements.h"
 #include "gl_renderer.h"
 #include "netpacket_bridge.h"
+#include "vulkan_renderer.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -20,7 +21,7 @@
 
 LibretroHost gHost;
 
-LibretroHost::LibretroHost() : renderer_(std::make_unique<GLRenderer>()) {
+LibretroHost::LibretroHost() : renderer_(std::make_unique<GLRenderer>(picture_)) {
     for (int p = 0; p < kMaxPorts; ++p) {
         buttonMasks_[p].store(0);
         for (int idx = 0; idx < 2; ++idx) {
@@ -288,8 +289,24 @@ void LibretroHost::unload() {
     linkPartner_ = {};
 }
 
+template <typename T>
+T &LibretroHost::use() {
+    if (auto *same = dynamic_cast<T *>(renderer_.get())) return *same;
+    auto made = std::make_unique<T>(picture_);
+    T &now = *made;
+    renderer_ = std::move(made);
+    rendererReady_ = false;
+    return now;
+}
+
+bool LibretroHost::setVulkanWindow(ANativeWindow *window) {
+    auto &vulkan = use<VulkanRenderer>();
+    if (!rendererReady_ && window) rendererReady_ = vulkan.init();
+    return vulkan.setWindow(window) && rendererReady_;
+}
+
 bool LibretroHost::initGL() {
-    rendererReady_ = renderer_->init();
+    rendererReady_ = use<GLRenderer>().init();
     if (rendererReady_ && gameLoaded_.load() && hwRenderRequested_) {
         ensureCoreTarget();
         notifyHwContextReset();
@@ -496,7 +513,7 @@ void LibretroHost::setPointerState(int16_t x, int16_t y, bool pressed) {
 }
 
 void LibretroHost::setShaderMode(int mode) {
-    renderer_->setShaderMode(static_cast<ShaderMode>(std::clamp(mode, 0, 5)));
+    picture_.shaderMode = static_cast<ShaderMode>(std::clamp(mode, 0, 5));
 }
 
 void LibretroHost::setFastForward(bool enabled) {

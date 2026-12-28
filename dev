@@ -4,6 +4,7 @@
 #   ./dev release   signed files: a bundle for Google Play, the GitHub version and the full version
 #   ./dev controls <system> [wii controller]   preview a touch layout without a game
 #   ./dev bench max|paced|profile|waits|off [key=value,..] [core path]   time the next game (tag Emberdeck-Bench)
+#   ./dev vulkan on|off   draw the next 2D game with the unfinished Vulkan renderer (tag Emberdeck-Vulkan)
 # FLAVOR=play (or github) ./dev ... works on that version instead of the full one.
 # Targets the Android emulator. Use DEV_SERIAL=<serial> to target a real phone.
 set -uo pipefail
@@ -56,6 +57,7 @@ case "${1:-help}" in
   controls) s=$(serial) || exit 1; "$ADB" -s "$s" shell am start -S -n $PKG/com.emberdeck.emu.debug.ControlsPreviewActivity --es system "${2:-gba}" ${3:+--es wii "$3"} | tail -1 ;;
   bench)   s=$(serial) || exit 1; m=0; case "${2:-off}" in paced) m=1 ;; max) m=2 ;; profile) m=3 ;; waits) m=4 ;; esac
            "$ADB" -s "$s" shell "setprop debug.emberdeck.bench $m; setprop debug.emberdeck.opts '${3:-}'; setprop debug.emberdeck.core '${4:-}'" ;;
+  vulkan)  s=$(serial) || exit 1; v=0; [ "${2:-off}" = on ] && v=1; "$ADB" -s "$s" shell setprop debug.emberdeck.vulkan $v ;;
   check)   "$0" build && "$0" test && "$0" install && "$0" run ;;
-  *)       sed -n '2,8p' "$0" ;;
+  *)       sed -n '2,11p' "$0" ;;
 esac

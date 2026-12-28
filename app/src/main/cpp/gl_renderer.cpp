@@ -468,7 +468,7 @@ void GLRenderer::markHwFrameReady(unsigned width, unsigned height) {
 }
 
 void GLRenderer::render() {
-    draw(insetTop_.load(), insetBottom_.load(), true);
+    draw(settings_.insetTop, settings_.insetBottom, true);
 }
 
 void GLRenderer::renderAlone(int width, int height) {
@@ -515,7 +515,7 @@ void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
 
     const int flipY = (useHw && hwBottomLeftOrigin_) ? 1 : 0;
     glBindVertexArray(vao_);
-    if (ambientEnabled_ && (at.x > 0 || at.y > 0)) {
+    if (settings_.ambient && (at.x > 0 || at.y > 0)) {
         renderAmbient(activeTex, flipY, uvScaleX, uvScaleY);
     }
 
@@ -524,10 +524,10 @@ void GLRenderer::draw(int insetTop, int insetBottom, bool onPhone) {
     glBindTexture(GL_TEXTURE_2D, activeTex);
     glUniform1i(uTextureLoc_, 0);
     glUniform2f(uTexSizeLoc_, static_cast<float>(frameWidth_), static_cast<float>(frameHeight_));
-    const FilterGrid grid = filterGrid(frameWidth_, frameHeight_, pictureScale_, at.h);
+    const FilterGrid grid = filterGrid(frameWidth_, frameHeight_, settings_.pictureScale, at.h);
     glUniform2f(uNativeLoc_, grid.nativeW, grid.nativeH);
     glUniform2f(uCellsLoc_, grid.cellsW, grid.cellsH);
-    glUniform1i(uShaderModeLoc_, static_cast<int>(shaderMode_));
+    glUniform1i(uShaderModeLoc_, static_cast<int>(settings_.shaderMode.load()));
     glUniform1i(uFlipYLoc_, flipY);
     glUniform2f(uUvScaleLoc_, uvScaleX, uvScaleY);
 

@@ -99,6 +99,8 @@ class EmulatorActivity : AppCompatActivity() {
     private var gameStarted = false
     private var resumedAt = 0L
     private var cutout = Insets.NONE
+    private lateinit var gameView: GameView
+    private val game get() = gameView.runner
     private var pictureAspect = 0f
     private var pictureScale = 1
     private val menuOpen get() = binding.pauseMenu.root.visibility == View.VISIBLE
@@ -117,6 +119,9 @@ class EmulatorActivity : AppCompatActivity() {
         library = RomLibrary(this)
         romId = intent.getStringExtra(EXTRA_ROM_ID).orEmpty()
         system = ConsoleSystem.fromId(intent.getStringExtra(EXTRA_SYSTEM_ID)) ?: ConsoleSystem.GBA
+        val vulkan = NativeEmulator.nativeWantsVulkan() && !system.defaultHwGl
+        gameView = if (vulkan) EmulatorVulkanView(this) else EmulatorGLSurfaceView(this)
+        binding.root.addView(gameView as View, 0, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         romPath = intent.getStringExtra(EXTRA_ROM_PATH).orEmpty()
         romTitle = intent.getStringExtra(EXTRA_ROM_TITLE).orEmpty()
         matchName = intent.getStringExtra(EXTRA_MATCH_NAME) ?: romTitle
@@ -136,12 +141,12 @@ class EmulatorActivity : AppCompatActivity() {
 
         linkManager = LinkManager(
             this,
-            inGame = { action -> binding.glSurfaceView.withGame(action) },
+            inGame = { action -> game.withGame(action) },
             findGame = { library.findCopy(system, it.size, it.sum) },
             onChanged = ::linkChanged
         )
 
-        binding.glSurfaceView.touchPointerEnabled = system.hasTouchPointer
+        game.touchPointerEnabled = system.hasTouchPointer
         if (system == ConsoleSystem.WII) {
             detectedWiiController = WiiController.detect(File(romPath).extension) { LinkedFiles.openStream(romPath) }
             // A saved choice only makes sense between Wii remotes, not for a GameCube disc
@@ -167,7 +172,7 @@ class EmulatorActivity : AppCompatActivity() {
         applySkin()
         applyControls()
 
-        binding.glSurfaceView.onGameLoaded = { ok, err ->
+        game.onGameLoaded = { ok, err ->
             binding.loadingOverlay.visibility = View.GONE
             if (!ok) {
                 MaterialAlertDialogBuilder(this)
@@ -191,7 +196,7 @@ class EmulatorActivity : AppCompatActivity() {
                 if (!resumeAutoState()) {
                     Toast.makeText(this, "Running $romTitle ($coreName)", Toast.LENGTH_SHORT).show()
                 }
-                binding.glSurfaceView.withGame({ NativeEmulator.nativeCanRewind() }) { can ->
+                game.withGame({ NativeEmulator.nativeCanRewind() }) { can ->
                     binding.btnRewind.visibility = if (can == true) View.VISIBLE else View.GONE
                 }
             }
@@ -204,7 +209,7 @@ class EmulatorActivity : AppCompatActivity() {
         NativeEmulator.nativeSetMuted(false)
         binding.virtualController.hapticsEnabled = settings.haptics
         binding.virtualController.onMenu = { if (!menuOpen) openMenu() }
-        binding.virtualController.onScreenTouch = binding.glSurfaceView::stylus
+        binding.virtualController.onScreenTouch = game::stylus
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
         }
@@ -224,7 +229,7 @@ class EmulatorActivity : AppCompatActivity() {
             if (editing) stopEditing() else if (menuOpen) closeMenu() else openMenu()
         }
 
-        binding.glSurfaceView.startEmulation(
+        game.startEmulation(
             corePath = corePath,
             romPath = romPath,
             systemDir = coreManager.systemDir.absolutePath,
@@ -238,7 +243,7 @@ class EmulatorActivity : AppCompatActivity() {
         super.onResume()
         enableImmersiveMode()
         resumedAt = SystemClock.elapsedRealtime()
-        binding.glSurfaceView.onResume()
+        gameView.onResume()
         inputManager.registerInputDeviceListener(padListener, null)
         checkPads()
         tv.start()
@@ -246,7 +251,7 @@ class EmulatorActivity : AppCompatActivity() {
         autoSaveJob = lifecycleScope.launch {
             while (isActive) {
                 delay(15_000L)
-                binding.glSurfaceView.saveSramAsync(sramPath)
+                game.saveSramAsync(sramPath)
             }
         }
         followJob?.cancel()
@@ -267,14 +272,14 @@ class EmulatorActivity : AppCompatActivity() {
         autoSaveJob = null
         // Flush SRAM / unload BEFORE pausing the GLThread so saves actually hit disk
         if (isFinishing) {
-            binding.glSurfaceView.stopEmulationSync(sramPath) { saveAutoState() }
+            game.stopEmulationSync(sramPath) { saveAutoState() }
         } else {
-            binding.glSurfaceView.saveSramSync(sramPath) { saveAutoState() }
+            game.saveSramSync(sramPath) { saveAutoState() }
         }
         if (gameStarted && romId.isNotEmpty()) {
             library.recordSession(romId, (SystemClock.elapsedRealtime() - resumedAt) / 1000)
         }
-        binding.glSurfaceView.onPause()
+        gameView.onPause()
         super.onPause()
     }
 
@@ -284,7 +289,7 @@ class EmulatorActivity : AppCompatActivity() {
         NativeEmulator.rumbleListener = null
         NativeEmulator.achievementRequestListener = null
         NativeEmulator.achievementEventListener = null
-        binding.glSurfaceView.stopEmulationSync(sramPath)
+        game.stopEmulationSync(sramPath)
         super.onDestroy()
     }
 
@@ -408,7 +413,7 @@ class EmulatorActivity : AppCompatActivity() {
         if (!intent.getBooleanExtra(EXTRA_RESUME, false) || !state.exists()) return false
         // After a crash the battery save can be newer than the state. Never roll it back.
         if (File(sramPath).lastModified() > state.lastModified()) return false
-        binding.glSurfaceView.withGame({ NativeEmulator.nativeLoadState(state.path) }) { ok ->
+        game.withGame({ NativeEmulator.nativeLoadState(state.path) }) { ok ->
             if (ok == true) Toast.makeText(this, "Picked up where you left off", Toast.LENGTH_SHORT).show()
         }
         return true
@@ -492,7 +497,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun plugInWiiController() {
         val device = wiiController.device
-        binding.glSurfaceView.withGame({ NativeEmulator.nativeSetControllerDevice(device) })
+        game.withGame({ NativeEmulator.nativeSetControllerDevice(device) })
     }
 
     private fun setupWiiControllerChips() {
@@ -582,20 +587,19 @@ class EmulatorActivity : AppCompatActivity() {
         val console = RetroAchievements.consoleId(system, romPath) ?: return
         val user = account.user ?: return
         val token = account.token ?: return
-        val view = binding.glSurfaceView
         NativeEmulator.achievementRequestListener = { request, url, post ->
             RetroAchievements.send(url, post) { status, body ->
-                view.queueEvent { NativeEmulator.nativeAnswerAchievementRequest(request, status, body) }
+                game.post { NativeEmulator.nativeAnswerAchievementRequest(request, status, body) }
             }
         }
         NativeEmulator.achievementEventListener = { event, title, text, picture ->
             runOnUiThread { showAchievementEvent(event, title, text, picture) }
         }
         val server = account.server
-        view.withGame({ NativeEmulator.nativeStartAchievements(user, token, romPath, console, server) })
+        game.withGame({ NativeEmulator.nativeStartAchievements(user, token, romPath, console, server) })
         binding.pauseMenu.btnAchievements.visibility = View.VISIBLE
         binding.pauseMenu.btnAchievements.setOnClickListener {
-            view.withGame({ NativeEmulator.nativeListAchievements() }) { lines ->
+            game.withGame({ NativeEmulator.nativeListAchievements() }) { lines ->
                 val all = Achievement.parse(lines?.decodeToString().orEmpty())
                 if (all.isEmpty()) Toast.makeText(this, achievementTrouble ?: "Still loading the achievements", Toast.LENGTH_LONG).show()
                 else AchievementList.show(this, all)
@@ -631,7 +635,7 @@ class EmulatorActivity : AppCompatActivity() {
     private fun applyCheats(always: Boolean = false) {
         if (system !in CheatCodes.supported) return
         val codes = cheats.active
-        if (codes.isNotEmpty() || always) binding.glSurfaceView.withGame({ NativeEmulator.nativeSetCheats(codes) })
+        if (codes.isNotEmpty() || always) game.withGame({ NativeEmulator.nativeSetCheats(codes) })
         val n = cheats.on.size
         binding.pauseMenu.btnCheats.text = if (n == 0) "Cheats" else "Cheats ($n on)"
     }
@@ -659,14 +663,14 @@ class EmulatorActivity : AppCompatActivity() {
                 .setTitle("Reset console?")
                 .setMessage("Progress since your last save will be lost.")
                 .setPositiveButton("Reset") { _, _ ->
-                    binding.glSurfaceView.withGame({ NativeEmulator.nativeReset() })
+                    game.withGame({ NativeEmulator.nativeReset() })
                     closeMenu()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
         }
         menu.btnBattery.setOnClickListener {
-            binding.glSurfaceView.saveSramAsync(sramPath) { ok ->
+            game.saveSramAsync(sramPath) { ok ->
                 Toast.makeText(
                     this,
                     if (ok) "Battery save written" else "This game has no battery save",
@@ -779,7 +783,7 @@ class EmulatorActivity : AppCompatActivity() {
         }
         val scale = pictureScale
         val twoScreens = system == ConsoleSystem.NDS || system == ConsoleSystem.N3DS
-        binding.glSurfaceView.withGame({ FilterPreview.sample(scale, twoScreens) }) { sample ->
+        game.withGame({ FilterPreview.sample(scale, twoScreens) }) { sample ->
             val picture = FilterPreview.orFlame(this, sample)
             for (item in binding.pauseMenu.filterRow.children) {
                 val b = ItemFilterBinding.bind(item)
@@ -808,7 +812,7 @@ class EmulatorActivity : AppCompatActivity() {
             return
         }
         // A linked partner keeps running, so pausing would desync or drop the connection
-        binding.glSurfaceView.paused = !NativeEmulator.nativeIsLinkActive()
+        game.paused = !NativeEmulator.nativeIsLinkActive()
         pads.releaseAll()
         setSticks(0f, 0f, 0f, 0f)
         NativeEmulator.nativeSetRewinding(false)
@@ -833,7 +837,7 @@ class EmulatorActivity : AppCompatActivity() {
     private fun closeMenu() {
         binding.pauseMenu.root.visibility = View.GONE
         wakeQuickBar()
-        binding.glSurfaceView.paused = false
+        game.paused = false
     }
 
     private fun refreshSlots() {
@@ -859,7 +863,7 @@ class EmulatorActivity : AppCompatActivity() {
             b.ivEmpty.visibility = if (used) View.GONE else View.VISIBLE
             b.btnLoad.isEnabled = used
             b.btnSave.setOnClickListener {
-                binding.glSurfaceView.withGame({
+                game.withGame({
                     NativeEmulator.nativeSaveState(file.path).also { ok ->
                         // Without a new picture, don't leave the old one describing this save
                         if (ok && !Screenshots.capture(thumb)) thumb.delete()
@@ -872,7 +876,7 @@ class EmulatorActivity : AppCompatActivity() {
             if (!used) b.cardThumb.setOnClickListener { b.btnSave.performClick() }
             b.btnLoad.setOnClickListener {
                 if (refusedWhileLinked()) return@setOnClickListener
-                binding.glSurfaceView.withGame({ NativeEmulator.nativeLoadState(file.path) }) { ok ->
+                game.withGame({ NativeEmulator.nativeLoadState(file.path) }) { ok ->
                     if (ok == true) closeMenu()
                     else Toast.makeText(this, "Couldn't load slot $slot", Toast.LENGTH_SHORT).show()
                 }
@@ -883,7 +887,7 @@ class EmulatorActivity : AppCompatActivity() {
     /* ---- On a big screen ---- */
 
     private val tv by lazy {
-        TvOutput(this, binding.glSurfaceView) { name ->
+        TvOutput(this, gameView) { name ->
             if (name != null) Toast.makeText(this, "The game is on $name. Your phone is the controller.", Toast.LENGTH_LONG).show()
         }
     }
@@ -918,7 +922,7 @@ class EmulatorActivity : AppCompatActivity() {
         val change = better?.let { core ->
             SheetRow(R.drawable.ic_chip, "Change to ${core.displayName}", "It has the link cable. The game starts again from your last save.") { restartOn(core) }
         }
-        binding.glSurfaceView.withGame({ NativeEmulator.nativeHasNetpacket() }) { possible ->
+        game.withGame({ NativeEmulator.nativeHasNetpacket() }) { possible ->
             if (possible != true) {
                 ActionSheet.show(this, title, listOfNotNull(change),
                     if (change == null) "Emberdeck can't link two phones in ${system.shortName} games yet."
@@ -1038,11 +1042,11 @@ class EmulatorActivity : AppCompatActivity() {
             linkWatch = null
         } else if (linkWatch == null) {
             // A linked game can't stand still, or the other phone would have to wait
-            if (!menuOpen) binding.glSurfaceView.paused = false
+            if (!menuOpen) game.paused = false
             linkWatch = lifecycleScope.launch {
                 while (isActive) {
                     delay(400L)
-                    binding.glSurfaceView.withGame({ NativeEmulator.nativeLinkStatus() }) { status -> status?.let(link::report) }
+                    game.withGame({ NativeEmulator.nativeLinkStatus() }) { status -> status?.let(link::report) }
                 }
             }
         }

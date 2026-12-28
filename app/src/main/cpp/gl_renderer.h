@@ -9,7 +9,7 @@
 /** Draws with OpenGL ES 3, in the context that is current on the thread that calls. */
 class GLRenderer final : public Renderer {
 public:
-    GLRenderer() = default;
+    using Renderer::Renderer;
     ~GLRenderer() override;
 
     bool init() override;
