@@ -18,6 +18,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - An AB button that presses both at once, and a D-pad made for quick changes of direction
 - Controllers: the touch controls hide when one connects, and you choose what each button does
 - Six themes, six app icons, and eight skins that turn the whole screen into the console
+- Draws with OpenGL, or with Vulkan if you choose it for a console. That can be faster in 3DS games, but is still being tested. GameCube and Wii only use OpenGL
 - Save states, rewind, fast forward, screen filters, and cheats for the version of the game you have
 - Patches: makes a changed copy of a game from an IPS, UPS, BPS or xdelta file
 - Big screen: a second screen shows only the game, and a Chromecast mirrors the phone
@@ -75,7 +76,7 @@ There are three versions:
 ## How it is made
 
 - `app/src/main/java`: the app, in Kotlin
-- `app/src/main/cpp`: runs the cores through the [libretro](https://www.libretro.com) interface, with OpenGL ES
+- `app/src/main/cpp`: runs the cores through the [libretro](https://www.libretro.com) interface, with OpenGL ES or Vulkan
 - `cores`: exact versions of the cores, our changes to them, and the build script, which also takes out built-in console keys (`strip_keys.py`)
 - `docs`: the website and the privacy policy
 
