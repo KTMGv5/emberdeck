@@ -53,6 +53,14 @@ object Screenshots {
         check(next.renameTo(dest)) { "Couldn't save the picture" }
     }
 
+    /** For small cards: only the top one of two screens that lie above each other. Other pictures stay whole. */
+    fun loadForCard(file: File): Bitmap? {
+        val whole = load(file) ?: return null
+        if (whole.height <= whole.width) return whole
+        val key = "top:${file.path}@${file.lastModified()}"
+        return cache.get(key) ?: Bitmap.createBitmap(whole, 0, 0, whole.width, whole.height / 2).also { cache.put(key, it) }
+    }
+
     fun load(file: File): Bitmap? {
         if (!file.exists()) return null
         val key = "${file.path}@${file.lastModified()}"

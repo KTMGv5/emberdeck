@@ -859,7 +859,7 @@ class EmulatorActivity : AppCompatActivity() {
             } else {
                 "$slot • Empty"
             }
-            if (used) b.ivThumb.setImageBitmap(Screenshots.load(thumb))
+            if (used) b.ivThumb.setImageBitmap(Screenshots.loadForCard(thumb))
             b.ivEmpty.visibility = if (used) View.GONE else View.VISIBLE
             b.btnLoad.isEnabled = used
             b.btnSave.setOnClickListener {

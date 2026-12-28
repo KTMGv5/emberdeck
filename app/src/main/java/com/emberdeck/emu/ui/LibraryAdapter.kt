@@ -81,7 +81,7 @@ class LibraryAdapter(
     }
 
     private fun bindCover(view: ImageView, rom: RomEntry) {
-        val shot = Screenshots.load(screenshotOf(rom))
+        val shot = Screenshots.loadForCard(screenshotOf(rom))
         if (shot != null) view.setImageBitmap(shot) else view.setImageDrawable(CoverDrawable(rom))
     }
 
