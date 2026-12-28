@@ -258,10 +258,12 @@ class VirtualControllerView @JvmOverloads constructor(
 
     /** The N64's C buttons, or the Virtual Boy's right D-pad, above and right of A and B. */
     private fun fourSmall(color: Int, textColor: Int, up: Int, down: Int, left: Int, right: Int) {
-        face(up, "▲", color, textColor, 0.90f, -1.95f, 0.62f)
-        face(left, "◀", color, textColor, 0.05f, -1.10f, 0.62f)
-        face(right, "▶", color, textColor, 1.75f, -1.10f, 0.62f)
-        face(down, "▼", color, textColor, 0.90f, -0.25f, 0.62f)
+        val (x, y) = 0.75f to -1.60f
+        val d = 1.15f
+        face(up, "▲", color, textColor, x, y - d, 0.64f)
+        face(left, "◀", color, textColor, x - d, y, 0.64f)
+        face(right, "▶", color, textColor, x + d, y, 0.64f)
+        face(down, "▼", color, textColor, x, y + d, 0.64f)
     }
 
     /** [ab]: with a smaller button that presses A and B together. */
@@ -326,8 +328,8 @@ class VirtualControllerView @JvmOverloads constructor(
             // Button ids follow the ParaLLEl N64 core's mapping
             ConsoleSystem.N64 -> {
                 theme = Palette(rgb(0x5C6066), rgb(0x3A3D42), rgb(0x44474D), rgb(0xE9EBEE), rgb(0xC9CDD3), rgb(0xB9BCC2))
-                face(NativeEmulator.BTN_B, "A", rgb(0x2458B8), rgb(0xE4EEFF), -0.35f, 1.75f, 1.05f)
-                face(NativeEmulator.BTN_Y, "B", rgb(0x2C8A45), rgb(0xE2FFE9), -1.75f, 0.15f, 0.95f)
+                face(NativeEmulator.BTN_B, "A", rgb(0x2458B8), rgb(0xE4EEFF), -0.15f, 1.95f, 1.05f)
+                face(NativeEmulator.BTN_Y, "B", rgb(0x2C8A45), rgb(0xE2FFE9), -1.55f, 0.25f, 0.95f)
                 fourSmall(rgb(0xE8B824), rgb(0x5E4600), NativeEmulator.BTN_X, NativeEmulator.BTN_A, NativeEmulator.BTN_L, NativeEmulator.BTN_R)
                 shoulder(NativeEmulator.BTN_SELECT, "L", true)
                 shoulder(NativeEmulator.BTN_L2, "Z", true)
@@ -337,8 +339,8 @@ class VirtualControllerView @JvmOverloads constructor(
             }
             ConsoleSystem.VB -> {
                 theme = Palette(rgb(0x2A2A2E), rgb(0x8E1A1F), rgb(0x3A3A40), rgb(0xF1E4E4), rgb(0xE88A8A))
-                face(NativeEmulator.BTN_A, "A", rgb(0xB3232B), rgb(0xFFE4E4), -0.35f, 1.75f, 1.05f)
-                face(NativeEmulator.BTN_B, "B", rgb(0xB3232B), rgb(0xFFE4E4), -1.75f, 0.15f, 0.95f)
+                face(NativeEmulator.BTN_A, "A", rgb(0xB3232B), rgb(0xFFE4E4), -0.15f, 1.95f, 1.05f)
+                face(NativeEmulator.BTN_B, "B", rgb(0xB3232B), rgb(0xFFE4E4), -1.55f, 0.25f, 0.95f)
                 fourSmall(rgb(0x55555D), rgb(0xF1E4E4), NativeEmulator.BTN_L2, NativeEmulator.BTN_L3, NativeEmulator.BTN_R2, NativeEmulator.BTN_R3) // the right D-pad
                 shoulder(NativeEmulator.BTN_L, "L", true)
                 shoulder(NativeEmulator.BTN_R, "R", false)

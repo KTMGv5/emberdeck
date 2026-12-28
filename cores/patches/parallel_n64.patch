@@ -47,3 +47,16 @@ index 0000000..a0cb48d
 +size_t rdp_emit_hle_save(unsigned char *state, size_t size) { (void)state; (void)size; return 0; }
 +void rdp_emit_hle_load(const unsigned char *state, size_t size) { (void)state; (void)size; }
 +void rdp_emit_hle_drop(void) {}
+diff --git a/mupen64plus-video-glide64/src/Glide64/glide64_rdp.c b/mupen64plus-video-glide64/src/Glide64/glide64_rdp.c
+index 1c5e63d..3d83955 100644
+--- a/mupen64plus-video-glide64/src/Glide64/glide64_rdp.c
++++ b/mupen64plus-video-glide64/src/Glide64/glide64_rdp.c
+@@ -1319,7 +1319,7 @@ static void rdp_settextureimage(uint32_t w0, uint32_t w1)
+    glide64gDPSetTextureImage(
+          _SHIFTR(w0, 21, 3),                 /* format */
+          g_gdp.ti_size,                      /* size   */
+-         _SHIFTR(w0, 0, 12) + 1,             /* width */
++         _SHIFTR(w0, 0, 10) + 1,             /* width: libdragon has the height in the bits above */
+          RSP_SegmentToPhysical(w1)           /* address */
+          );
+ 
