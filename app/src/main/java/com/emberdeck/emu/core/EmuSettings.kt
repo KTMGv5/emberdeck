@@ -135,6 +135,15 @@ class EmuSettings(context: Context, private val game: String = "") {
         get() = prefs.getString("ds_server", null) ?: DsServer.WIILINK.dns
         set(v) = prefs.edit().putString("ds_server", v).apply()
 
+    /** The room that 3DS games were last linked in, and the player's name there. */
+    var roomAddress: String
+        get() = prefs.getString("room_address", null).orEmpty()
+        set(v) = prefs.edit().putString("room_address", v).apply()
+
+    var roomName: String
+        get() = prefs.getString("room_name", null) ?: "Player ${(100..999).random()}".also { roomName = it }
+        set(v) = prefs.edit().putString("room_name", v).apply()
+
     fun getMotion(system: ConsoleSystem): Boolean = boolean("motion_${system.id}", true)
 
     fun setMotion(system: ConsoleSystem, on: Boolean) = put("motion_${system.id}", on)

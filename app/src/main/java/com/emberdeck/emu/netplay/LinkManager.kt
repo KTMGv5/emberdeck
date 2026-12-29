@@ -226,9 +226,9 @@ class LinkManager(
         if (state == State.LINKED) line?.let { say(it, "beat", if (now) "away" else "here") }
     }
 
-    /** DS games wait for the other console many times a second, each time as long as the radio takes. */
+    /** DS and 3DS games wait for the other console many times a second, each time as long as the radio takes. */
     private fun linkedText() = "Linked with $peerName" +
-        if (line?.overWifi == false && ownGame?.system == ConsoleSystem.NDS.id) ".\nDS games are too slow over Bluetooth. Use Wi-Fi or one phone's hotspot." else ""
+        if (line?.overWifi == false && ownGame?.system in WIRELESS) ".\n${ConsoleSystem.fromId(ownGame?.system)?.shortName} games are too slow over Bluetooth. Use Wi-Fi or one phone's hotspot." else ""
 
     /** Power saving would hold packets back for up to a tenth of a second. */
     private fun keepWifiAwake() {
@@ -297,6 +297,7 @@ class LinkManager(
         private const val GONE_MS = 15_000L
         /** These cores run both phones' consoles (cores/link), so they need both games. */
         val RUNS_BOTH = setOf("mgba", "sameboy")
+        private val WIRELESS = setOf(ConsoleSystem.NDS.id, ConsoleSystem.N3DS.id)
 
         fun sumOf(file: FileInputStream): Long = file.use {
             val crc = CRC32()

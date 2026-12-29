@@ -148,7 +148,13 @@ object NativeEmulator {
     external fun nativeSetRewinding(enabled: Boolean)
     /** GL thread only. */
     external fun nativeCanRewind(): Boolean
+    /** Whether the game is linked with a phone or in a room. */
     external fun nativeIsLinkActive(): Boolean
+    /** GL thread only, as are the next two. Goes on in the background. */
+    external fun nativeJoinRoom(name: String, host: String, port: Int, password: String)
+    external fun nativeLeaveRoom()
+    /** -1 if the core has no rooms, 0 outside, 1 while joining, 2 inside, and from 10 on why it ended. */
+    external fun nativeRoomStatus(): Int
     /** GL thread only. Returns [width, height, ARGB pixels...]. */
     external fun nativeCaptureFrame(): IntArray?
 

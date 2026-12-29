@@ -10,10 +10,12 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.hardware.input.InputManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.text.InputType
 import android.text.format.DateUtils
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -61,6 +63,7 @@ import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.DsServer
+import com.emberdeck.emu.model.WirelessRoom
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
@@ -337,10 +340,13 @@ class EmulatorActivity : AppCompatActivity() {
         lightsJob?.cancel()
         if (system.fold != null && ValueAnimator.areAnimatorsEnabled()) lightsJob = lifecycleScope.launch {
             val lights = ConsoleLights(system)
+            var charging = false
+            var round = 0
             while (isActive) {
                 delay(80L)
+                if (round++ % 25 == 0) charging = getSystemService(BatteryManager::class.java)?.isCharging == true
                 if (gameStarted && !menuOpen && binding.virtualController.hasLamps) {
-                    binding.virtualController.lights = lights.colors(NativeEmulator.nativeLights(), SystemClock.elapsedRealtime())
+                    binding.virtualController.lights = lights.colors(NativeEmulator.nativeLights(), SystemClock.elapsedRealtime(), charging)
                 }
             }
         }
@@ -862,7 +868,11 @@ class EmulatorActivity : AppCompatActivity() {
         }
         menu.btnPadButtons.setOnClickListener { PadRemap(this, system, wiiController) { pads.mapping = it }.show() }
         menu.btnTv.setOnClickListener { showTvDialog() }
-        menu.btnLink.setOnClickListener { showLinkDialog() }
+        if (system == ConsoleSystem.N3DS) menu.btnLink.apply {
+            text = "Network"
+            setIconResource(R.drawable.ic_wifi)
+            setOnClickListener { showNetworkDialog() }
+        } else menu.btnLink.setOnClickListener { showLinkDialog() }
         menu.btnReset.setOnClickListener {
             if (refusedWhileLinked()) return@setOnClickListener
             MaterialAlertDialogBuilder(this)
@@ -1427,7 +1437,7 @@ class EmulatorActivity : AppCompatActivity() {
     private var afterBluetooth: (() -> Unit)? = null
 
     private fun showLinkDialog() {
-        val title = if (system == ConsoleSystem.NDS) "Local wireless" else "Link cable"
+        val title = if (system in TWO_SCREENS) "Local wireless" else "Link cable"
         if (linkManager.isActive) {
             ActionSheet.show(this, title, listOf(
                 SheetRow(R.drawable.ic_exit, if (linkManager.state == LinkManager.State.LINKED) "End the link" else "Cancel") { linkManager.stop() }
@@ -1448,6 +1458,7 @@ class EmulatorActivity : AppCompatActivity() {
             }
             val note = when {
                 system == ConsoleSystem.NDS -> "Both phones run the same game and use its local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
+                system == ConsoleSystem.N3DS -> "Start the game on both phones, link them here, then use the game's own local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for most 3DS games."
                 coreId in LinkManager.RUNS_BOTH -> "Start the game on both phones. One waits, the other joins, then use the game's own multiplayer menu. For two different games, like two versions that trade, both phones need both games."
                 else -> "This core only stands in for the wireless adapter, which few games use. For all the others, change the core on both phones."
             }
@@ -1463,6 +1474,94 @@ class EmulatorActivity : AppCompatActivity() {
             ), note)
         }
     }
+
+    /** How 3DS games find other players. */
+    private fun showNetworkDialog() {
+        if (linkManager.isActive) return showLinkDialog()
+        game.withGame({ NativeEmulator.nativeRoomStatus() }) { status ->
+            if (status == 1 || status == 2) {
+                ActionSheet.show(this, "Network", listOf(SheetRow(R.drawable.ic_exit, if (status == 2) "Leave the room" else "Cancel") {
+                    game.withGame({ NativeEmulator.nativeLeaveRoom() })
+                    roomWatch?.cancel()
+                    roomWatch = null
+                    showBadge("You've left the room.", passing = true)
+                    game.paused = menuOpen
+                }), if (status == 2) "You're in the room at ${settings.roomAddress}. Use the game's local wireless menu." else "Joining the room at ${settings.roomAddress}…")
+                return@withGame
+            }
+            ActionSheet.show(this, "Network", listOf(
+                SheetRow(R.drawable.ic_link, "A phone nearby", "Two phones on the same Wi-Fi or hotspot") { showLinkDialog() },
+                SheetRow(R.drawable.ic_wifi, "A room", "Several players, also over the internet") { askForRoom() }
+            ), "Both work with the game's local wireless menu. The game's own internet menu doesn't work, as Emberdeck can't use online servers for the 3DS.")
+        }
+    }
+
+    private var roomPassword = ""
+
+    private fun askForRoom() {
+        fun field(label: String, value: String, type: Int) = EditText(this).apply {
+            setTextColor(lookColor(R.attr.textPrimary))
+            hint = label
+            setText(value)
+            inputType = type
+            isSingleLine = true
+        }
+        val plain = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        val address = field("Address", settings.roomAddress, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val name = field("Your name there", settings.roomName, plain)
+        val password = field("Password, if it has one", roomPassword, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val edge = (24 * resources.displayMetrics.density).toInt()
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(edge, 0, edge, 0)
+            for (view in listOf(address, name, password)) addView(view)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Join a room")
+            .setMessage("Somebody opens it in Azahar on a computer, under Multiplayer. Everyone in it needs the same address. Whoever runs the room sees your internet address.")
+            .setView(fields)
+            .setPositiveButton("Join") { _, _ ->
+                val room = WirelessRoom.of(address.text.toString())
+                val nick = name.text.toString().trim()
+                if (room == null) return@setPositiveButton Toast.makeText(this, "That isn't an address", Toast.LENGTH_SHORT).show()
+                if (!WirelessRoom.isName(nick)) return@setPositiveButton Toast.makeText(this, "The name needs 4 to 20 plain letters or numbers", Toast.LENGTH_LONG).show()
+                settings.roomAddress = room.toString()
+                settings.roomName = nick
+                roomPassword = password.text.toString()
+                closeMenu()
+                joinRoom(room, nick)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun joinRoom(room: WirelessRoom, name: String) {
+        val password = roomPassword
+        showBadge("Joining the room…")
+        game.withGame({ NativeEmulator.nativeJoinRoom(name, room.host, room.port, password) })
+        roomWatch?.cancel()
+        roomWatch = lifecycleScope.launch {
+            var inside = false
+            while (isActive) {
+                delay(400L)
+                game.withGame({ NativeEmulator.nativeRoomStatus() }) { status ->
+                    if (roomWatch == null) return@withGame
+                    if (status == 2 && !inside) {
+                        inside = true
+                        showBadge("You're in the room. Use the game's local wireless menu.", passing = true)
+                    } else if (status == 0 || status != null && status >= 10) {
+                        roomWatch?.cancel()
+                        roomWatch = null
+                        showBadge(WirelessRoom.problem(status), passing = true)
+                        // The menu can stop the game again
+                        if (menuOpen) game.paused = true
+                    }
+                }
+            }
+        }
+    }
+
+    private var roomWatch: Job? = null
 
     private fun restartOn(core: CoreSpec) {
         settings.setCore(romId, core.id)
@@ -1584,7 +1683,7 @@ class EmulatorActivity : AppCompatActivity() {
     /** True, with a word to the player, if a linked game forbids what they are about to do. */
     private fun refusedWhileLinked(): Boolean {
         if (!NativeEmulator.nativeIsLinkActive()) return false
-        Toast.makeText(this, "Not while two phones are linked", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Not while the game is linked", Toast.LENGTH_SHORT).show()
         return true
     }
 

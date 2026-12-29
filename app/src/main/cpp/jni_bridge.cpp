@@ -400,7 +400,22 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeCanRewind(JNIEnv * /*env*/, job
 
 JNIEXPORT jboolean JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeIsLinkActive(JNIEnv * /*env*/, jobject /*thiz*/) {
-    return gNetpacketBridge.isSessionActive() ? JNI_TRUE : JNI_FALSE;
+    return gHost.isLinked() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeJoinRoom(JNIEnv *env, jobject /*thiz*/, jstring name, jstring host, jint port, jstring password) {
+    gHost.joinRoom(toString(env, name), toString(env, host), static_cast<unsigned>(port), toString(env, password));
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeLeaveRoom(JNIEnv * /*env*/, jobject /*thiz*/) {
+    gHost.leaveRoom();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeRoomStatus(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return gHost.roomStatus();
 }
 
 // Returns [width, height, ARGB pixels...] or null when no frame has been drawn yet

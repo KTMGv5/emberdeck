@@ -173,6 +173,9 @@ bool LibretroHost::loadCoreAndGame(
 
     coreLoaded_.store(true);
     fn_link_status_ = reinterpret_cast<int (*)()>(dlsym(dlHandle_, "emberdeck_link_status"));
+    fn_room_join_ = reinterpret_cast<decltype(fn_room_join_)>(dlsym(dlHandle_, "emberdeck_room_join"));
+    fn_room_leave_ = reinterpret_cast<decltype(fn_room_leave_)>(dlsym(dlHandle_, "emberdeck_room_leave"));
+    fn_room_status_ = reinterpret_cast<decltype(fn_room_status_)>(dlsym(dlHandle_, "emberdeck_room_status"));
     fn_link_delay_ = reinterpret_cast<int (*)()>(dlsym(dlHandle_, "emberdeck_link_delay"));
     fn_link_partner_game_ = reinterpret_cast<void (*)(const void *, size_t)>(dlsym(dlHandle_, "emberdeck_link_partner_game"));
 
@@ -319,6 +322,10 @@ void LibretroHost::unload() {
     fn_get_memory_size_ = nullptr;
     fn_link_status_ = nullptr;
     fn_link_delay_ = nullptr;
+    fn_room_join_ = nullptr;
+    fn_room_leave_ = nullptr;
+    fn_room_status_ = nullptr;
+    inRoom_ = false;
     fn_link_partner_game_ = nullptr;
     linkPartner_ = {};
 }
@@ -377,7 +384,7 @@ void LibretroHost::notifyHwContextReset() {
 
 bool LibretroHost::canRewind() {
     Renderer::CoreScope core(*renderer_);
-    if (!gameLoaded_.load() || !fn_serialize_size_ || gNetpacketBridge.isSessionActive()) return false;
+    if (!gameLoaded_.load() || !fn_serialize_size_ || isLinked()) return false;
     // Asking a 3D core for its state size is not free: Dolphin pauses the game and flushes its
     // GPU caches to measure it, many times a second. Their states never fit anyway.
     if (hwRenderRequested_ || rewindTooBig_) return false;
@@ -430,8 +437,9 @@ void LibretroHost::runFrame() {
     if (!gameLoaded_.load() || !fn_run_ || ended_.load()) return;
     Renderer::CoreScope core(*renderer_);
     gNetpacketBridge.poll();
+    inRoom_ = roomStatus() == 1 || roomStatus() == 2;
 
-    const bool wantRewind = rewindRequested_.load() && !gNetpacketBridge.isSessionActive() &&
+    const bool wantRewind = rewindRequested_.load() && !isLinked() &&
                             (rewinding_ || canRewind());
     if (wantRewind != rewinding_) {
         rewinding_ = wantRewind;
@@ -454,7 +462,7 @@ void LibretroHost::runFrame() {
     }
 
     // Two linked phones have to stay in step
-    const double speed = gNetpacketBridge.isSessionActive() ? 1.0 : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
+    const double speed = isLinked() ? 1.0 : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
     audio_.setSpeed(speed > 0.0 ? speed : 4.0);
     const auto now = std::chrono::steady_clock::now();
     if (speed <= 0.0) { // as many as fit before the next picture
@@ -713,6 +721,19 @@ bool LibretroHost::loadSRAM(const std::string &path) {
 }
 
 int LibretroHost::linkStatus() { return fn_link_status_ ? fn_link_status_() : -1; }
+
+int LibretroHost::roomStatus() { return fn_room_status_ ? fn_room_status_() : -1; }
+
+void LibretroHost::joinRoom(const std::string &name, const std::string &host, unsigned port, const std::string &password) {
+    if (!fn_room_join_ || !gameLoaded_.load()) return;
+    fn_room_join_(name.c_str(), host.c_str(), port, password.c_str());
+    inRoom_ = true;
+}
+
+void LibretroHost::leaveRoom() {
+    if (fn_room_leave_) fn_room_leave_();
+    inRoom_ = false;
+}
 
 int LibretroHost::linkDelay() { return fn_link_delay_ ? fn_link_delay_() : 0; }
 

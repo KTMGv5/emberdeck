@@ -7,15 +7,15 @@ class ConsoleLights(private val system: ConsoleSystem) {
 
     /**
      * The colors from left to right, or 0 for a light that is dark now. [core] has what
-     * NativeEmulator.nativeLights returns.
+     * NativeEmulator.nativeLights returns, and [charging] is whether the phone charges.
      */
-    fun colors(core: IntArray, now: Long): List<Int> = if (system == ConsoleSystem.N3DS) {
+    fun colors(core: IntArray, now: Long, charging: Boolean): List<Int> = if (system == ConsoleSystem.N3DS) {
         if (core[1] != traffic) {
             traffic = core[1]
             busyUntil = now + BUSY_MS
         }
-        // The wireless light flickers as long as something is sent or received
-        listOf(BLUE, if (now < busyUntil && blinksOff(now, FLICKER_MS)) 0 else ORANGE, notification(core[2]))
+        // The wireless light flickers as long as something is sent or received, and is dark otherwise
+        listOf(BLUE, if (now < busyUntil && !blinksOff(now, FLICKER_MS)) ORANGE else 0, notification(core[2]))
     } else {
         // DS games make the power light blink fast while they use wireless
         val dark = when (core[0]) {
@@ -23,7 +23,7 @@ class ConsoleLights(private val system: ConsoleSystem) {
             3 -> blinksOff(now, FAST_MS)
             else -> false
         }
-        listOf(if (dark) 0 else GREEN, ORANGE)
+        listOf(if (dark) 0 else GREEN, if (charging) ORANGE else 0) // the second one is the charging light
     }
 
     private fun blinksOff(now: Long, half: Long) = now / half % 2 == 1L
@@ -46,6 +46,6 @@ class ConsoleLights(private val system: ConsoleSystem) {
         private const val BUSY_MS = 700L
 
         /** Before a game says anything. */
-        fun steady(system: ConsoleSystem) = ConsoleLights(system).colors(IntArray(3), 0)
+        fun steady(system: ConsoleSystem) = ConsoleLights(system).colors(IntArray(3), 0, false)
     }
 }

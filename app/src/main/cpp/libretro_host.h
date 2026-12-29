@@ -3,6 +3,7 @@
 
 #include "bench.h"
 #include "libretro.h"
+#include "netpacket_bridge.h"
 #include "renderer.h"
 #include "audio_engine.h"
 #include "rewind_buffer.h"
@@ -127,6 +128,12 @@ public:
     // What cores/link/linkplay.h reports, or -1 if the core links in its own way. GL thread only.
     int linkStatus();
     int linkDelay();
+    /** Rooms carry the local wireless of 3DS games between several phones and computers. Game thread only. */
+    void joinRoom(const std::string &name, const std::string &host, unsigned port, const std::string &password);
+    void leaveRoom();
+    int roomStatus();
+    /** Linked with a phone or in a room, so this game can't stop or change its speed. */
+    bool isLinked() const { return inRoom_ || gNetpacketBridge.isSessionActive(); }
     // The other phone's game, for cores that run both consoles. An empty path means it's the same game.
     bool setLinkPartnerGame(const std::string &path);
     double getFps() const { return avInfo_.timing.fps > 1.0 ? avInfo_.timing.fps : 60.0; }
@@ -181,6 +188,10 @@ private:
     retro_get_memory_size_t fn_get_memory_size_ = nullptr;
     int (*fn_link_status_)() = nullptr;
     int (*fn_link_delay_)() = nullptr;
+    void (*fn_room_join_)(const char *, const char *, unsigned, const char *) = nullptr;
+    void (*fn_room_leave_)() = nullptr;
+    int (*fn_room_status_)() = nullptr;
+    std::atomic<bool> inRoom_{false};
     void (*fn_link_partner_game_)(const void *, size_t) = nullptr;
     std::vector<uint8_t> linkPartner_;
 

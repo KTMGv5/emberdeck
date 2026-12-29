@@ -223,40 +223,215 @@ index fdea94f..2949606 100644
 -}
 -
  }  // namespace Dynarmic
-diff --git a/src/citra_libretro/libretro_vk.cpp b/src/citra_libretro/libretro_vk.cpp
-index aedf7ef..fbbb91f 100644
---- a/src/citra_libretro/libretro_vk.cpp
-+++ b/src/citra_libretro/libretro_vk.cpp
-@@ -809,10 +809,10 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
-     LOG_DEBUG(Render_Vulkan, "Recreating LibRetro frame: {}x{} -> {}x{}", frame->width,
-               frame->height, width, height);
+diff --git a/src/audio_core/libretro_input.cpp b/src/audio_core/libretro_input.cpp
+index 77a0aeb..4f923f9 100644
+--- a/src/audio_core/libretro_input.cpp
++++ b/src/audio_core/libretro_input.cpp
+@@ -69,7 +69,8 @@ struct LibRetroInput::Impl {
+         // and on ARM64 without memory barriers in the FIFO, it may never
+         // see the new data. 128 samples is conservative enough to succeed
+         // in one pass.
+-        read_buffer.resize(128);
++        // Emberdeck never blocks, and 128 in a frame would lose most of what is said.
++        read_buffer.resize(1024);
+     }
  
--    // Wait for frame to be idle
--    const vk::Device device = instance.GetDevice();
--    [[maybe_unused]] const vk::Result wait_result =
--        device.waitForFences(frame->present_done, VK_TRUE, UINT64_MAX);
-+    // The frontend may still be drawing from the image, and present_done knows nothing of that
-+    vulkan_intf->lock_queue(vulkan_intf->handle);
-+    instance.GetDevice().waitIdle();
-+    vulkan_intf->unlock_queue(vulkan_intf->handle);
+     ~Impl() {
+diff --git a/src/citra_libretro/CMakeLists.txt b/src/citra_libretro/CMakeLists.txt
+index 5a589f3..b1e4b1e 100644
+--- a/src/citra_libretro/CMakeLists.txt
++++ b/src/citra_libretro/CMakeLists.txt
+@@ -19,7 +19,7 @@ add_library(citra_libretro_common OBJECT
+         video_views.h)
  
-     // Recreate output texture with new dimensions
-     CreateOutputTexture(width, height);
-diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-index 8a60b5a..dc1578b 100644
---- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-+++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-@@ -252,6 +252,10 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
+ target_compile_definitions(citra_libretro_common PRIVATE HAVE_LIBRETRO)
+-target_link_libraries(citra_libretro_common PRIVATE citra_common citra_core video_core libretro tsl::robin_map)
++target_link_libraries(citra_libretro_common PRIVATE citra_common citra_core network video_core libretro tsl::robin_map)
+ if(ENABLE_OPENGL)
+     target_link_libraries(citra_libretro_common PRIVATE glad)
+ endif()
+@@ -52,7 +52,7 @@ target_compile_definitions(video_core PRIVATE HAVE_LIBRETRO)
+ target_compile_definitions(audio_core PRIVATE HAVE_LIBRETRO)
+ target_compile_definitions(input_common PRIVATE HAVE_LIBRETRO)
  
-         DrawScreens(frame, layout, flipped);
-         scheduler.Flush(frame->render_ready);
-+#ifdef HAVE_LIBRETRO
-+        // The frontend uses the image as soon as it has it, without a semaphore to wait for
-+        scheduler.WaitWorker();
-+#endif
-         window.Present(frame);
-         if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
-             Core::PerfStats::game_frames_updated = false;
+-target_link_libraries(citra_libretro PRIVATE citra_common citra_core)
++target_link_libraries(citra_libretro PRIVATE citra_common citra_core network)
+ target_link_libraries(citra_libretro PRIVATE Boost::boost dds-ktx libretro tsl::robin_map)
+ if(ENABLE_VULKAN)
+   target_link_libraries(citra_libretro PRIVATE sirit vulkan-headers vma)
+diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
+index 3acf136..7a354ef 100644
+--- a/src/citra_libretro/citra_libretro.cpp
++++ b/src/citra_libretro/citra_libretro.cpp
+@@ -3,6 +3,7 @@
+ // Refer to the LICENSE.txt file included.
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <list>
+ #include <numeric>
+ #include <vector>
+@@ -45,6 +46,8 @@
+ #include "common/settings.h"
+ #include "common/string_util.h"
+ #include "core/core.h"
++#include "core/hle/service/cfg/cfg.h"
++#include "core/hle/service/wireless_light.h"
+ #include "core/frontend/applets/default_applets.h"
+ #include "core/frontend/image_interface.h"
+ #include "core/hle/kernel/kernel.h"
+@@ -52,6 +55,7 @@
+ #include "core/hle/kernel/process.h"
+ #include "core/loader/loader.h"
+ #include "core/memory.h"
++#include "network/network.h"
+ 
+ #ifdef HAVE_LIBRETRO_VFS
+ #include <streams/file_stream_transforms.h>
+@@ -98,6 +102,7 @@ void retro_init() {
+         std::make_shared<Frontend::ImageInterface>());
+ 
+     LibRetro::Input::Init();
++    Network::Init();
+ }
+ 
+ void retro_deinit() {
+@@ -106,6 +111,7 @@ void retro_deinit() {
+         Core::System::GetInstance().Shutdown();
+     }
+ 
++    Network::Shutdown();
+     LibRetro::Input::Shutdown();
+ 
+     delete emu_instance;
+@@ -292,6 +298,22 @@ static void UpdateVideoViews() {
+ /**
+  * libretro callback; Called every game tick.
+  */
++/// Light 1 is the wireless one and changes whenever there is traffic, light 2 is the color of the
++/// notification light.
++static void UpdateLights() {
++    static u32 last_traffic = 0;
++    static int last_color = 0;
++    const u32 traffic = Service::wireless_traffic.load();
++    const auto rgb = Core::System::GetInstance().GetInfoLEDColor();
++    const int color = rgb.r() << 16 | rgb.g() << 8 | rgb.b();
++    if (traffic != last_traffic)
++        LibRetro::SetLight(1, static_cast<int>(traffic));
++    if (color != last_color)
++        LibRetro::SetLight(2, color);
++    last_traffic = traffic;
++    last_color = color;
++}
++
+ void retro_run() {
+     if (!emu_instance->game_loaded) {
+         // Game failed to load (e.g. encrypted ROM, bad path).
+@@ -347,6 +369,7 @@ void retro_run() {
+         screen_swap_button_state = screen_swap_btn;
+     }
+ 
++    UpdateLights();
+     UpdateVideoViews();
+ 
+ #ifdef ENABLE_OPENGL
+@@ -589,6 +612,78 @@ void retro_reset() {
+ /**
+  * libretro callback; Called when a game is to be loaded.
+  */
++/// Two consoles whose frontends are linked, for the games' local wireless.
++static void OfferLink() {
++    static const retro_netpacket_callback link = {
++        .start = [](uint16_t, retro_netpacket_send_t send, retro_netpacket_poll_receive_t) {
++            auto& system = Core::System::GetInstance();
++            auto member = Network::GetRoomMember().lock();
++            if (!member || !system.IsPoweredOn())
++                return;
++            member->JoinDirect(Service::CFG::GetConsoleMacAddress(system),
++                               [send](const void* data, std::size_t size) {
++                                   send(RETRO_NETPACKET_RELIABLE | RETRO_NETPACKET_FLUSH_HINT, data,
++                                        size, RETRO_NETPACKET_BROADCAST);
++                               });
++        },
++        .receive = [](const void* data, size_t size, uint16_t) {
++            if (auto member = Network::GetRoomMember().lock())
++                member->ReceiveDirect(data, size);
++        },
++        .stop = [] {
++            if (auto member = Network::GetRoomMember().lock())
++                member->Leave();
++        },
++        .poll = nullptr,
++        .connected = nullptr,
++        .disconnected = nullptr,
++        .protocol_version = "azahar-wireless-1",
++    };
++    LibRetro::SetNetpacketInterface(&link);
++}
++
++// Rooms on a server, the same ones the desktop version uses. Not part of libretro.
++static std::atomic<int> room_error{0};
++
++extern "C" RETRO_API void emberdeck_room_join(const char* name, const char* address, unsigned port,
++                                              const char* password) {
++    auto& system = Core::System::GetInstance();
++    auto member = Network::GetRoomMember().lock();
++    if (!member || !system.IsPoweredOn())
++        return;
++    static Network::RoomMember::CallbackHandle<Network::RoomMember::Error> on_error;
++    if (on_error)
++        member->Unbind(on_error);
++    on_error = member->BindOnError(
++        [](const Network::RoomMember::Error& error) { room_error = 10 + static_cast<int>(error); });
++    room_error = 0;
++    member->JoinInBackground(name, Service::CFG::GetConsoleIdHash(system), address,
++                             static_cast<u16>(port), Service::CFG::GetConsoleMacAddress(system),
++                             password);
++}
++
++extern "C" RETRO_API void emberdeck_room_leave() {
++    if (auto member = Network::GetRoomMember().lock())
++        member->Leave();
++    room_error = 0;
++}
++
++/// 0 for no room, 1 while joining, 2 inside, or 10 and up for why it ended (RoomMember::Error).
++extern "C" RETRO_API int emberdeck_room_status() {
++    auto member = Network::GetRoomMember().lock();
++    if (!member)
++        return 0;
++    switch (member->GetState()) {
++    case Network::RoomMember::State::Joining:
++        return 1;
++    case Network::RoomMember::State::Joined:
++    case Network::RoomMember::State::Moderator:
++        return 2;
++    default:
++        return room_error;
++    }
++}
++
+ bool retro_load_game(const struct retro_game_info* info) {
+     LOG_INFO(Frontend, "Starting Azahar RetroArch game...");
+ 
+@@ -602,6 +697,7 @@ bool retro_load_game(const struct retro_game_info* info) {
+ #endif
+ 
+     UpdateSettings();
++    OfferLink();
+ 
+     // If using HW rendering, don't actually load the game here. azahar wants
+     // the graphics context ready and available before calling System::Load.
+@@ -723,6 +819,9 @@ bool retro_load_game(const struct retro_game_info* info) {
+ 
+ void retro_unload_game() {
+     LOG_DEBUG(Frontend, "Unloading game...");
++    // Its packets come on a thread of their own, and must not reach a game that is going away
++    if (auto member = Network::GetRoomMember().lock())
++        member->Leave();
+     Core::System::GetInstance().Shutdown();
+     // The mode outlives retro_deinit() while the core stays loaded.
+     LibRetro::VideoViews::SetCurrentMode({});
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
 index c3061d2..5df11a4 100644
 --- a/src/citra_libretro/core_settings.cpp
@@ -329,20 +504,94 @@ index 81bc925..52ec5bb 100644
          baseX *= scaling;
          baseY *= scaling;
          break;
-diff --git a/src/audio_core/libretro_input.cpp b/src/audio_core/libretro_input.cpp
-index 77a0aeb..4f923f9 100644
---- a/src/audio_core/libretro_input.cpp
-+++ b/src/audio_core/libretro_input.cpp
-@@ -69,7 +69,8 @@ struct LibRetroInput::Impl {
-         // and on ARM64 without memory barriers in the FIFO, it may never
-         // see the new data. 128 samples is conservative enough to succeed
-         // in one pass.
--        read_buffer.resize(128);
-+        // Emberdeck never blocks, and 128 in a frame would lose most of what is said.
-+        read_buffer.resize(1024);
-     }
+diff --git a/src/citra_libretro/environment.cpp b/src/citra_libretro/environment.cpp
+index 311d42d..3d8789b 100644
+--- a/src/citra_libretro/environment.cpp
++++ b/src/citra_libretro/environment.cpp
+@@ -62,6 +62,18 @@ bool GetMicrophoneInterface(struct retro_microphone_interface* mic_interface) {
+     return environ_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, mic_interface);
+ }
  
-     ~Impl() {
++bool SetNetpacketInterface(const retro_netpacket_callback* cb) {
++    return environ_cb(RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE, (void*)cb);
++}
++
++void SetLight(int light, int state) {
++    static retro_led_interface leds{};
++    if (!leds.set_led_state && !environ_cb(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds))
++        return;
++    if (leds.set_led_state)
++        leds.set_led_state(light, state);
++}
++
+ Settings::GraphicsAPI GetPreferredRenderer() {
+     // On Android, we really want to default to Vulkan if we can, so we'll ignore the frontend's
+     // recommendation if possible...
+diff --git a/src/citra_libretro/environment.h b/src/citra_libretro/environment.h
+index 7bb208f..5c6c148 100644
+--- a/src/citra_libretro/environment.h
++++ b/src/citra_libretro/environment.h
+@@ -67,7 +67,13 @@ std::string FetchVariable(std::string key, std::string def);
+ /// Returns a logging backend, or null if the frontend refuses to provide one.
+ retro_log_printf_t GetLoggingBackend();
+ 
++/// Offers to have the frontend carry the wireless packets to another console.
++bool SetNetpacketInterface(const retro_netpacket_callback* cb);
++
+ /// Returns graphics api based on global frontend setting
++/// Tells the frontend about a light of the console, if it shows them.
++void SetLight(int light, int state);
++
+ Settings::GraphicsAPI GetPreferredRenderer();
+ 
+ /// Displays information about the kinds of controllers that this Citra recreates.
+diff --git a/src/citra_libretro/libretro_vk.cpp b/src/citra_libretro/libretro_vk.cpp
+index aedf7ef..fbbb91f 100644
+--- a/src/citra_libretro/libretro_vk.cpp
++++ b/src/citra_libretro/libretro_vk.cpp
+@@ -809,10 +809,10 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
+     LOG_DEBUG(Render_Vulkan, "Recreating LibRetro frame: {}x{} -> {}x{}", frame->width,
+               frame->height, width, height);
+ 
+-    // Wait for frame to be idle
+-    const vk::Device device = instance.GetDevice();
+-    [[maybe_unused]] const vk::Result wait_result =
+-        device.waitForFences(frame->present_done, VK_TRUE, UINT64_MAX);
++    // The frontend may still be drawing from the image, and present_done knows nothing of that
++    vulkan_intf->lock_queue(vulkan_intf->handle);
++    instance.GetDevice().waitIdle();
++    vulkan_intf->unlock_queue(vulkan_intf->handle);
+ 
+     // Recreate output texture with new dimensions
+     CreateOutputTexture(width, height);
+diff --git a/src/core/hle/service/nwm/nwm_uds.cpp b/src/core/hle/service/nwm/nwm_uds.cpp
+index 8285ef4..0a2290c 100644
+--- a/src/core/hle/service/nwm/nwm_uds.cpp
++++ b/src/core/hle/service/nwm/nwm_uds.cpp
+@@ -22,6 +22,7 @@
+ #include "core/hle/service/cfg/cfg.h"
+ #include "core/hle/service/cfg/cfg_u.h"
+ #include "core/hle/service/nwm/nwm_uds.h"
++#include "core/hle/service/wireless_light.h"
+ #include "core/hle/service/nwm/uds_beacon.h"
+ #include "core/hle/service/nwm/uds_connection.h"
+ #include "core/hle/service/nwm/uds_data.h"
+@@ -79,6 +80,7 @@ std::list<Network::WifiPacket> NWM_UDS::GetReceivedBeacons(const MacAddress& sen
+ 
+ /// Sends a WifiPacket to the room we're currently connected to.
+ void SendPacket(Network::WifiPacket& packet) {
++    ++Service::wireless_traffic;
+     if (auto room_member = Network::GetRoomMember().lock()) {
+         if (room_member->GetState() == Network::RoomMember::State::Joined ||
+             room_member->GetState() == Network::RoomMember::State::Moderator) {
+@@ -554,6 +556,7 @@ void NWM_UDS::OnWifiPacketReceived(const Network::WifiPacket& packet) {
+     if (!initialized) {
+         return;
+     }
++    ++Service::wireless_traffic;
+     switch (packet.type) {
+     case Network::WifiPacket::PacketType::Beacon:
+         HandleBeaconFrame(packet);
 diff --git a/src/core/hle/service/soc/soc_u.cpp b/src/core/hle/service/soc/soc_u.cpp
 index 8b24714..d405098 100644
 --- a/src/core/hle/service/soc/soc_u.cpp
@@ -391,110 +640,6 @@ index 8b24714..d405098 100644
              return 0;
          },
          [this, async_data](Kernel::HLERequestContext& ctx) {
-diff --git a/src/core/hle/service/nwm/nwm_uds.cpp b/src/core/hle/service/nwm/nwm_uds.cpp
-index 8285ef4..2bc487f 100644
---- a/src/core/hle/service/nwm/nwm_uds.cpp
-+++ b/src/core/hle/service/nwm/nwm_uds.cpp
-@@ -22,6 +22,7 @@
- #include "core/hle/service/cfg/cfg.h"
- #include "core/hle/service/cfg/cfg_u.h"
- #include "core/hle/service/nwm/nwm_uds.h"
-+#include "core/hle/service/wireless_light.h"
- #include "core/hle/service/nwm/uds_beacon.h"
- #include "core/hle/service/nwm/uds_connection.h"
- #include "core/hle/service/nwm/uds_data.h"
-@@ -79,6 +80,7 @@ std::list<Network::WifiPacket> NWM_UDS::GetReceivedBeacons(const MacAddress& sen
- 
- /// Sends a WifiPacket to the room we're currently connected to.
- void SendPacket(Network::WifiPacket& packet) {
-+    ++Service::wireless_traffic;
-     if (auto room_member = Network::GetRoomMember().lock()) {
-         if (room_member->GetState() == Network::RoomMember::State::Joined ||
-             room_member->GetState() == Network::RoomMember::State::Moderator) {
-@@ -551,6 +553,7 @@ void NWM_UDS::HandleDataFrame(const Network::WifiPacket& packet) {
- 
- /// Callback to parse and handle a received wifi packet.
- void NWM_UDS::OnWifiPacketReceived(const Network::WifiPacket& packet) {
-+    ++Service::wireless_traffic;
-     if (!initialized) {
-         return;
-     }
-diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..45750a0 100644
---- a/src/citra_libretro/citra_libretro.cpp
-+++ b/src/citra_libretro/citra_libretro.cpp
-@@ -45,6 +45,7 @@
- #include "common/settings.h"
- #include "common/string_util.h"
- #include "core/core.h"
-+#include "core/hle/service/wireless_light.h"
- #include "core/frontend/applets/default_applets.h"
- #include "core/frontend/image_interface.h"
- #include "core/hle/kernel/kernel.h"
-@@ -292,6 +293,22 @@ static void UpdateVideoViews() {
- /**
-  * libretro callback; Called every game tick.
-  */
-+/// Light 1 is the wireless one and changes whenever there is traffic, light 2 is the color of the
-+/// notification light.
-+static void UpdateLights() {
-+    static u32 last_traffic = 0;
-+    static int last_color = 0;
-+    const u32 traffic = Service::wireless_traffic.load();
-+    const auto rgb = Core::System::GetInstance().GetInfoLEDColor();
-+    const int color = rgb.r() << 16 | rgb.g() << 8 | rgb.b();
-+    if (traffic != last_traffic)
-+        LibRetro::SetLight(1, static_cast<int>(traffic));
-+    if (color != last_color)
-+        LibRetro::SetLight(2, color);
-+    last_traffic = traffic;
-+    last_color = color;
-+}
-+
- void retro_run() {
-     if (!emu_instance->game_loaded) {
-         // Game failed to load (e.g. encrypted ROM, bad path).
-@@ -347,6 +364,7 @@ void retro_run() {
-         screen_swap_button_state = screen_swap_btn;
-     }
- 
-+    UpdateLights();
-     UpdateVideoViews();
- 
- #ifdef ENABLE_OPENGL
-diff --git a/src/citra_libretro/environment.cpp b/src/citra_libretro/environment.cpp
-index 311d42d..9deca97 100644
---- a/src/citra_libretro/environment.cpp
-+++ b/src/citra_libretro/environment.cpp
-@@ -62,6 +62,14 @@ bool GetMicrophoneInterface(struct retro_microphone_interface* mic_interface) {
-     return environ_cb(RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE, mic_interface);
- }
- 
-+void SetLight(int light, int state) {
-+    static retro_led_interface leds{};
-+    if (!leds.set_led_state && !environ_cb(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds))
-+        return;
-+    if (leds.set_led_state)
-+        leds.set_led_state(light, state);
-+}
-+
- Settings::GraphicsAPI GetPreferredRenderer() {
-     // On Android, we really want to default to Vulkan if we can, so we'll ignore the frontend's
-     // recommendation if possible...
-diff --git a/src/citra_libretro/environment.h b/src/citra_libretro/environment.h
-index 7bb208f..a865064 100644
---- a/src/citra_libretro/environment.h
-+++ b/src/citra_libretro/environment.h
-@@ -68,6 +68,9 @@ std::string FetchVariable(std::string key, std::string def);
- retro_log_printf_t GetLoggingBackend();
- 
- /// Returns graphics api based on global frontend setting
-+/// Tells the frontend about a light of the console, if it shows them.
-+void SetLight(int light, int state);
-+
- Settings::GraphicsAPI GetPreferredRenderer();
- 
- /// Displays information about the kinds of controllers that this Citra recreates.
 diff --git a/src/core/hle/service/wireless_light.h b/src/core/hle/service/wireless_light.h
 new file mode 100644
 index 0000000..93c8d5c
@@ -516,3 +661,250 @@ index 0000000..93c8d5c
 +inline std::atomic<u32> wireless_traffic{0};
 +
 +} // namespace Service
+diff --git a/src/network/network.cpp b/src/network/network.cpp
+index d35b3d9..30f4b2a 100644
+--- a/src/network/network.cpp
++++ b/src/network/network.cpp
+@@ -34,8 +34,7 @@ std::weak_ptr<RoomMember> GetRoomMember() {
+ 
+ void Shutdown() {
+     if (g_room_member) {
+-        if (g_room_member->IsConnected())
+-            g_room_member->Leave();
++        g_room_member->Leave();
+         g_room_member.reset();
+     }
+     if (g_room) {
+diff --git a/src/network/packet.h b/src/network/packet.h
+index e07cb01..c44a270 100644
+--- a/src/network/packet.h
++++ b/src/network/packet.h
+@@ -122,6 +122,11 @@ Packet& Packet::operator>>(std::vector<T>& out_data) {
+     // First extract the size
+     u32 size = 0;
+     *this >> size;
++    // A broken packet must not make us reserve gigabytes
++    if (size > data.size() - read_pos) {
++        is_valid = false;
++        size = 0;
++    }
+     out_data.resize(size);
+ 
+     // Then extract the data
+diff --git a/src/network/room_member.cpp b/src/network/room_member.cpp
+index decc4e5..cf467be 100644
+--- a/src/network/room_member.cpp
++++ b/src/network/room_member.cpp
+@@ -68,6 +68,10 @@ public:
+     };
+     Callbacks callbacks; ///< All CallbackSets to all events
+ 
++    std::thread join_thread;         ///< Runs Join for JoinInBackground.
++    std::atomic<bool> cancel{false}; ///< Tells Join to give up.
++    std::function<void(const void*, std::size_t)> direct_send; ///< Set while there is no room.
++
+     void MemberLoop();
+ 
+     void StartLoop();
+@@ -106,7 +110,7 @@ public:
+      * Extracts a WifiPacket from a received ENet packet.
+      * @param event The  ENet event that was received.
+      */
+-    void HandleWifiPackets(const ENetEvent* event);
++    void HandleWifiPackets(const void* data, std::size_t size);
+ 
+     /**
+      * Extracts a chat entry from a received ENet packet and adds it to the chat queue.
+@@ -165,7 +169,7 @@ void RoomMember::RoomMemberImpl::MemberLoop() {
+             case ENET_EVENT_TYPE_RECEIVE:
+                 switch (event.packet->data[0]) {
+                 case IdWifiPacket:
+-                    HandleWifiPackets(&event);
++                    HandleWifiPackets(event.packet->data, event.packet->dataLength);
+                     break;
+                 case IdChatMessage:
+                     HandleChatPacket(&event);
+@@ -314,8 +318,10 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
+     room_information.preferred_game = info.preferred_game;
+     room_information.host_username = info.host_username;
+ 
+-    u32 num_members;
++    u32 num_members = 0;
+     packet >> num_members;
++    if (!packet || num_members > MaxConcurrentConnections)
++        return;
+     member_information.resize(num_members);
+ 
+     for (auto& member : member_information) {
+@@ -348,10 +354,10 @@ void RoomMember::RoomMemberImpl::HandleJoinPacket(const ENetEvent* event) {
+     packet >> mac_address;
+ }
+ 
+-void RoomMember::RoomMemberImpl::HandleWifiPackets(const ENetEvent* event) {
++void RoomMember::RoomMemberImpl::HandleWifiPackets(const void* data, std::size_t size) {
+     WifiPacket wifi_packet{};
+     Packet packet;
+-    packet.Append(event->packet->data, event->packet->dataLength);
++    packet.Append(data, size);
+ 
+     // Ignore the first byte, which is the message id.
+     packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
+@@ -366,6 +372,8 @@ void RoomMember::RoomMemberImpl::HandleWifiPackets(const ENetEvent* event) {
+     packet >> wifi_packet.transmitter_address;
+     packet >> wifi_packet.destination_address;
+     packet >> wifi_packet.data;
++    if (!packet)
++        return;
+ 
+     Invoke<WifiPacket>(wifi_packet);
+ }
+@@ -424,7 +432,8 @@ void RoomMember::RoomMemberImpl::Disconnect() {
+     enet_peer_disconnect(server, 0);
+ 
+     ENetEvent event;
+-    while (enet_host_service(client, &event, ConnectionTimeoutMs) > 0) {
++    // Whoever leaves waits for this, so not for long
++    while (enet_host_service(client, &event, 500) > 0) {
+         switch (event.type) {
+         case ENET_EVENT_TYPE_RECEIVE:
+             enet_packet_destroy(event.packet); // Ignore all incoming data
+@@ -505,7 +514,7 @@ RoomMember::RoomMember() : room_member_impl{std::make_unique<RoomMemberImpl>()}
+ 
+ RoomMember::~RoomMember() {
+     ASSERT_MSG(!IsConnected(), "RoomMember is being destroyed while connected");
+-    if (room_member_impl->loop_thread) {
++    if (room_member_impl->loop_thread || room_member_impl->join_thread.joinable()) {
+         Leave();
+     }
+ }
+@@ -569,7 +578,11 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
+     }
+ 
+     ENetEvent event{};
+-    int net = enet_host_service(room_member_impl->client, &event, ConnectionTimeoutMs);
++    int net = 0;
++    for (u32 waited = 0; net == 0 && waited < ConnectionTimeoutMs && !room_member_impl->cancel;
++         waited += 100) {
++        net = enet_host_service(room_member_impl->client, &event, 100);
++    }
+     if (net > 0 && event.type == ENET_EVENT_TYPE_CONNECT) {
+         room_member_impl->nickname = nick;
+         room_member_impl->StartLoop();
+@@ -582,6 +595,31 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
+     }
+ }
+ 
++void RoomMember::JoinInBackground(const std::string& nickname, const std::string& console_id_hash,
++                                  const std::string& server_addr, u16 server_port,
++                                  const MacAddress& preferred_mac, const std::string& password) {
++    Leave();
++    room_member_impl->cancel = false;
++    room_member_impl->SetState(State::Joining);
++    room_member_impl->join_thread = std::thread([=, this] {
++        Join(nickname, console_id_hash, server_addr.c_str(), server_port, 0, preferred_mac,
++             password);
++    });
++}
++
++void RoomMember::JoinDirect(const MacAddress& mac,
++                            std::function<void(const void*, std::size_t)> send) {
++    Leave();
++    room_member_impl->mac_address = mac;
++    room_member_impl->direct_send = std::move(send);
++    room_member_impl->SetState(State::Joined);
++}
++
++void RoomMember::ReceiveDirect(const void* data, std::size_t size) {
++    if (room_member_impl->direct_send)
++        room_member_impl->HandleWifiPackets(data, size);
++}
++
+ bool RoomMember::IsConnected() const {
+     return room_member_impl->IsConnected();
+ }
+@@ -594,6 +632,10 @@ void RoomMember::SendWifiPacket(const WifiPacket& wifi_packet) {
+     packet << wifi_packet.transmitter_address;
+     packet << wifi_packet.destination_address;
+     packet << wifi_packet.data;
++    if (room_member_impl->direct_send) {
++        room_member_impl->direct_send(packet.GetData(), packet.GetDataSize());
++        return;
++    }
+     room_member_impl->Send(std::move(packet));
+ }
+ 
+@@ -606,7 +648,7 @@ void RoomMember::SendChatMessage(const std::string& message) {
+ 
+ void RoomMember::SendGameInfo(const GameInfo& game_info) {
+     room_member_impl->current_game_info = game_info;
+-    if (!IsConnected())
++    if (!IsConnected() || room_member_impl->direct_send)
+         return;
+ 
+     Packet packet;
+@@ -679,12 +721,19 @@ void RoomMember::Unbind(CallbackHandle<T> handle) {
+ }
+ 
+ void RoomMember::Leave() {
++    room_member_impl->cancel = true;
++    if (room_member_impl->join_thread.joinable())
++        room_member_impl->join_thread.join();
+     room_member_impl->SetState(State::Idle);
+-    room_member_impl->loop_thread->join();
+-    room_member_impl->loop_thread.reset();
+-
+-    enet_host_destroy(room_member_impl->client);
+-    room_member_impl->client = nullptr;
++    room_member_impl->direct_send = nullptr;
++    if (room_member_impl->loop_thread) {
++        room_member_impl->loop_thread->join();
++        room_member_impl->loop_thread.reset();
++    }
++    if (room_member_impl->client) {
++        enet_host_destroy(room_member_impl->client);
++        room_member_impl->client = nullptr;
++    }
+ }
+ 
+ template void RoomMember::Unbind(CallbackHandle<WifiPacket>);
+diff --git a/src/network/room_member.h b/src/network/room_member.h
+index 4e91087..d392cd5 100644
+--- a/src/network/room_member.h
++++ b/src/network/room_member.h
+@@ -170,6 +170,21 @@ public:
+      * Sends a WiFi packet to the room.
+      * @param packet The WiFi packet to send.
+      */
++    /// Like Join, but comes back at once. GetState tells how it went.
++    void JoinInBackground(const std::string& nickname, const std::string& console_id_hash,
++                          const std::string& server_addr, u16 server_port,
++                          const MacAddress& preferred_mac, const std::string& password);
++
++    /**
++     * Joins one other console without a room. Whoever calls this carries the packets over.
++     * @param mac The MAC address of this console
++     * @param send Is given each packet that the other console should get
++     */
++    void JoinDirect(const MacAddress& mac, std::function<void(const void*, std::size_t)> send);
++
++    /// Takes a packet that the other console's JoinDirect gave to its sender.
++    void ReceiveDirect(const void* data, std::size_t size);
++
+     void SendWifiPacket(const WifiPacket& packet);
+ 
+     /**
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 8a60b5a..dc1578b 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -252,6 +252,10 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
+ 
+         DrawScreens(frame, layout, flipped);
+         scheduler.Flush(frame->render_ready);
++#ifdef HAVE_LIBRETRO
++        // The frontend uses the image as soon as it has it, without a semaphore to wait for
++        scheduler.WaitWorker();
++#endif
+         window.Present(frame);
+         if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
+             Core::PerfStats::game_frames_updated = false;
