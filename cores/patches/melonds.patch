@@ -40,10 +40,63 @@ index 4bf660e1..cc3f2832 100644
      void SetCodeProtection(int region, u32 offset, bool protect) noexcept {}
  
 diff --git a/src/DSi.cpp b/src/DSi.cpp
-index 4a3f15a3..98ed436a 100644
+index 4a3f15a3..ce9ae9cc 100644
 --- a/src/DSi.cpp
 +++ b/src/DSi.cpp
-@@ -951,7 +951,7 @@ bool DSi::LoadNAND()
+@@ -781,6 +781,9 @@ void DSi::SoftReset()
+ 
+     ARM9.CP15Reset();
+ 
++    // A DS-mode title leaves only 4 MB
++    ApplyNewRAMSize(3);
++
+     NDS::MapSharedWRAM(3);
+ 
+     // TODO: is this actually reset?
+@@ -791,6 +794,14 @@ void DSi::SoftReset()
+     // the DSP most likely gets reset
+     DSP.Reset();
+ 
++    // A DS-mode title also leaves the touch screen in its DS mode, where the menu can't read it
++    SPI.GetTSC()->Reset();
++    KeyInput &= ~(1 << (16+6));
++
++    // Otherwise the BIOS takes this for a crash and goes to its exception handler
++    PostFlag9 = 0x00;
++    PostFlag7 = 0x00;
++
+     LoadNAND();
+ 
+     SDMMC.Reset();
+@@ -801,10 +812,12 @@ void DSi::SoftReset()
+     if (FullBIOSBoot)
+     {
+         SCFG_BIOS = 0x0000;
++        ARM7BIOSProt = 0;
+     }
+     else
+     {
+         SCFG_BIOS = 0x0101;
++        ARM7BIOSProt = 0x20;
+     }
+ 
+     SCFG_Clock9 = 0x0187; // CHECKME
+@@ -821,6 +834,14 @@ void DSi::SoftReset()
+     GPU.DispStat[1] |= (1<<6);
+ 
+     UpdateVRAMTimings();
++
++    if (FullBIOSBoot)
++    {
++        // The first instructions were fetched before the BIOS was switched and the PU was reset
++        ARM9.SetupCodeMem(0xFFFF0000);
++        ARM9.JumpTo(0xFFFF0000);
++        ARM7.JumpTo(0x00000000);
++    }
+ }
+ 
+ bool DSi::LoadNAND()
+@@ -951,7 +972,7 @@ bool DSi::LoadNAND()
          *(u32*)&tmp[12] = 0;
          Bswap128(boot2iv, tmp);
  
@@ -52,7 +105,7 @@ index 4a3f15a3..98ed436a 100644
  
          FileSeek(nand, bootparams[0], FileSeekOrigin::Start);
          dstaddr = bootparams[2];
-@@ -976,7 +976,7 @@ bool DSi::LoadNAND()
+@@ -976,7 +997,7 @@ bool DSi::LoadNAND()
          *(u32*)&tmp[12] = 0;
          Bswap128(boot2iv, tmp);
  
@@ -61,7 +114,7 @@ index 4a3f15a3..98ed436a 100644
  
          FileSeek(nand, bootparams[4], FileSeekOrigin::Start);
          dstaddr = bootparams[6];
-@@ -1382,6 +1382,13 @@ void DSi::ApplyNewRAMSize(u32 size)
+@@ -1382,6 +1403,13 @@ void DSi::ApplyNewRAMSize(u32 size)
          break;
      }
  
@@ -136,7 +189,7 @@ index 48533694..8412b5b7 100644
  
      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 diff --git a/src/NDS.cpp b/src/NDS.cpp
-index c6dc85fa..a6582022 100644
+index c6dc85fa..e4c1165b 100644
 --- a/src/NDS.cpp
 +++ b/src/NDS.cpp
 @@ -1002,6 +1002,10 @@ u32 NDS::RunFrame()
@@ -150,6 +203,19 @@ index c6dc85fa..a6582022 100644
                  else
                  {
                      ARM9.Execute<cpuMode>();
+@@ -3111,6 +3115,12 @@ u32 NDS::ARM9IORead32(u32 addr)
+ 
+                 if (IPCFIFO7.IsEmpty() && (IPCFIFOCnt7 & 0x0004))
+                     SetIRQ(1, IRQ_IPCSendDone);
++
++                // DSi Sound's worker thread uses an object that its main thread creates once the
++                // ARM7 has answered it. Without the ARM9's cache misses, the worker gets there first.
++                if (ConsoleType == 1 && (ret & 0x1F) == 0x05
++                    && (*(u32*)&MainRAM[0xFFFE0C & MainRAMMask] & 0xFFFFFF) == 0x4B4E48) // HNK
++                    ARM9Timestamp += 2000 << ARM9ClockShift;
+             }
+             return ret;
+         }
 diff --git a/src/OpenGL_shaders/2DCompositorFS.glsl b/src/OpenGL_shaders/2DCompositorFS.glsl
 index 1de6ef04..9424f88f 100644
 --- a/src/OpenGL_shaders/2DCompositorFS.glsl
@@ -716,6 +782,29 @@ index 4341f6d6..36f80aa9 100644
  int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata);
  int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata);
  u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata);
+diff --git a/src/SPI.cpp b/src/SPI.cpp
+index 93cd17a5..5757df6d 100644
+--- a/src/SPI.cpp
++++ b/src/SPI.cpp
+@@ -326,7 +326,17 @@ void PowerMan::Write(u8 val)
+ 
+     if (DataPos == 1)
+     {
+-        // TODO: DSi-specific registers in DSi mode
++        // TODO: other DSi-specific registers in DSi mode
++        if (NDS.ConsoleType == 1 && (Index & 0x7F) == 0x10)
++        {
++            // This is how DS-mode titles, which can't reach the BPTWL, go back to the DSi menu
++            Data = 0;
++            if (!(Index & 0x80) && (val & 0x01))
++                static_cast<DSi&>(NDS).I2C.GetBPTWL()->DoHardwareReset(false);
++            DataPos++;
++            return;
++        }
++
+         u32 regid = Index & 0x07;
+ 
+         if (Index & 0x80)
 diff --git a/src/SPI.h b/src/SPI.h
 index 8a7e57e4..6dfbdb8e 100644
 --- a/src/SPI.h
