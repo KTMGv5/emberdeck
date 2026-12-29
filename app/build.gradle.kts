@@ -71,17 +71,20 @@ android {
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "true")
+            buildConfigField("boolean", "LOOKS_FOR_UPDATES", "false")
         }
         create("play") {
             dimension = "store"
             applicationId = "com.emberdeck.app" // can never change once it is on Google Play
             buildConfigField("boolean", "HAS_3DS_AND_WII", "false")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
+            buildConfigField("boolean", "LOOKS_FOR_UPDATES", "false") // Google Play does that, and doesn't allow another way
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")
         }
         create("github") {
             dimension = "store"
             applicationId = "com.emberdeck.git"
+            buildConfigField("boolean", "LOOKS_FOR_UPDATES", "true")
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")

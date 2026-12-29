@@ -159,6 +159,25 @@
             android:layout_height="wrap_content"
             android:orientation="vertical" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchOwn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="48dp"
+            android:text="Only for this game"
+            android:textColor="?attr/textPrimary"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvOwnHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="-6dp"
+            android:textColor="?attr/textSecondary"
+            android:textSize="12sp" />
+
         <TextView
             style="@style/Text.Emberdeck.Section"
             android:text="Screen filter" />

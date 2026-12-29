@@ -5,15 +5,62 @@ import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.DsServer
+import com.emberdeck.emu.model.OwnSettings
 import com.emberdeck.emu.model.ScreenLayout
 import com.emberdeck.emu.model.Skin
 import com.emberdeck.emu.model.TouchLayout
 import com.emberdeck.emu.model.WiiController
 import org.json.JSONObject
 
-/** Player preferences. The screen filter is remembered separately for each console. */
-class EmuSettings(context: Context) {
+/**
+ * Player preferences. Some, such as the screen filter, are remembered separately for each console, and
+ * [game], the ID of one, can have its own of those.
+ */
+class EmuSettings(context: Context, private val game: String = "") {
     private val prefs = context.getSharedPreferences("emu_settings", Context.MODE_PRIVATE)
+
+    private var own = if (game.isEmpty()) null else OwnSettings.load(prefs.getString("game_$game", null))
+
+    /** Whether the settings that can differ are only for this game. Turning it off forgets what it had. */
+    var onlyThisGame: Boolean
+        get() = own != null
+        set(on) {
+            if (on == onlyThisGame || game.isEmpty()) return
+            own = if (on) OwnSettings() else null
+            saveOwn()
+        }
+
+    private fun saveOwn() = save("game_$game", own?.save())
+
+    private fun boolean(key: String, usual: Boolean) = own?.get(key)?.toBooleanStrictOrNull() ?: prefs.getBoolean(key, usual)
+
+    private fun int(key: String, usual: Int) = own?.get(key)?.toIntOrNull() ?: prefs.getInt(key, usual)
+
+    private fun text(key: String) = own?.get(key) ?: prefs.getString(key, null)
+
+    private fun put(key: String, value: Any) {
+        own?.let {
+            it[key] = value
+            return saveOwn()
+        }
+        val edit = prefs.edit()
+        when (value) {
+            is Boolean -> edit.putBoolean(key, value)
+            is Int -> edit.putInt(key, value)
+            else -> edit.putString(key, "$value")
+        }
+        edit.apply()
+    }
+
+    /** The 3D detail that only this game has, or null if it follows the others. */
+    fun getOwnDetail(system: ConsoleSystem): Int? = own?.get("detail_${system.id}")?.toIntOrNull()
+
+    fun setOwnDetail(system: ConsoleSystem, detail: Int?) {
+        val mine = own ?: OwnSettings()
+        mine["detail_${system.id}"] = detail
+        own = mine.takeIf { !it.isEmpty }
+        saveOwn()
+    }
 
     var ambientGlow: Boolean
         get() = prefs.getBoolean("ambient", true)
@@ -47,9 +94,9 @@ class EmuSettings(context: Context) {
         get() = prefs.getString("ds_server", null) ?: DsServer.WIILINK.dns
         set(v) = prefs.edit().putString("ds_server", v).apply()
 
-    fun getMotion(system: ConsoleSystem): Boolean = prefs.getBoolean("motion_${system.id}", true)
+    fun getMotion(system: ConsoleSystem): Boolean = boolean("motion_${system.id}", true)
 
-    fun setMotion(system: ConsoleSystem, on: Boolean) = prefs.edit().putBoolean("motion_${system.id}", on).apply()
+    fun setMotion(system: ConsoleSystem, on: Boolean) = put("motion_${system.id}", on)
 
     /** True the first time only. */
     fun firstMotion(): Boolean = !prefs.getBoolean("motion_told", false).also { prefs.edit().putBoolean("motion_told", true).apply() }
@@ -76,9 +123,9 @@ class EmuSettings(context: Context) {
 
     /** One more button that presses A and B together. There is more room for it beside two buttons than four. */
     fun getAb(system: ConsoleSystem): Boolean =
-        system.hasAb && prefs.getBoolean("ab_${system.id}", system == ConsoleSystem.NES || system == ConsoleSystem.GBC || system == ConsoleSystem.GBA)
+        system.hasAb && boolean("ab_${system.id}", system == ConsoleSystem.NES || system == ConsoleSystem.GBC || system == ConsoleSystem.GBA)
 
-    fun setAb(system: ConsoleSystem, on: Boolean) = prefs.edit().putBoolean("ab_${system.id}", on).apply()
+    fun setAb(system: ConsoleSystem, on: Boolean) = put("ab_${system.id}", on)
 
     /** Whether the D-pad can press two directions at once in this game. The Pokemon games only know one. */
     fun getDiagonals(romId: String, title: String): Boolean =
@@ -105,29 +152,29 @@ class EmuSettings(context: Context) {
     private fun save(key: String, value: String?) = prefs.edit().putString(key, value).apply()
 
     fun getShader(system: ConsoleSystem): Int =
-        prefs.getInt("shader_${system.id}", defaultShader(system))
+        int("shader_${system.id}", defaultShader(system))
 
     fun setShader(system: ConsoleSystem, mode: Int) =
-        prefs.edit().putInt("shader_${system.id}", mode).apply()
+        put("shader_${system.id}", mode)
 
     fun getScreenLayout(portrait: Boolean): ScreenLayout =
-        ScreenLayout.fromId(prefs.getString("3ds_layout_$portrait", null))
+        ScreenLayout.fromId(text("3ds_layout_$portrait"))
             ?: if (portrait) ScreenLayout.STACKED else ScreenLayout.SIDE_BY_SIDE
 
     fun setScreenLayout(portrait: Boolean, layout: ScreenLayout) =
-        prefs.edit().putString("3ds_layout_$portrait", layout.id).apply()
+        put("3ds_layout_$portrait", layout.id)
 
-    fun getDsLayout(portrait: Boolean): DsLayout = DsLayout.fromId(prefs.getString("nds_layout_$portrait", null))
+    fun getDsLayout(portrait: Boolean): DsLayout = DsLayout.fromId(text("nds_layout_$portrait"))
 
     fun setDsLayout(portrait: Boolean, layout: DsLayout) =
-        prefs.edit().putString("nds_layout_$portrait", layout.id).apply()
+        put("nds_layout_$portrait", layout.id)
 
     /** Colours as on the handheld's own screen rather than vivid ones. */
     fun getRealColors(system: ConsoleSystem): Boolean =
-        prefs.getBoolean("real_colors_${system.id}", system == ConsoleSystem.GBC)
+        boolean("real_colors_${system.id}", system == ConsoleSystem.GBC)
 
     fun setRealColors(system: ConsoleSystem, on: Boolean) =
-        prefs.edit().putBoolean("real_colors_${system.id}", on).apply()
+        put("real_colors_${system.id}", on)
 
     /** The core picked by the player for one game. */
     fun getCore(romId: String): String? = prefs.getString("core_$romId", null)
@@ -135,10 +182,10 @@ class EmuSettings(context: Context) {
     fun setCore(romId: String, coreId: String) = prefs.edit().putString("core_$romId", coreId).apply()
 
     fun getDetail(system: ConsoleSystem): Int =
-        prefs.getInt("detail_${system.id}", system.detailOption?.second ?: 1)
+        int("detail_${system.id}", system.detailOption?.second ?: 1)
 
     fun setDetail(system: ConsoleSystem, detail: Int) =
-        prefs.edit().putInt("detail_${system.id}", detail).apply()
+        put("detail_${system.id}", detail)
 
     /** The controller picked by the player for one game, or null to use the detected one. */
     fun getWiiController(romId: String): WiiController? =
@@ -154,8 +201,7 @@ class EmuSettings(context: Context) {
         val saved = JSONObject(backup)
         val edit = prefs.edit()
         for (key in saved.keys()) {
-            val prefix = PER_GAME.firstOrNull { key.startsWith(it) }
-            val now = if (prefix == null) key else prefix + (ids[key.removePrefix(prefix)] ?: continue)
+            val now = keyNow(key, ids) ?: continue
             when (val value = saved.get(key)) {
                 is Boolean -> edit.putBoolean(now, value)
                 is Int -> edit.putInt(now, value)
@@ -166,7 +212,13 @@ class EmuSettings(context: Context) {
     }
 
     companion object {
-        private val PER_GAME = listOf("core_", "wii_controller_", "diagonals_")
+        private val PER_GAME = listOf("core_", "wii_controller_", "diagonals_", "game_")
+
+        /** What a setting of a backup is called here, or null if it is for a game that isn't. */
+        fun keyNow(key: String, ids: Map<String, String>): String? {
+            val prefix = PER_GAME.firstOrNull { key.startsWith(it) } ?: return key
+            return ids[key.removePrefix(prefix)]?.let { prefix + it }
+        }
 
         fun defaultShader(system: ConsoleSystem): Int = when (system) {
             ConsoleSystem.NES, ConsoleSystem.SNES -> NativeEmulator.SHADER_CRT

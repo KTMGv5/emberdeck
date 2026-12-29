@@ -36,6 +36,7 @@ import com.emberdeck.emu.core.CoreManager
 import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.ExternalCores
+import com.emberdeck.emu.core.Updates
 import com.emberdeck.emu.databinding.ActivityMainBinding
 import com.emberdeck.emu.library.BoxArt
 import com.emberdeck.emu.library.GameFolder
@@ -70,6 +71,7 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var boxArt: BoxArt
     private val naming = Mutex()
     private var askingAboutArt = false
+    private lateinit var updates: Updates
 
     private var selectedFilter: ConsoleSystem? = null
     private lateinit var look: AppLook
@@ -159,6 +161,7 @@ class HomeActivity : AppCompatActivity() {
         gameFolder = GameFolder(this)
         backups = SaveBackups(this, gameFolder)
         boxArt = BoxArt(this)
+        updates = Updates(this)
         pictureFor = savedInstanceState?.getString("pictureFor")
         patches.restore(savedInstanceState)
         if (savedInstanceState == null && !WelcomeActivity.wasSeen(this)) {
@@ -205,6 +208,7 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         refreshLibrary() // playtime and screenshots change while a game is open
+        showUpdate()
         if (gameFolder.isSet) scanFolder(quiet = true) else nameGames()
         backUpQuietly()
     }
@@ -213,6 +217,7 @@ class HomeActivity : AppCompatActivity() {
     private fun backUpQuietly() {
         if (!backups.isPossible) {
             getBoxArt()
+            lookForUpdate()
             return
         }
         lifecycleScope.launch {
@@ -227,6 +232,7 @@ class HomeActivity : AppCompatActivity() {
                 }
             }
             getBoxArt()
+            lookForUpdate()
             backups.save().onSuccess { backupFailed = false }.onFailure {
                 if (!backupFailed) toast("Your saves couldn't be backed up: ${it.message}")
                 backupFailed = true
@@ -282,6 +288,61 @@ class HomeActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Once a day at most. The question comes after the one about box art, so there is only one at a time. */
+    private fun lookForUpdate() {
+        if (!Updates.ALLOWED) return
+        if (updates.wanted == null) {
+            if (WelcomeActivity.wasSeen(this) && boxArt.wanted != null && !askingAboutArt && !askingAboutUpdates) offerUpdates()
+        } else if (updates.isDue) lifecycleScope.launch {
+            updates.look()
+            showUpdate()
+        }
+    }
+
+    private var askingAboutUpdates = false
+
+    private fun offerUpdates() {
+        askingAboutUpdates = true
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Tell you about new versions?")
+            .setMessage("Emberdeck can look on GitHub once a day. GitHub then sees your internet address, as if you visited its website. You can change this in Settings.")
+            .setPositiveButton("Yes") { _, _ -> setUpdates(true) }
+            .setNegativeButton("No") { _, _ -> setUpdates(false) }
+            .setOnDismissListener { askingAboutUpdates = false }
+            .show()
+    }
+
+    private fun setUpdates(on: Boolean) {
+        updates.wanted = on
+        showUpdate()
+        if (on) lifecycleScope.launch {
+            updates.look().onSuccess { if (!it) toast("You have the newest version") }
+                .onFailure { toast("GitHub can't be reached. Emberdeck will try again later.") }
+            showUpdate()
+        }
+    }
+
+    private fun showUpdate() {
+        val release = updates.found
+        binding.updateBar.visibility = if (release == null) View.GONE else View.VISIBLE
+        if (release == null) return
+        binding.tvUpdate.text = "Emberdeck ${Updates.name(release.version)} is out"
+        binding.btnUpdate.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Emberdeck ${Updates.name(release.version)}")
+                .setMessage(listOf(release.news, "Download it from GitHub and install it over this version. Your games and saves stay.").filter { it.isNotEmpty() }.joinToString("\n\n"))
+                .setPositiveButton("Open GitHub") { _, _ ->
+                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.page))) }.onFailure { toast("There is no browser on this phone") }
+                }
+                .setNegativeButton("Later", null)
+                .setNeutralButton("Skip this one") { _, _ ->
+                    updates.hide(release)
+                    showUpdate()
+                }
+                .show()
+        }
+    }
+
     private fun showSettings() {
         val settings = EmuSettings(this)
         val account = RetroAchievements(this)
@@ -301,6 +362,7 @@ class HomeActivity : AppCompatActivity() {
             SheetRow.heading("App"),
             SheetRow(R.drawable.ic_chip, CORES_TITLE, "What runs the games") { showCoreManager() },
             SheetRow(R.drawable.ic_help, "Tutorial") { startActivity(Intent(this, WelcomeActivity::class.java)) },
+            if (!Updates.ALLOWED) null else SheetRow(R.drawable.ic_backup, "Look for new versions", "Once a day, on GitHub. This is ${BuildConfig.VERSION_NAME}.", on = updates.wanted == true) { setUpdates(it) },
             SheetRow(R.drawable.ic_info, "About & legal") { showAbout() }
         ))
     }
@@ -504,6 +566,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun showGameOptions(entry: RomEntry) {
         val hasPicture = romLibrary.coverFile(entry.id).exists()
+        val own = EmuSettings(this, entry.id)
         ActionSheet.show(this, entry.label, listOfNotNull(
             SheetRow(R.drawable.ic_play, "Start from the title screen") { launchRom(entry, resume = false) },
             SheetRow(R.drawable.ic_heart, if (entry.favorite) "Remove from favorites" else "Add to favorites") {
@@ -511,6 +574,12 @@ class HomeActivity : AppCompatActivity() {
                 refreshLibrary()
             },
             SheetRow(R.drawable.ic_edit, "Rename") { showRename(entry) },
+            if (entry.system.detailOption == null) null
+            else SheetRow(R.drawable.ic_image, "3D detail", own.getOwnDetail(entry.system).let { if (it == null) usualDetail(entry.system) else "${ConsoleSystem.detailName(it)}, only for this game" }) { chooseDetail(entry) },
+            if (!own.onlyThisGame) null else SheetRow(R.drawable.ic_reset, "Forget its own settings", "It follows the other ${entry.system.shortName} games again") {
+                own.onlyThisGame = false
+                toast("${entry.label} follows the other ${entry.system.shortName} games again")
+            },
             if (entry.system !in RomLibrary.PATCHABLE) null
             else SheetRow(R.drawable.ic_patch, "Apply a patch", "Makes a changed copy from an IPS, UPS, BPS or xdelta file") { patches.choosePatch(entry) },
             SheetRow(R.drawable.ic_image, if (hasPicture) "Change the picture" else "Choose a picture", if (hasPicture) "" else "From your photos") {
@@ -528,6 +597,23 @@ class HomeActivity : AppCompatActivity() {
                 toast("Hidden. The file is still in your games folder.")
             }
         ), entry.system.displayName)
+    }
+
+    private fun usualDetail(system: ConsoleSystem) = "${ConsoleSystem.detailName(EmuSettings(this).getDetail(system))}, like all ${system.shortName} games"
+
+    /** From here too, as a game may be too slow or crash with what it has. */
+    private fun chooseDetail(entry: RomEntry) {
+        val own = EmuSettings(this, entry.id)
+        val choices = listOf(null) + entry.system.details
+        val names = choices.map { if (it == null) usualDetail(entry.system) else ConsoleSystem.detailName(it) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("3D detail for ${entry.label}")
+            .setSingleChoiceItems(names.toTypedArray(), choices.indexOf(own.getOwnDetail(entry.system))) { dialog, i ->
+                own.setOwnDetail(entry.system, choices[i])
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showRename(entry: RomEntry) {

@@ -232,10 +232,15 @@ enum class ConsoleSystem(
             else -> null
         }
 
+    /** How many times the original the player can choose. 6× is too slow for DS games even on a Snapdragon 8 Elite. */
+    val details: List<Int> get() = if (this == N3DS) listOf(1, 2, 3, 4, 6) else listOf(1, 2, 3, 4)
+
     /** What the core calls it. */
     fun detailValue(detail: Int): String = if (this == N64) "${320 * detail}x${240 * detail}" else "$detail"
 
     companion object {
+        fun detailName(detail: Int) = if (detail == 1) "Original" else "${detail}×"
+
         /** Those this version of the app plays. [WII] is also GameCube, and only that in the Play version. */
         val available: List<ConsoleSystem> = entries.filter { it != N3DS || BuildConfig.HAS_3DS_AND_WII }
 

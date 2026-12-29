@@ -124,9 +124,9 @@ class EmulatorActivity : AppCompatActivity() {
         enableImmersiveMode()
 
         coreManager = CoreManager(this)
-        settings = EmuSettings(this)
         library = RomLibrary(this)
         romId = intent.getStringExtra(EXTRA_ROM_ID).orEmpty()
+        settings = EmuSettings(this, romId)
         system = ConsoleSystem.fromId(intent.getStringExtra(EXTRA_SYSTEM_ID)) ?: ConsoleSystem.GBA
         romPath = intent.getStringExtra(EXTRA_ROM_PATH).orEmpty()
         romTitle = intent.getStringExtra(EXTRA_ROM_TITLE).orEmpty()
@@ -704,12 +704,11 @@ class EmulatorActivity : AppCompatActivity() {
         menu.tvDetail.visibility = View.VISIBLE
         menu.tvDetailHint.visibility = View.VISIBLE
         menu.chipDetail.visibility = View.VISIBLE
-        // 6× is too slow for DS games even on a Snapdragon 8 Elite
-        val details = if (system == ConsoleSystem.N3DS) listOf(1, 2, 3, 4, 6) else listOf(1, 2, 3, 4)
-        for (detail in details) {
+        for (detail in system.details) {
             menu.chipDetail.addView(Chip(this).apply {
                 id = View.generateViewId()
-                text = if (detail == 1) "Original" else "${detail}×"
+                text = ConsoleSystem.detailName(detail)
+                tag = detail
                 isCheckable = true
                 isChecked = detail == settings.getDetail(system)
                 setOnClickListener { settings.setDetail(system, detail) }
@@ -806,6 +805,7 @@ class EmulatorActivity : AppCompatActivity() {
         setupThreeDsChips()
         setupDsMenu()
         setupCoreChips()
+        setupOwnSettings()
         val menu = binding.pauseMenu
         menu.tvMenuTitle.text = romTitle
         menu.btnResume.setOnClickListener { closeMenu() }
@@ -876,7 +876,7 @@ class EmulatorActivity : AppCompatActivity() {
             applyMicMode(live = true)
         }
         if (motion.available && (system == ConsoleSystem.N3DS || system == ConsoleSystem.WII && wiiController != WiiController.GAMECUBE)) {
-            addOption(R.drawable.ic_motion, "Motion", settings.getMotion(system)) {
+            motionTile = addOption(R.drawable.ic_motion, "Motion", settings.getMotion(system)) {
                 settings.setMotion(system, it)
                 allowMotion()
                 if (system == ConsoleSystem.WII) plugInWiiController() else Toast.makeText(this, "Counts from the next start of the game", Toast.LENGTH_SHORT).show()
@@ -889,7 +889,7 @@ class EmulatorActivity : AppCompatActivity() {
             settings.hideWithPad = it
             if (padName != null) showTouchControls(!it)
         }
-        if (system.hasAb) addOption(R.drawable.ic_gamepad, "AB button", settings.getAb(system)) {
+        if (system.hasAb) abTile = addOption(R.drawable.ic_gamepad, "AB button", settings.getAb(system)) {
             settings.setAb(system, it)
             applyControls()
             placePicture()
@@ -903,11 +903,56 @@ class EmulatorActivity : AppCompatActivity() {
             NativeEmulator.nativeSetAmbient(it)
         }
         if (system.colorOptions(true).isNotEmpty()) {
-            addOption(R.drawable.ic_palette, "Original colors", settings.getRealColors(system)) {
+            colorsTile = addOption(R.drawable.ic_palette, "Original colors", settings.getRealColors(system)) {
                 settings.setRealColors(system, it)
                 applyColors(live = true)
             }
         }
+    }
+
+    private var motionTile: MaterialButton? = null
+    private var abTile: MaterialButton? = null
+    private var colorsTile: MaterialButton? = null
+
+    /** The switch that keeps changes to this game. */
+    private fun setupOwnSettings() {
+        val menu = binding.pauseMenu
+        if (romId.isEmpty()) {
+            menu.switchOwn.visibility = View.GONE
+            menu.tvOwnHint.visibility = View.GONE
+            return
+        }
+        val which = listOfNotNull(
+            "Screen filter",
+            "screen layout".takeIf { system.fold != null },
+            "3D detail".takeIf { system.detailOption != null },
+            "Motion".takeIf { motion.available && (system == ConsoleSystem.N3DS || system == ConsoleSystem.WII && wiiController != WiiController.GAMECUBE) },
+            "AB button".takeIf { system.hasAb },
+            "Original colors".takeIf { system.colorOptions(true).isNotEmpty() }
+        )
+        val names = if (which.size == 1) which[0] else which.dropLast(1).joinToString(", ") + " and " + which.last()
+        fun hint() {
+            menu.tvOwnHint.text = if (settings.onlyThisGame) "$names: what you change here is only for this game."
+            else "$names: what you change here is for all ${system.shortName} games."
+        }
+        menu.switchOwn.isChecked = settings.onlyThisGame
+        hint()
+        menu.switchOwn.setOnCheckedChangeListener { _, on ->
+            settings.onlyThisGame = on
+            hint()
+            if (!on) showUsualSettings()
+        }
+    }
+
+    /** This game follows the others again. */
+    private fun showUsualSettings() {
+        applyFilter(settings.getShader(system))
+        markFilter()
+        if (system.fold != null) applyScreenLayout()
+        for (chip in binding.pauseMenu.chipDetail.children) (chip as Chip).isChecked = chip.tag == settings.getDetail(system)
+        motionTile?.isChecked = settings.getMotion(system)
+        abTile?.isChecked = settings.getAb(system)
+        colorsTile?.isChecked = settings.getRealColors(system)
     }
 
     private fun addOption(icon: Int, label: String, checked: Boolean, onChange: (Boolean) -> Unit): MaterialButton {
