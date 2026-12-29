@@ -37,6 +37,15 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <!-- For DSi games that take pictures. Asked for when one does. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+
     <!-- Haptic feedback -->
     <uses-permission android:name="android.permission.VIBRATE" />
 

@@ -26,6 +26,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Box art for your games if you want it, or a picture of your own
 - Optional [RetroAchievements](https://retroachievements.org)
 - Talk or blow into your phone's microphone in DS and 3DS games. Emberdeck only asks for it when you press MIC
+- Take pictures with your phone's cameras in DSi games. Emberdeck only asks for them when a game turns one on
 - Tilt and swing your phone in Wii and 3DS games
 - Starts the home screen of the DS and DSi with the files of your own console, with PictoChat between linked phones
 - Online play in DS games through servers run by fans, with a choice of server. Tells you when a game goes online

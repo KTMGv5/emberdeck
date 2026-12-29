@@ -350,6 +350,7 @@ class EmulatorActivity : AppCompatActivity() {
                 delay(250L)
                 followPicture()
                 followMotion()
+                if (system == ConsoleSystem.NDS) camera.follow()
                 showPace()
             }
         }
@@ -400,6 +401,7 @@ class EmulatorActivity : AppCompatActivity() {
         onlineJob?.cancel()
         motion.stop()
         stopMic()
+        camera.stop()
         autoSaveJob?.cancel()
         autoSaveJob = null
         // Before anything waits for the game, which may be waiting for the other phone
@@ -433,6 +435,7 @@ class EmulatorActivity : AppCompatActivity() {
     override fun onDestroy() {
         autoSaveJob?.cancel()
         miiPicker?.dismiss()
+        camera.release()
         if (::linkManager.isInitialized) linkManager.stop()
         NativeEmulator.rumbleListener = null
         NativeEmulator.achievementRequestListener = null
@@ -1436,6 +1439,20 @@ class EmulatorActivity : AppCompatActivity() {
         micOn = on
         binding.virtualController.micOn = on
         if (system == ConsoleSystem.NDS) NativeEmulator.nativeSetButtonState(0, NativeEmulator.BTN_L3, on)
+    }
+
+    /* ---- Cameras of the DSi ---- */
+
+    private val askForCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { yes ->
+        if (!yes) Toast.makeText(this, "The picture stays black. To use the camera, allow it in Android's settings for Emberdeck.", Toast.LENGTH_LONG).show()
+    }
+    private val camera by lazy {
+        CameraInput(
+            this,
+            allowed = { checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED },
+            ask = { askForCamera.launch(Manifest.permission.CAMERA) },
+            failed = { Toast.makeText(this, "The camera is busy. Another app may be using it.", Toast.LENGTH_LONG).show() }
+        )
     }
 
     /* ---- Motion ---- */

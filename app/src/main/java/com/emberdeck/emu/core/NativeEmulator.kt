@@ -1,5 +1,7 @@
 package com.emberdeck.emu.core
 
+import java.nio.ByteBuffer
+
 object NativeEmulator {
     // Libretro joypad IDs
     const val BTN_B = 0
@@ -117,6 +119,13 @@ object NativeEmulator {
     external fun nativeSetMotion(sensor: Int, x: Float, y: Float, z: Float)
     /** Nothing is recorded while it's off. False if it can't be turned on. Not on the main thread. */
     external fun nativeSetMicrophone(on: Boolean): Boolean
+    /** Which of the DSi's cameras a game takes pictures with right now: 0 is the outer one, 1 the inner one, -1 none. */
+    external fun nativeWantsCamera(): Int
+    /** A picture for that camera, to be turned clockwise by [turn] degrees. Always from the same thread. */
+    external fun nativeShowCamera(
+        camera: Int, y: ByteBuffer, u: ByteBuffer, v: ByteBuffer, width: Int, height: Int,
+        yRow: Int, colorRow: Int, colorStep: Int, turn: Int
+    )
     external fun nativeSetButtonState(port: Int, id: Int, pressed: Boolean)
     /** GL thread only, with another surface current: draws the frame on it, with nothing else around. */
     external fun nativeRenderAlone(width: Int, height: Int)

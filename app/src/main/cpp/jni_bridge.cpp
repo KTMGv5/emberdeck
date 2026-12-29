@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include "libretro_host.h"
 #include "microphone.h"
+#include "camera.h"
 #include "netpacket_bridge.h"
 #include "achievements.h"
 
@@ -323,6 +324,23 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetMicrophone(JNIEnv *, jobject
     if (on) return gMicrophone.open();
     gMicrophone.close();
     return true;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeWantsCamera(JNIEnv *, jobject) {
+    return gCamera.wanted();
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeShowCamera(
+    JNIEnv *env, jobject, jint camera, jobject y, jobject u, jobject v, jint width, jint height,
+    jint yRow, jint colorRow, jint colorStep, jint turn) {
+    const CameraPicture picture{
+        static_cast<const uint8_t *>(env->GetDirectBufferAddress(y)),
+        static_cast<const uint8_t *>(env->GetDirectBufferAddress(u)),
+        static_cast<const uint8_t *>(env->GetDirectBufferAddress(v)),
+        width, height, yRow, colorRow, colorStep};
+    if (picture.y && picture.u && picture.v) gCamera.show(camera, picture, turn);
 }
 
 JNIEXPORT void JNICALL

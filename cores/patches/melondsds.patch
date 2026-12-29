@@ -1365,6 +1365,37 @@ index 30ee4c2..09ef94c 100644
  bool MelonDsDs::CoreState::MpActive() const noexcept {
      return _mpState.IsReady();
  }
+diff --git a/src/libretro/platform/platform.cpp b/src/libretro/platform/platform.cpp
+index 383ee69..36f223b 100644
+--- a/src/libretro/platform/platform.cpp
++++ b/src/libretro/platform/platform.cpp
+@@ -14,6 +14,7 @@
+     with melonDS DS. If not, see http://www.gnu.org/licenses/.
+ */
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstdarg>
+ #include <cstdio>
+@@ -105,7 +106,18 @@ void Platform::Camera_Start(int num, void* userdata) {
+ void Platform::Camera_Stop(int num, void* userdata) {
+ }
+ 
++// Emberdeck's own: libretro's camera interface can't tell the DSi's two cameras apart.
++// Fills a frame with two pixels per number, YUYV from the lowest byte up. 0 is the outer camera, 1 the inner one.
++constexpr unsigned ENVIRONMENT_GET_DSI_CAMERA = 0x20000 /* RETRO_ENVIRONMENT_PRIVATE */ | 0x4443;
++using dsi_camera_t = void (*)(int num, uint32_t* frame, int width, int height);
++
+ void Platform::Camera_CaptureFrame(int num, u32 *frame, int width, int height, bool yuv, void* userdata) {
++    dsi_camera_t capture = nullptr;
++    if (yuv && retro::environment(ENVIRONMENT_GET_DSI_CAMERA, &capture) && capture) {
++        capture(num, frame, width, height);
++    } else if (yuv) {
++        std::fill_n(frame, width * height / 2, 0x80008000); // black. All zeros would be green
++    }
+ }
+ 
+ /// TODO: Support the Guitar Grip (\c melonDS::GBAAddon_GuitarGrip).
 diff --git a/src/libretro/render/opengl.cpp b/src/libretro/render/opengl.cpp
 index d2aec34..d380578 100644
 --- a/src/libretro/render/opengl.cpp

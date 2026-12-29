@@ -1,5 +1,6 @@
 #include "libretro_host.h"
 #include "microphone.h"
+#include "camera.h"
 #include "achievements.h"
 #include "gl_renderer.h"
 #include "netpacket_bridge.h"
@@ -1026,6 +1027,10 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_GET_MICROPHONE_INTERFACE: {
             auto *cb = static_cast<retro_microphone_interface *>(data);
             if (cb) Microphone::fill(*cb);
+            return true;
+        }
+        case kGetDsiCamera: {
+            if (data) *static_cast<decltype(&Camera::capture) *>(data) = &Camera::capture;
             return true;
         }
         case RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION: {

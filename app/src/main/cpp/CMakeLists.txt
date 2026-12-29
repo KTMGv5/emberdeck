@@ -22,6 +22,7 @@ add_library(
     vulkan_renderer.cpp
     audio_engine.cpp
     microphone.cpp
+    camera.cpp
     netpacket_bridge.cpp
     achievements.cpp
 )
