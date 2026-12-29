@@ -35,7 +35,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - The lights in the hinge of the DS and 3DS do what the game makes them do, like blink while it uses wireless, and are dark when nothing happens
 - Changes discs in GameCube games that have more than one
 - The GitHub version can tell you when a new one is out, if you want
-- Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS and 3DS games over Wi-Fi
+- Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games with up to eight phones and for 3DS games over Wi-Fi
 - 3DS games can also join the rooms of the desktop version of Azahar, to play with more people or over the internet
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 

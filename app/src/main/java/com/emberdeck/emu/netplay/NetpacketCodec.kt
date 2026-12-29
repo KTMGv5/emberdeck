@@ -8,8 +8,17 @@ import java.util.zip.Inflater
 
 /** One message between two linked phones. */
 class NetpacketFrame(val kind: Int, val payload: ByteArray) {
+    /** The core's own data, without the number in front. */
+    fun coreData() = payload.copyOfRange(1, payload.size)
+
     companion object {
-        /** From the emulator core on one phone to the one on the other. */
+        /** [phone] is who it's for on the way to the waiting phone, and who it's from on the way back. */
+        fun core(phone: Int, data: ByteArray) = NetpacketFrame(CORE, ByteArray(data.size + 1).also {
+            it[0] = phone.toByte()
+            data.copyInto(it, 1)
+        })
+
+        /** From the emulator core on one phone to the one on another, after the number of a phone. */
         const val CORE = 0
         /** Between the two apps, as text. */
         const val APP = 1

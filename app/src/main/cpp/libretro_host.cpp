@@ -300,6 +300,7 @@ void LibretroHost::unload() {
 
     discs_ = {};
     for (auto &light : lights_) light.store(0);
+    following_.store(false);
     fn_set_environment_ = nullptr;
     fn_set_video_refresh_ = nullptr;
     fn_set_audio_sample_ = nullptr;
@@ -486,7 +487,9 @@ void LibretroHost::runFrame() {
     dt = std::clamp(dt, 0.0, 0.1);
     frameAccumulatorSec_ += dt;
 
-    const double step = 1.0 / (getFps() * speed);
+    // A console that follows another one's clock can't get past it. The nearer it stays, the sooner its answers are there.
+    const double lead = following_.load() && isLinked() ? 1.05 : 1.0;
+    const double step = 1.0 / (getFps() * speed * lead);
     int framesToRun = 0;
     const int most = speed > 1.0 ? static_cast<int>(std::ceil(speed)) + 1 : 2;
     while (frameAccumulatorSec_ >= step && framesToRun < most) {
@@ -1116,6 +1119,7 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
         case RETRO_ENVIRONMENT_GET_LED_INTERFACE:
             if (data) static_cast<retro_led_interface *>(data)->set_led_state = [](int led, int state) {
                 if (led >= 0 && led < 3) gHost.lights_[led].store(state);
+                else if (led == 3) gHost.following_.store(state != 0);
             };
             return true;
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:

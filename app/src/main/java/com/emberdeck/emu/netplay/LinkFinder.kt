@@ -68,13 +68,15 @@ class LinkFinder(private val context: Context) {
      * Waits for the other phone, over Wi-Fi and Bluetooth at once. The first to arrive gets the line.
      * Close the result to stop waiting; [onFailed] only comes if no way of waiting works.
      * [onBluetoothStuck] comes if Bluetooth is on but refuses to listen.
+     * With [many], the Wi-Fi stays open for more phones until the result is closed.
      */
     @SuppressLint("MissingPermission")
-    fun wait(game: String, onConnected: (LinkConnection) -> Unit, onBluetoothStuck: () -> Unit, onFailed: () -> Unit): Closeable {
+    fun wait(game: String, many: Boolean, onConnected: (LinkConnection) -> Unit, onBluetoothStuck: () -> Unit, onFailed: () -> Unit): Closeable {
         val doors = java.util.concurrent.CopyOnWriteArrayList<Closeable>()
         val done = AtomicBoolean(false)
         val open = java.util.concurrent.atomic.AtomicInteger(2)
         fun closeDoors() = doors.forEach { runCatching { it.close() } }
+        val linked = AtomicBoolean(false)
         fun arrived(make: () -> LinkConnection, socket: Closeable) {
             if (done.getAndSet(true)) socket.close() else {
                 closeDoors()
@@ -95,9 +97,17 @@ class LinkFinder(private val context: Context) {
             doors += server
             server.reuseAddress = true
             server.bind(InetSocketAddress(WIFI_PORT))
-            beacon(game, done)
+            beacon(game, done, linked)
+            while (many) {
+                val socket = server.accept()
+                linked.set(true)
+                // Listening over Bluetooth takes air time from the Wi-Fi
+                doors.filter { it !== server }.forEach { runCatching { it.close() } }
+                hurry(socket)
+                onConnected(LinkConnection(socket.inetAddress.hostAddress ?: "phone", true, socket, socket.getInputStream(), socket.getOutputStream()))
+            }
             val socket = server.accept()
-            socket.tcpNoDelay = true
+            hurry(socket)
             val name = socket.inetAddress.hostAddress ?: "phone"
             arrived({ LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream()) }, socket)
         }
@@ -108,12 +118,12 @@ class LinkFinder(private val context: Context) {
             while (socket == null) {
                 val server = bluetooth!!.listenUsingRfcommWithServiceRecord("Emberdeck link", BLUETOOTH_ID)
                 doors += server
-                if (done.get()) server.close()
+                if (done.get() || linked.get()) server.close()
                 val since = System.nanoTime()
                 try {
                     socket = server.accept()
                 } catch (e: IOException) {
-                    if (done.get()) throw e
+                    if (done.get() || linked.get()) throw e
                     // Android 14 hands out a channel that doesn't exist about every 30th time. The next one is fine.
                     Log.i(TAG, "listening over Bluetooth failed: ${e.message}")
                     runCatching { server.close() }
@@ -134,14 +144,14 @@ class LinkFinder(private val context: Context) {
     }
 
     /** Says "here I am" to the local network until the other phone has come. */
-    private fun beacon(game: String, done: AtomicBoolean) = background("beacon") {
+    private fun beacon(game: String, done: AtomicBoolean, linked: AtomicBoolean) = background("beacon") {
         DatagramSocket().use { socket ->
             socket.broadcast = true
             val text = listOf(BEACON, WIFI_PORT, clean(Build.MODEL), clean(game)).joinToString("|").toByteArray()
             while (!done.get()) {
                 val targets = networks().mapNotNull { it.broadcast } + InetAddress.getByName("255.255.255.255")
                 for (to in targets.distinct()) runCatching { socket.send(DatagramPacket(text, text.size, to, BEACON_PORT)) }
-                Thread.sleep(500)
+                Thread.sleep(if (linked.get()) 1500 else 500)
             }
         }
     }
@@ -184,7 +194,7 @@ class LinkFinder(private val context: Context) {
     fun callWifi(address: String, port: Int, name: String, onConnected: (LinkConnection) -> Unit, onFailed: (String) -> Unit): Closeable {
         val socket = Socket()
         return call(socket, onFailed, "Couldn't reach $name. Both phones must be on the same Wi-Fi, and the other one must be waiting.") {
-            socket.tcpNoDelay = true
+            hurry(socket)
             socket.connect(InetSocketAddress(address, port), 6000)
             onConnected(LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream()))
         }
@@ -213,6 +223,19 @@ class LinkFinder(private val context: Context) {
                 }
             }
         }
+    }
+
+    /** Sends at once, and asks the Wi-Fi to put these packets first, as it does for video calls. */
+    private fun hurry(socket: Socket) {
+        socket.tcpNoDelay = true
+        runCatching { socket.trafficClass = 0xA0 }
+    }
+
+    /** How crowded this phone's Wi-Fi band is likely to be: true for 2.4 GHz. */
+    @Suppress("DEPRECATION")
+    fun onSlowBand(): Boolean {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        return runCatching { wifi?.connectionInfo?.frequency }.getOrNull() in 2400..2500
     }
 
     private fun call(cancel: Closeable, onFailed: (String) -> Unit, sentence: String, work: () -> Unit): Closeable {

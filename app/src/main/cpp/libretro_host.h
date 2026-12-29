@@ -244,6 +244,8 @@ private:
     std::unordered_map<std::string, std::string> chosenOptions_;
     std::vector<CoreOption> declaredOptions_;
     std::atomic<int> lights_[3]{};
+    // Another console sets the pace in local wireless
+    std::atomic<bool> following_{false};
     retro_disk_control_callback discs_{};
     std::atomic<double> gameSpeed_{1.0};
     std::atomic<double> fastSpeed_{2.0};

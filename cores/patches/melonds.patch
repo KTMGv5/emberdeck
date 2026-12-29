@@ -623,6 +623,19 @@ index 230a917f..bc35a786 100644
 -    fTexcoord = (vPosition.xyy + 1) * vec3(0.5, 0.5, 0.375);
 +    fTexcoord = (vPosition.xyy + 1.0) * vec3(0.5, 0.5, 0.375);
  }
+diff --git a/src/Platform.h b/src/Platform.h
+index 4341f6d6..36f80aa9 100644
+--- a/src/Platform.h
++++ b/src/Platform.h
+@@ -302,6 +302,8 @@ int MP_SendPacket(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_RecvPacket(u8* data, u64* timestamp, void* userdata);
+ int MP_SendCmd(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_SendReply(u8* data, int len, u64 timestamp, u16 aid, void* userdata);
++// Sends a reply before the CMD it is for: the next one after the CMD of [lastcmd]. Returns 0 if it can't.
++int MP_PreloadReply(u8* data, int len, u64 lastcmd, u16 aid, void* userdata);
+ int MP_SendAck(u8* data, int len, u64 timestamp, void* userdata);
+ int MP_RecvHostPacket(u8* data, u64* timestamp, void* userdata);
+ u16 MP_RecvReplies(u8* data, u64 timestamp, u16 aidmask, void* userdata);
 diff --git a/src/SPI.h b/src/SPI.h
 index 8a7e57e4..6dfbdb8e 100644
 --- a/src/SPI.h
@@ -637,10 +650,183 @@ index 8a7e57e4..6dfbdb8e 100644
      void Write(u8 val) override;
  
 diff --git a/src/Wifi.cpp b/src/Wifi.cpp
-index 89bdb028..5e7d1ccd 100644
+index 89bdb028..6c1c7196 100644
 --- a/src/Wifi.cpp
 +++ b/src/Wifi.cpp
-@@ -2470,6 +2470,11 @@ void Wifi::Write(u32 addr, u16 val)
+@@ -227,6 +227,12 @@ void Wifi::Reset()
+     memset(MPClientReplies, 0, sizeof(MPClientReplies));
+ 
+     MPLastSeqno = 0xFFFF;
++    MPLastCmd = MPNextCmd = 0;
++    MPLastClientTime = 0;
++    MPPreloadedSlot = 0;
++    MPCmdDone = false;
++    MPLastAID = 0;
++    MPReplyPreloaded = false;
+ 
+     CmdCounter = 0;
+ 
+@@ -311,6 +317,7 @@ void Wifi::DoSavestate(Savestate* file)
+ 
+     file->Bool32(&IsMP);
+     file->Bool32(&IsMPClient);
++    if (!file->Saving) { MPLastCmd = MPNextCmd = 0; MPReplyPreloaded = false; }
+     file->Var64(&NextSync);
+     file->Var64(&RXTimestamp);
+ }
+@@ -670,6 +677,10 @@ void Wifi::TXSendFrame(const TXSlot* slot, int num)
+         Platform::MP_SendReply(TXBuffer, 12+len, USTimestamp, IOPORT(W_AIDLow), NDS.UserData);
+         break;
+ 
++    case 6: // MP reply that is sent ahead
++        MPReplyPreloaded = Platform::MP_PreloadReply(TXBuffer, 12+len, MPLastCmd, IOPORT(W_AIDLow), NDS.UserData) > 0;
++        break;
++
+     case 4:
+         *(u64*)&TXBuffer[0xC + 24] = USCounter;
+         Platform::MP_SendPacket(TXBuffer, 12+len, USTimestamp, NDS.UserData);
+@@ -832,8 +843,36 @@ void Wifi::SendMPDefaultReply()
+     WIFI_LOG("wifi: sent %d/40 bytes of MP default reply\n", txlen);
+ }
+ 
++// The hardware replies to a CMD with what the game has put in the reply slot by then. Once this console has run as far
++// ahead as the host allows, that can go to the host before the CMD comes, and the host doesn't have to stand still
++// while both travel.
++void Wifi::PreloadMPReply()
++{
++    if (!IsMPClient || !MPLastCmd || !IOPORT(W_AIDLow) || CurChannel == 0) return;
++    if (!(IOPORT(W_TXSlotReply1) & 0x8000)) return;
++
++    TXSlot slot {};
++    slot.Addr = (IOPORT(W_TXSlotReply1) & 0x0FFF) << 1;
++    slot.Length = *(u16*)&RAM[slot.Addr + 0xA] & 0x3FFF;
++    slot.Rate = 2;
++    if (PreambleLen(slot.Rate) + (slot.Length * 4) > MPLastClientTime) return;
++
++    u16 seqno = IOPORT(W_TXSeqNo);
++    TXSendFrame(&slot, 6);
++    if (!MPReplyPreloaded) IOPORT(W_TXSeqNo) = seqno;
++    MPLastAID = IOPORT(W_AIDLow);
++    MPPreloadedSlot = IOPORT(W_TXSlotReply1);
++    memcpy(MPPreloadedFrame, &RAM[slot.Addr], 12 + slot.Length);
++}
++
+ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
+ {
++    bool preloaded = MPReplyPreloaded;
++    MPReplyPreloaded = false;
++    MPLastCmd = MPNextCmd;
++    MPLastClientTime = clienttime;
++    if (!preloaded) MPLastAID = IOPORT(W_AIDLow);
++
+     TXSlot* slot = &TXSlots[5];
+ 
+     // mark the last packet as success. dunno what the MSB is, it changes.
+@@ -846,8 +885,13 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
+     // how does it work for default empty replies?
+     slot->Rate = 2;
+ 
+-    IOPORT(W_TXSlotReply2) = IOPORT(W_TXSlotReply1);
+-    IOPORT(W_TXSlotReply1) = 0;
++    // If the game has put something else there in the last moment, the host has the old reply. The new one hasn't gone out
++    // then, and must not look like it to the game. It goes with the next CMD, as if it had come right after this one.
++    u16 slotaddr = (MPPreloadedSlot & 0x0FFF) << 1;
++    bool newer = preloaded && (IOPORT(W_TXSlotReply1) != MPPreloadedSlot ||
++        memcmp(MPPreloadedFrame, &RAM[slotaddr], 12 + (*(u16*)&MPPreloadedFrame[0xA] & 0x3FFF)) != 0);
++    IOPORT(W_TXSlotReply2) = newer ? 0 : IOPORT(W_TXSlotReply1);
++    if (!newer) IOPORT(W_TXSlotReply1) = 0;
+ 
+     if (!(IOPORT(W_TXSlotReply2) & 0x8000))
+     {
+@@ -872,17 +916,19 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
+     {
+         slot->CurPhase = 0;
+ 
+-        TXSendFrame(slot, 5);
++        // The game looks at the count to see whether its reply has gone out
++        if (preloaded) IncrementTXCount(slot);
++        else TXSendFrame(slot, 5);
+     }
+     else
+     {
+         slot->CurPhase = 10;
+ 
+-        SendMPDefaultReply();
++        if (!preloaded) SendMPDefaultReply();
+     }
+ 
+     u16 clientnum = 0;
+-    for (int i = 1; i < IOPORT(W_AIDLow); i++)
++    for (int i = 1; i < MPLastAID; i++)
+     {
+         if (clientmask & (1<<i))
+             clientnum++;
+@@ -1489,7 +1535,9 @@ void Wifi::FinishRX()
+         // reply to CMD frames
+ 
+         u16 clientmask = *(u16*)&RXBuffer[0xC + 26];
+-        if (IOPORT(W_AIDLow) && (clientmask & (1 << IOPORT(W_AIDLow))))
++        // If a reply has gone ahead, the host has it, even if the game has switched its number off in the meantime
++        u16 aid = MPReplyPreloaded ? MPLastAID : IOPORT(W_AIDLow);
++        if (aid && (clientmask & (1 << aid)))
+         {
+             SendMPReply(*(u16*)&RXBuffer[0xC + 24], clientmask);
+         }
+@@ -1501,6 +1549,14 @@ void Wifi::FinishRX()
+             // TODO: also send this if we have RX disabled
+ 
+             Platform::MP_SendReply(nullptr, 0, USTimestamp, 0, NDS.UserData);
++
++            // The host counts this as a CMD to this client all the same, so a reply sent ahead was for this one.
++            // What is in the slot now goes with the next.
++            if (clientmask & (1 << MPLastAID))
++            {
++                MPLastCmd = MPNextCmd;
++                MPReplyPreloaded = false;
++            }
+         }
+     }
+     else if ((rxflags & 0x800F) == 0x8001)
+@@ -1707,6 +1763,8 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+         {
+             u16 clienttime = *(u16*)&RXBuffer[12+24];
+             u16 clientmask = *(u16*)&RXBuffer[12+26];
++            MPNextCmd = timestamp;
++            MPCmdDone = false;
+ 
+             // include the MP reply time window
+             NextSync += 112 + ((clienttime + 10) * NumClients(clientmask));
+@@ -1714,6 +1772,7 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+         else if (MACEqual(&RXBuffer[12 + 4], MPAckMAC))
+         {
+             u32 runahead = *(u32*)&RXBuffer[0];
++            MPCmdDone = true;
+ 
+             NextSync += runahead;
+         }
+@@ -1770,6 +1829,10 @@ void Wifi::USTimer(u32 param)
+ 
+         if (USTimestamp >= NextSync)
+         {
++            // This console can't go on before the host's next frame. So what is in the reply slot now is what
++            // the host would get if that is a CMD.
++            if (!MPReplyPreloaded && MPCmdDone) PreloadMPReply();
++
+             // TODO: not do this every tick if it fails to receive a frame!
+             CheckRX(2);
+         }
+@@ -2326,6 +2389,10 @@ void Wifi::Write(u32 addr, u16 val)
+         break;
+ 
+ 
++    case W_TXSlotReply1:
++        IOPORT(W_TXSlotReply1) = val;
++        return;
++
+     case W_RXCnt:
+         if (val & 0x0001)
+         {
+@@ -2470,6 +2537,11 @@ void Wifi::Write(u32 addr, u16 val)
  }
  
  
@@ -653,18 +839,50 @@ index 89bdb028..5e7d1ccd 100644
  {
      return (u8*)&IOPORT(W_MACAddr0);
 diff --git a/src/Wifi.h b/src/Wifi.h
-index 61d75354..5970512f 100644
+index 61d75354..68838cb8 100644
 --- a/src/Wifi.h
 +++ b/src/Wifi.h
-@@ -170,6 +170,9 @@ public:
+@@ -170,6 +170,12 @@ public:
      u16 Read(u32 addr);
      void Write(u32 addr, u16 val);
  
 +    /// Whether the game is connected to the emulated access point, as WifiAP::GetClientStatus says.
 +    int GetAccessPointStatus() const;
 +
++    /// Whether this console follows another one's clock in local multiplayer.
++    bool IsFollowing() const { return IsMPClient; }
++
      const u8* GetMAC() const;
      const u8* GetBSSID() const;
+ 
+@@ -235,6 +241,20 @@ private:
+     u32 RXCounter;
+ 
+     int MPReplyTimer;
++
++    // As a client: when the host sent the last CMD this console handled (0 = none yet), the one it is about to
++    // handle, how long the host gave each client to reply, and which client this console was
++    u64 MPLastCmd;
++    u64 MPNextCmd;
++    u16 MPLastClientTime;
++    u16 MPLastAID;
++    // The reply in TXSlotReply1 is already on its way
++    bool MPReplyPreloaded;
++    // The slot and the frame that went ahead
++    u16 MPPreloadedSlot;
++    u8 MPPreloadedFrame[2048];
++    // The host has finished the last CMD, so the next thing to come from it is most likely a new one
++    bool MPCmdDone;
+     u16 MPClientMask, MPClientFail;
+ 
+     u8 MPClientReplies[15*1024];
+@@ -276,6 +296,7 @@ private:
+     void FireTX();
+     void SendMPDefaultReply();
+     void SendMPReply(u16 clienttime, u16 clientmask);
++    void PreloadMPReply();
+     void SendMPAck(u16 cmdcount, u16 clientfail);
+     bool ProcessTX(TXSlot* slot, int num);
  
 diff --git a/src/WifiAP.h b/src/WifiAP.h
 index 38c9042f..ca749758 100644

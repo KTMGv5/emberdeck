@@ -1468,7 +1468,7 @@ class EmulatorActivity : AppCompatActivity() {
         if (linkManager.isActive) {
             ActionSheet.show(this, title, listOf(
                 SheetRow(R.drawable.ic_exit, if (linkManager.state == LinkManager.State.LINKED) "End the link" else "Cancel") { linkManager.stop() }
-            ), linkManager.message)
+            ), listOf(linkManager.message, linkManager.quality()).filter { it.isNotEmpty() }.joinToString("\n\n"))
             return
         }
         // The core with the link cable, if this game runs on another one
@@ -1483,22 +1483,24 @@ class EmulatorActivity : AppCompatActivity() {
                     else "The core this game is running on can't link. Both phones need the same core, so change it on both.")
                 return@withGame
             }
+            val many = system == ConsoleSystem.NDS
             val note = when {
-                homeOptions != null -> "Open the home screen on both phones and link them here. Then open PictoChat on both, and enter the same chat room. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow."
-                system == ConsoleSystem.NDS -> "Both phones run the same game and use its local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
+                homeOptions != null -> "Open the home screen on all phones and link them here. One waits, the others join. Then open PictoChat on all of them, and enter the same chat room. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow."
+                system == ConsoleSystem.NDS -> "All phones run the same game. One waits, the others join, then use the game's local wireless menu. The phone that waited should start the group. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
                 system == ConsoleSystem.N3DS -> "Start the game on both phones, link them here, then use the game's own local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for most 3DS games."
                 coreId in LinkManager.RUNS_BOTH -> "Start the game on both phones. One waits, the other joins, then use the game's own multiplayer menu. For two different games, like two versions that trade, both phones need both games."
                 else -> "This core only stands in for the wireless adapter, which few games use. For all the others, change the core on both phones."
             }
             ActionSheet.show(this, title, listOfNotNull(
                 change,
-                SheetRow(R.drawable.ic_wifi, "Wait for the other phone", "Over Wi-Fi or Bluetooth, whichever the other one uses") {
+                SheetRow(R.drawable.ic_wifi, if (many) "Wait for other phones" else "Wait for the other phone",
+                    if (many) "Up to 8 phones can play. They can join one after another." else "Over Wi-Fi or Bluetooth, whichever the other one uses") {
                     withBluetooth(ask = linkManager.finder.wifiAddress() == null) {
                         closeMenu()
-                        linkManager.wait(::ownGame, romTitle)
+                        linkManager.wait(::ownGame, romTitle, many)
                     }
                 },
-                SheetRow(R.drawable.ic_link, "Join the other phone", "It has to be waiting already") { withBluetooth(ask = false, ::searchForPhones) }
+                SheetRow(R.drawable.ic_link, if (many) "Join a waiting phone" else "Join the other phone", "It has to be waiting already") { withBluetooth(ask = false, ::searchForPhones) }
             ), note)
         }
     }
@@ -1617,7 +1619,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun searchForPhones() {
-        showBadge("Looking for the other phone…")
+        showBadge("Looking for waiting phones…")
         lifecycleScope.launch {
             val found = withContext(Dispatchers.IO) { linkManager.finder.search(4000) }
             if (!linkManager.isActive) binding.tvLinkBadge.visibility = View.GONE
@@ -1646,8 +1648,8 @@ class EmulatorActivity : AppCompatActivity() {
                     runCatching { startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) }
                 }
             }
-            ActionSheet.show(this@EmulatorActivity, "Join the other phone", rows,
-                if (found.isEmpty()) "No phone is waiting on this Wi-Fi. On the other phone, choose \"Wait for the other phone\" first." else "")
+            ActionSheet.show(this@EmulatorActivity, "Join a waiting phone", rows,
+                if (found.isEmpty()) "No phone is waiting on this Wi-Fi. On the phone to join, choose \"Link phones\" and let it wait first." else "")
         }
     }
 
