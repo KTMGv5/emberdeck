@@ -1,5 +1,46 @@
+diff --git a/src/ARMJIT_Memory.cpp b/src/ARMJIT_Memory.cpp
+index c64bad1f..34c7d3f8 100644
+--- a/src/ARMJIT_Memory.cpp
++++ b/src/ARMJIT_Memory.cpp
+@@ -608,6 +608,16 @@ void ARMJIT_Memory::RemapNWRAM(int num) noexcept
+     Mappings[memregion_NewSharedWRAM_A + num].Clear();
+ }
+ 
++void ARMJIT_Memory::RemapMainRAM() noexcept
++{
++    // Its mirrors depend on its size, which both CPUs have to agree on
++    for (int i = 0; i < Mappings[memregion_MainRAM].Length; i++)
++    {
++        Mappings[memregion_MainRAM][i].Unmap(memregion_MainRAM, NDS);
++    }
++    Mappings[memregion_MainRAM].Clear();
++}
++
+ void ARMJIT_Memory::RemapSWRAM() noexcept
+ {
+     Log(LogLevel::Debug, "remapping SWRAM\n");
+diff --git a/src/ARMJIT_Memory.h b/src/ARMJIT_Memory.h
+index 4bf660e1..cc3f2832 100644
+--- a/src/ARMJIT_Memory.h
++++ b/src/ARMJIT_Memory.h
+@@ -107,6 +107,7 @@ public:
+     void Reset() noexcept;
+     void RemapDTCM(u32 newBase, u32 newSize) noexcept;
+     void RemapSWRAM() noexcept;
++    void RemapMainRAM() noexcept;
+     void RemapNWRAM(int num) noexcept;
+     void SetCodeProtection(int region, u32 offset, bool protect) noexcept;
+ 
+@@ -208,6 +209,7 @@ public:
+     void Reset() noexcept {}
+     void RemapDTCM(u32 newBase, u32 newSize) noexcept {}
+     void RemapSWRAM() noexcept {}
++    void RemapMainRAM() noexcept {}
+     void RemapNWRAM(int num) noexcept {}
+     void SetCodeProtection(int region, u32 offset, bool protect) noexcept {}
+ 
 diff --git a/src/DSi.cpp b/src/DSi.cpp
-index 4a3f15a3..6c6e9036 100644
+index 4a3f15a3..98ed436a 100644
 --- a/src/DSi.cpp
 +++ b/src/DSi.cpp
 @@ -951,7 +951,7 @@ bool DSi::LoadNAND()
@@ -20,16 +61,40 @@ index 4a3f15a3..6c6e9036 100644
  
          FileSeek(nand, bootparams[4], FileSeekOrigin::Start);
          dstaddr = bootparams[6];
+@@ -1382,6 +1382,13 @@ void DSi::ApplyNewRAMSize(u32 size)
+         break;
+     }
+ 
++    JIT.Memory.RemapMainRAM();
++#ifdef JIT_ENABLED
++    // These cover a mirror of the old size
++    ARM9.FastBlockLookupSize = 0;
++    ARM7.FastBlockLookupSize = 0;
++#endif
++
+     // mirror the RAM size setting to the ARM7 register
+     SCFG_EXT[1] &= ~0xC000;
+     SCFG_EXT[1] |= (size << 14);
 diff --git a/src/DSi.h b/src/DSi.h
-index 58ff85c5..43405b90 100644
+index 58ff85c5..a7206567 100644
 --- a/src/DSi.h
 +++ b/src/DSi.h
-@@ -99,6 +99,9 @@ public:
+@@ -99,6 +99,19 @@ public:
  
      bool LoadNAND();
  
 +    /// From the player's own files, see boot2.hpp. Only needed if the boot ROMs are incomplete.
 +    static inline std::array<u8, 16> Boot2Key {};
++
++    /// The DSi's own PictoChat clears most of the main RAM on the ARM7 while it starts, 192 KB per frame.
++    /// Its ARM9 side doesn't wait for that, and only a real console's is slow enough to not have put
++    /// anything there yet. The ARM7 tells when it is done, so the ARM9 is held until then.
++    bool ARM7ErasesRAM() const
++    {
++        return MainRAMMask == 0x3FFFFF
++            && (*(const u32*)&MainRAM[0x3FFE0C] & 0xFFFFFF) == 0x454E48 // HNE, for all regions
++            && *(const u32*)&MainRAM[0x3FF884] == 3;
++    }
 +
      void RunNDMAs(u32 cpu);
      void StallNDMAs();
@@ -70,6 +135,21 @@ index 48533694..8412b5b7 100644
      glUseProgram(CapDownShader);
  
      glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+diff --git a/src/NDS.cpp b/src/NDS.cpp
+index c6dc85fa..a6582022 100644
+--- a/src/NDS.cpp
++++ b/src/NDS.cpp
+@@ -1002,6 +1002,10 @@ u32 NDS::RunFrame()
+                         dsi.RunNDMAs(0);
+                     }
+                 }
++                else if (ConsoleType == 1 && static_cast<melonDS::DSi&>(*this).ARM7ErasesRAM())
++                {
++                    ARM9Timestamp = std::max(ARM9Timestamp, ARM9Target);
++                }
+                 else
+                 {
+                     ARM9.Execute<cpuMode>();
 diff --git a/src/OpenGL_shaders/2DCompositorFS.glsl b/src/OpenGL_shaders/2DCompositorFS.glsl
 index 1de6ef04..9424f88f 100644
 --- a/src/OpenGL_shaders/2DCompositorFS.glsl
@@ -650,7 +730,7 @@ index 8a7e57e4..6dfbdb8e 100644
      void Write(u8 val) override;
  
 diff --git a/src/Wifi.cpp b/src/Wifi.cpp
-index 89bdb028..6c1c7196 100644
+index 89bdb028..d8221089 100644
 --- a/src/Wifi.cpp
 +++ b/src/Wifi.cpp
 @@ -227,6 +227,12 @@ void Wifi::Reset()
@@ -685,7 +765,7 @@ index 89bdb028..6c1c7196 100644
      case 4:
          *(u64*)&TXBuffer[0xC + 24] = USCounter;
          Platform::MP_SendPacket(TXBuffer, 12+len, USTimestamp, NDS.UserData);
-@@ -832,8 +843,36 @@ void Wifi::SendMPDefaultReply()
+@@ -832,8 +843,56 @@ void Wifi::SendMPDefaultReply()
      WIFI_LOG("wifi: sent %d/40 bytes of MP default reply\n", txlen);
  }
  
@@ -711,6 +791,26 @@ index 89bdb028..6c1c7196 100644
 +    memcpy(MPPreloadedFrame, &RAM[slot.Addr], 12 + slot.Length);
 +}
 +
++// A client only sends a reply that fits into the time it is given, and an empty one otherwise. When it sends one ahead,
++// it can't know that time yet. It finds out with the CMD and then takes its reply for unsent, so this side has to as well.
++void Wifi::BlankLongReplies(u16 replies)
++{
++    for (int i = 1; i < 16; i++)
++    {
++        if (!(replies & (1 << i))) continue;
++
++        u8* reply = &MPClientReplies[(i - 1) * 1024];
++        u16 len = *(u16*)&reply[0xA];
++        if (PreambleLen(2) + (len * 4) <= IOPORT(W_CmdReplyTime)) continue;
++
++        // The addresses and the number stay
++        *(u16*)&reply[0xA] = 28;
++        *(u16*)&reply[0xC + 0x00] = 0x0158;
++        *(u16*)&reply[0xC + 0x02] = 0x00F0;
++        *(u32*)&reply[0xC + 0x18] = 0;
++    }
++}
++
  void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
  {
 +    bool preloaded = MPReplyPreloaded;
@@ -722,7 +822,7 @@ index 89bdb028..6c1c7196 100644
      TXSlot* slot = &TXSlots[5];
  
      // mark the last packet as success. dunno what the MSB is, it changes.
-@@ -846,8 +885,13 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
+@@ -846,8 +905,13 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
      // how does it work for default empty replies?
      slot->Rate = 2;
  
@@ -738,7 +838,7 @@ index 89bdb028..6c1c7196 100644
  
      if (!(IOPORT(W_TXSlotReply2) & 0x8000))
      {
-@@ -872,17 +916,19 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
+@@ -872,17 +936,19 @@ void Wifi::SendMPReply(u16 clienttime, u16 clientmask)
      {
          slot->CurPhase = 0;
  
@@ -761,7 +861,15 @@ index 89bdb028..6c1c7196 100644
      {
          if (clientmask & (1<<i))
              clientnum++;
-@@ -1489,7 +1535,9 @@ void Wifi::FinishRX()
+@@ -1062,6 +1128,7 @@ bool Wifi::ProcessTX(TXSlot* slot, int num)
+                 u16 res = 0;
+                 if (MPClientMask)
+                     res = Platform::MP_RecvReplies(MPClientReplies, USTimestamp, MPClientMask, NDS.UserData);
++                BlankLongReplies(res);
+                 MPClientFail &= ~res;
+ 
+                 // TODO: 112 likely includes the ack preamble, which needs adjusted
+@@ -1489,7 +1556,9 @@ void Wifi::FinishRX()
          // reply to CMD frames
  
          u16 clientmask = *(u16*)&RXBuffer[0xC + 26];
@@ -772,7 +880,7 @@ index 89bdb028..6c1c7196 100644
          {
              SendMPReply(*(u16*)&RXBuffer[0xC + 24], clientmask);
          }
-@@ -1501,6 +1549,14 @@ void Wifi::FinishRX()
+@@ -1501,6 +1570,14 @@ void Wifi::FinishRX()
              // TODO: also send this if we have RX disabled
  
              Platform::MP_SendReply(nullptr, 0, USTimestamp, 0, NDS.UserData);
@@ -787,7 +895,7 @@ index 89bdb028..6c1c7196 100644
          }
      }
      else if ((rxflags & 0x800F) == 0x8001)
-@@ -1707,6 +1763,8 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+@@ -1707,6 +1784,8 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
          {
              u16 clienttime = *(u16*)&RXBuffer[12+24];
              u16 clientmask = *(u16*)&RXBuffer[12+26];
@@ -796,7 +904,7 @@ index 89bdb028..6c1c7196 100644
  
              // include the MP reply time window
              NextSync += 112 + ((clienttime + 10) * NumClients(clientmask));
-@@ -1714,6 +1772,7 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
+@@ -1714,6 +1793,7 @@ bool Wifi::CheckRX(int type) // 0=regular 1=MP replies 2=MP host frames
          else if (MACEqual(&RXBuffer[12 + 4], MPAckMAC))
          {
              u32 runahead = *(u32*)&RXBuffer[0];
@@ -804,7 +912,7 @@ index 89bdb028..6c1c7196 100644
  
              NextSync += runahead;
          }
-@@ -1770,6 +1829,10 @@ void Wifi::USTimer(u32 param)
+@@ -1770,6 +1850,10 @@ void Wifi::USTimer(u32 param)
  
          if (USTimestamp >= NextSync)
          {
@@ -815,7 +923,7 @@ index 89bdb028..6c1c7196 100644
              // TODO: not do this every tick if it fails to receive a frame!
              CheckRX(2);
          }
-@@ -2326,6 +2389,10 @@ void Wifi::Write(u32 addr, u16 val)
+@@ -2326,6 +2410,10 @@ void Wifi::Write(u32 addr, u16 val)
          break;
  
  
@@ -826,7 +934,7 @@ index 89bdb028..6c1c7196 100644
      case W_RXCnt:
          if (val & 0x0001)
          {
-@@ -2470,6 +2537,11 @@ void Wifi::Write(u32 addr, u16 val)
+@@ -2470,6 +2558,11 @@ void Wifi::Write(u32 addr, u16 val)
  }
  
  
@@ -839,7 +947,7 @@ index 89bdb028..6c1c7196 100644
  {
      return (u8*)&IOPORT(W_MACAddr0);
 diff --git a/src/Wifi.h b/src/Wifi.h
-index 61d75354..14bc401d 100644
+index 61d75354..740ed435 100644
 --- a/src/Wifi.h
 +++ b/src/Wifi.h
 @@ -170,6 +170,14 @@ public:
@@ -878,11 +986,12 @@ index 61d75354..14bc401d 100644
      u16 MPClientMask, MPClientFail;
  
      u8 MPClientReplies[15*1024];
-@@ -276,6 +298,7 @@ private:
+@@ -276,6 +298,8 @@ private:
      void FireTX();
      void SendMPDefaultReply();
      void SendMPReply(u16 clienttime, u16 clientmask);
 +    void PreloadMPReply();
++    void BlankLongReplies(u16 replies);
      void SendMPAck(u16 cmdcount, u16 clientfail);
      bool ProcessTX(TXSlot* slot, int num);
  
