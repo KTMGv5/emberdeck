@@ -64,6 +64,7 @@ import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.DsServer
+import com.emberdeck.emu.model.OnlineWatch
 import com.emberdeck.emu.model.WirelessRoom
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
@@ -126,6 +127,8 @@ class EmulatorActivity : AppCompatActivity() {
     private var autoSaveJob: Job? = null
     private var followJob: Job? = null
     private var lightsJob: Job? = null
+    private var onlineJob: Job? = null
+    private val online = OnlineWatch()
     /** Set if this is the DS's or DSi's own menu, and not a game. */
     private val homeOptions by lazy { DsHome.of(romPath)?.options(coreManager.systemDir, DsHome.address(File(noBackupFilesDir, "ds-address"))) }
 
@@ -340,6 +343,18 @@ class EmulatorActivity : AppCompatActivity() {
                 showPace()
             }
         }
+        onlineJob?.cancel()
+        if (system == ConsoleSystem.NDS) onlineJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(300L)
+                if (!gameStarted) continue
+                val server = DsServer.of(settings.dsServer)?.label ?: "your server"
+                online.update(NativeEmulator.nativeLights()[1], SystemClock.elapsedRealtime(), server)?.let { text ->
+                    if (online.isOnline && fastForward) binding.btnFastForward.performClick() // servers expect the usual speed
+                    showBadge(text, passing = true)
+                }
+            }
+        }
         // Not for players who have switched off animations
         lightsJob?.cancel()
         if (system.fold != null && ValueAnimator.areAnimatorsEnabled()) lightsJob = lifecycleScope.launch {
@@ -362,6 +377,7 @@ class EmulatorActivity : AppCompatActivity() {
         pads.releaseAll() // their release would go to another app
         followJob?.cancel()
         lightsJob?.cancel()
+        onlineJob?.cancel()
         motion.stop()
         stopMic()
         autoSaveJob?.cancel()
@@ -600,6 +616,11 @@ class EmulatorActivity : AppCompatActivity() {
             true
         }
         binding.btnFastForward.setOnClickListener {
+            if (!fastForward && online.isOnline) {
+                binding.btnFastForward.isChecked = false
+                Toast.makeText(this, "Not while the game is online", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             fastForward = !fastForward
             NativeEmulator.nativeSetFastForward(fastForward)
             binding.btnFastForward.isChecked = fastForward

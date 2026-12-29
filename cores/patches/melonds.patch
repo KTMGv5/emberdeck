@@ -636,3 +636,47 @@ index 8a7e57e4..6dfbdb8e 100644
  
      void Write(u8 val) override;
  
+diff --git a/src/Wifi.cpp b/src/Wifi.cpp
+index 89bdb028..5e7d1ccd 100644
+--- a/src/Wifi.cpp
++++ b/src/Wifi.cpp
+@@ -2470,6 +2470,11 @@ void Wifi::Write(u32 addr, u16 val)
+ }
+ 
+ 
++int Wifi::GetAccessPointStatus() const
++{
++    return WifiAP->GetClientStatus();
++}
++
+ const u8* Wifi::GetMAC() const
+ {
+     return (u8*)&IOPORT(W_MACAddr0);
+diff --git a/src/Wifi.h b/src/Wifi.h
+index 61d75354..5970512f 100644
+--- a/src/Wifi.h
++++ b/src/Wifi.h
+@@ -170,6 +170,9 @@ public:
+     u16 Read(u32 addr);
+     void Write(u32 addr, u16 val);
+ 
++    /// Whether the game is connected to the emulated access point, as WifiAP::GetClientStatus says.
++    int GetAccessPointStatus() const;
++
+     const u8* GetMAC() const;
+     const u8* GetBSSID() const;
+ 
+diff --git a/src/WifiAP.h b/src/WifiAP.h
+index 38c9042f..ca749758 100644
+--- a/src/WifiAP.h
++++ b/src/WifiAP.h
+@@ -38,6 +38,9 @@ public:
+ 
+     void MSTimer();
+ 
++    /// 0 = disconnected, 1 = authenticated, 2 = associated
++    int GetClientStatus() const { return ClientStatus; }
++
+     // packet format: 12-byte TX header + original 802.11 frame
+     int SendPacket(const u8* data, int len);
+     int RecvPacket(u8* data);

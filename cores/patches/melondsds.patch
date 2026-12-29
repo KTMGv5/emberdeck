@@ -130,7 +130,7 @@ index 0000000..2adaa86
 +    }
 +}
 diff --git a/src/libretro/config/console.cpp b/src/libretro/config/console.cpp
-index 73b7e24..08c1340 100644
+index 73b7e24..e67c84a 100644
 --- a/src/libretro/config/console.cpp
 +++ b/src/libretro/config/console.cpp
 @@ -25,6 +25,7 @@
@@ -211,11 +211,24 @@ index 73b7e24..08c1340 100644
      NANDImage nand = LoadNANDImage(*nandPath, &(*arm7i)[0x8308]);
      unique_ptr<melonDS::NDSCart::CartCommon> ndsRom = ndsInfo ? LoadNdsCart(config, *ndsInfo) : nullptr;
  
+@@ -1196,7 +1246,11 @@ static void MelonDsDs::CustomizeFirmware(const CoreConfig& config, Firmware& fir
+     // If using generated firmware, we keep the wi-fi settings on the host disk separately.
+     // Wi-fi access point data includes Nintendo WFC settings,
+     // and if we didn't keep them then the player would have to reset them in each session.
+-    if (retro::rfile_ptr file = retro::make_rfile(*wfcsettingspath, RETRO_VFS_FILE_ACCESS_READ)) {
++    // A real console's firmware has its own, and in a DS's the extended ones would overwrite parts of its programs.
++    if (header.Identifier != melonDS::GENERATED_FIRMWARE_IDENTIFIER) {
++        retro::debug("Using the Wi-fi settings of the firmware itself");
++    }
++    else if (retro::rfile_ptr file = retro::make_rfile(*wfcsettingspath, RETRO_VFS_FILE_ACCESS_READ)) {
+         // If we have Wi-fi settings to load...
+         constexpr unsigned TOTAL_WFC_SETTINGS_SIZE =
+             3 * (sizeof(Firmware::WifiAccessPoint) + sizeof(Firmware::ExtendedWifiAccessPoint));
 diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
-index df32f07..5213a99 100644
+index df32f07..1c2c6a8 100644
 --- a/src/libretro/core/core.cpp
 +++ b/src/libretro/core/core.cpp
-@@ -261,6 +261,14 @@ void MelonDsDs::CoreState::Run() noexcept {
+@@ -261,6 +261,23 @@ void MelonDsDs::CoreState::Run() noexcept {
              // The Rumble Pak was flipped an unknown number of times during that frame;
              // turn those into a single level before anything else can block.
              _inputState.UpdateRumble();
@@ -227,11 +240,20 @@ index df32f07..5213a99 100644
 +                    leds.set_led_state(0, light);
 +                }
 +            }
++
++            // No light of the console, but the frontend can tell the player that the game goes online
++            if (const int online = nds.Wifi.GetAccessPointStatus(); online != _onlineStatus) {
++                _onlineStatus = online;
++                retro_led_interface leds {};
++                if (retro::environment(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds) && leds.set_led_state) {
++                    leds.set_led_state(1, online);
++                }
++            }
          }
          else {
              // Nothing is driving the Rumble Pak while the console is stopped
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
-index bb52319..433b191 100644
+index bb52319..aa0b79e 100644
 --- a/src/libretro/core/core.hpp
 +++ b/src/libretro/core/core.hpp
 @@ -96,6 +96,9 @@ namespace MelonDsDs {
@@ -244,11 +266,12 @@ index bb52319..433b191 100644
          bool MpActive() const noexcept;
  
          void WriteNdsSave(std::span<const std::byte> savedata, uint32_t writeoffset, uint32_t writelen) noexcept;
-@@ -189,6 +192,7 @@ namespace MelonDsDs {
+@@ -189,6 +192,8 @@ namespace MelonDsDs {
          // so having this flag lets us detect if the core has been initialized
          // regardless of the state of the underlying resources
          const bool _initialized = true;
 +        int _powerLight = 0;
++        int _onlineStatus = 0;
          bool _ndsSramInstalled = false;
          bool _deferredInitializationPending = false;
          /// If set, we report a maximum geometry one row taller than we need,
