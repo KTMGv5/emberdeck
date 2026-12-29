@@ -47,6 +47,7 @@ import com.emberdeck.emu.achievements.RetroAchievements
 import com.emberdeck.emu.cheats.CheatCodes
 import com.emberdeck.emu.cheats.GameCheats
 import com.emberdeck.emu.core.CoreManager
+import com.emberdeck.emu.core.DsHome
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.NativeEmulator
@@ -125,6 +126,8 @@ class EmulatorActivity : AppCompatActivity() {
     private var autoSaveJob: Job? = null
     private var followJob: Job? = null
     private var lightsJob: Job? = null
+    /** Set if this is the DS's or DSi's own menu, and not a game. */
+    private val homeOptions by lazy { DsHome.of(romPath)?.options(coreManager.systemDir, DsHome.address(File(noBackupFilesDir, "ds-address"))) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AppLook.applyTo(this)
@@ -186,6 +189,7 @@ class EmulatorActivity : AppCompatActivity() {
             applyScreenLayout()
             applyTouchMode()
             NativeEmulator.nativeSetCoreOption(DsServer.OPTION, settings.dsServer, false)
+            for ((key, value) in homeOptions ?: DsHome.usual(coreManager.systemDir)) NativeEmulator.nativeSetCoreOption(key, value, false)
             applyMicMode(live = false)
         }
         motion = MotionInput(this, system)
@@ -195,7 +199,7 @@ class EmulatorActivity : AppCompatActivity() {
             applyScreenLayout()
         }
         applyColors(live = false)
-        NativeEmulator.nativeSetChosenOptions(settings.getCoreOptions(system).flatMap { listOf(it.key, it.value) }.toTypedArray())
+        NativeEmulator.nativeSetChosenOptions(settings.getCoreOptions(system).filterKeys { it !in homeOptions.orEmpty() }.flatMap { listOf(it.key, it.value) }.toTypedArray())
         NativeEmulator.nativeSetSpeeds(gameSpeed, settings.getFastSpeed(system))
         NativeEmulator.rumbleListener = ::rumble
         applySkin()
@@ -567,6 +571,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private fun resumeAutoState(): Boolean {
         val state = autoStateFile
+        if (homeOptions != null) return false // a console always starts there anew
         if (!intent.getBooleanExtra(EXTRA_RESUME, false) || !state.exists()) return false
         // After a crash the battery save can be newer than the state. Never roll it back.
         if (File(sramPath).lastModified() > state.lastModified()) return false
@@ -788,6 +793,7 @@ class EmulatorActivity : AppCompatActivity() {
     private val popups by lazy { AchievementPopups(this, binding.root as ViewGroup, binding.pauseMenu.root) }
 
     private fun startAchievements() {
+        if (homeOptions != null) return
         val console = RetroAchievements.consoleId(system, romPath) ?: return
         val user = account.user ?: return
         val token = account.token ?: return
@@ -1457,6 +1463,7 @@ class EmulatorActivity : AppCompatActivity() {
                 return@withGame
             }
             val note = when {
+                homeOptions != null -> "Open the home screen on both phones and link them here. Then open PictoChat on both, and enter the same chat room. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow."
                 system == ConsoleSystem.NDS -> "Both phones run the same game and use its local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
                 system == ConsoleSystem.N3DS -> "Start the game on both phones, link them here, then use the game's own local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for most 3DS games."
                 coreId in LinkManager.RUNS_BOTH -> "Start the game on both phones. One waits, the other joins, then use the game's own multiplayer menu. For two different games, like two versions that trade, both phones need both games."

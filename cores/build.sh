@@ -71,7 +71,7 @@ cmakebuild() { # <target> <cmake args...>
     -DANDROID_STL=c++_static -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_C_FLAGS_RELEASE="$OPT -DNDEBUG" -DCMAKE_CXX_FLAGS_RELEASE="$OPT -DNDEBUG" \
     -DCMAKE_SHARED_LINKER_FLAGS_RELEASE="$LINK" -DCMAKE_MODULE_LINKER_FLAGS_RELEASE="$LINK" "$@"
-  cmake --build "$B" --target "$target" -j "$JOBS"
+  cmake --build "$B" --target "$target" -j "$JOBS" || { built=; return 1; } # or the last good one would pass for this one
   built=$(find "$B" -name '*libretro*.so' -not -path '*/CMakeFiles/*' | head -1)
 }
 

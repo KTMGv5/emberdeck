@@ -55,6 +55,181 @@ index d8b1062..e3054fd 100644
  endif()
  
  if (HAVE_OPENGL)
+diff --git a/src/libretro/config/boot2.hpp b/src/libretro/config/boot2.hpp
+new file mode 100644
+index 0000000..2adaa86
+--- /dev/null
++++ b/src/libretro/config/boot2.hpp
+@@ -0,0 +1,68 @@
++/*
++    melonDS DS is free software: you can redistribute it and/or modify it under
++    the terms of the GNU General Public License as published by the Free
++    Software Foundation, either version 3 of the License, or (at your option)
++    any later version.
++*/
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++#include <optional>
++#include <span>
++
++#include <tiny-AES-c/aes.hpp>
++
++/// A DSi starts from its storage with a key that dumps of its boot ROMs often lack, and that we don't ship.
++/// So we look for it in the files that the player has added.
++namespace MelonDsDs::boot2 {
++    using Key = std::array<uint8_t, 16>;
++    constexpr size_t SAMPLE_SIZE = 256;
++
++    /// The start of one processor's encrypted program, and its size as the storage gives it.
++    struct Program {
++        std::array<uint8_t, SAMPLE_SIZE> start {};
++        uint32_t size = 0;
++    };
++
++    inline std::array<uint8_t, SAMPLE_SIZE> Decrypt(const Program& program, const Key& key, size_t length) noexcept {
++        const uint32_t counter[4] = {program.size, 0u - program.size, ~program.size, 0};
++        uint8_t iv[16];
++        std::reverse_copy(reinterpret_cast<const uint8_t*>(counter), reinterpret_cast<const uint8_t*>(counter) + 16, iv);
++        AES_ctx ctx;
++        AES_init_ctx_iv(&ctx, key.data(), iv);
++        std::array<uint8_t, SAMPLE_SIZE> out {};
++        for (size_t i = 0; i < length; i += 16) {
++            uint8_t block[16];
++            std::reverse_copy(program.start.begin() + i, program.start.begin() + i + 16, block);
++            AES_CTR_xcrypt_buffer(&ctx, block, 16);
++            std::reverse_copy(block, block + 16, out.begin() + i);
++        }
++        return out;
++    }
++
++    /// Nearly every ARM instruction starts with the same four bits, which never happens by chance.
++    inline bool Fits(const Key& key, const Program& arm9, const Program& arm7) noexcept {
++        const auto instructions = [&](const Program& program, size_t length) {
++            const auto code = Decrypt(program, key, length);
++            size_t count = 0;
++            for (size_t i = 3; i < length; i += 4) count += code[i] >> 4 == 0xE;
++            return count;
++        };
++        if (instructions(arm9, 16) == 0 && instructions(arm7, 16) == 0) return false;
++        return std::max(instructions(arm9, SAMPLE_SIZE), instructions(arm7, SAMPLE_SIZE)) >= 20;
++    }
++
++    inline std::optional<Key> Find(std::span<const uint8_t> file, const Program& arm9, const Program& arm7) noexcept {
++        for (size_t i = 0; i + 16 <= file.size(); ++i) {
++            Key key;
++            std::copy_n(file.begin() + i, 16, key.begin());
++            if (Fits(key, arm9, arm7)) return key;
++            std::reverse(key.begin(), key.end());
++            if (Fits(key, arm9, arm7)) return key;
++        }
++        return std::nullopt;
++    }
++}
+diff --git a/src/libretro/config/console.cpp b/src/libretro/config/console.cpp
+index 73b7e24..08c1340 100644
+--- a/src/libretro/config/console.cpp
++++ b/src/libretro/config/console.cpp
+@@ -25,6 +25,7 @@
+ #include <FreeBIOS.h>
+ #include <NDS.h>
+ #include <DSi.h>
++#include <CRC32.h>
+ 
+ #include <encodings/utf.h>
+ #include <file/file_path.h>
+@@ -34,6 +35,7 @@
+ #include <streams/rzip_stream.h>
+ #include <string/stdstring.h>
+ 
++#include "boot2.hpp"
+ #include "config.hpp"
+ // Spelled out because an unqualified "constants.hpp" resolves to the one
+ // next to this file, which is not the one that defines SAMPLE_RATE.
+@@ -482,6 +484,49 @@ static MelonDsDs::NDSArgs MelonDsDs::GetNdsArgs(
+     return ndsargs;
+ }
+ 
++// The same test as melonDS::DSi::Reset
++static bool HasFullDsiBios(const melonDS::DSiBIOSImage& arm9i, const melonDS::DSiBIOSImage& arm7i) noexcept {
++    const auto isFull = [](const melonDS::DSiBIOSImage& bios, uint32_t low, uint32_t full) {
++        return melonDS::CRC32(bios.data(), 0x8000) != low || melonDS::CRC32(bios.data(), 0x10000) == full;
++    };
++    return isFull(arm9i, melonDS::ARM9iBIOSLowCRC32, melonDS::ARM9iBIOSCRC32)
++        && isFull(arm7i, melonDS::ARM7iBIOSLowCRC32, melonDS::ARM7iBIOSCRC32);
++}
++
++// Looking through the boot ROMs takes a moment, so only if [thorough]. What is found there is kept.
++static bool FindBoot2Key(const std::string& nandPath, const melonDS::DSiBIOSImage& arm9i, const melonDS::DSiBIOSImage& arm7i, bool thorough) noexcept {
++    using namespace MelonDsDs;
++    ZoneScopedN(TracyFunction);
++    retro::rfile_ptr nand = retro::make_rfile(nandPath, RETRO_VFS_FILE_ACCESS_READ);
++    if (!nand) return false;
++
++    uint32_t params[8] {}; // offset, size, address and aligned size, for the ARM9 and then the ARM7
++    boot2::Program programs[2];
++    filestream_seek(nand.get(), 0x220, RETRO_VFS_SEEK_POSITION_START);
++    if (filestream_read(nand.get(), params, sizeof(params)) != sizeof(params)) return false;
++    for (int i = 0; i < 2; ++i) {
++        programs[i].size = params[i * 4 + 3];
++        filestream_seek(nand.get(), params[i * 4], RETRO_VFS_SEEK_POSITION_START);
++        if (filestream_read(nand.get(), programs[i].start.data(), boot2::SAMPLE_SIZE) != boot2::SAMPLE_SIZE) return false;
++    }
++    if (boot2::Fits(melonDS::DSi::Boot2Key, programs[0], programs[1])) return true; // from last time
++
++    std::array<uint8_t, 16> own {};
++    const auto path = retro::get_system_path("dsi_boot2.key");
++    if (path) {
++        if (retro::rfile_ptr file = retro::make_rfile(*path, RETRO_VFS_FILE_ACCESS_READ))
++            filestream_read(file.get(), own.data(), own.size());
++    }
++    auto key = boot2::Find(own, programs[0], programs[1]);
++    if (!key && thorough) {
++        key = boot2::Find(arm7i, programs[0], programs[1]);
++        if (!key) key = boot2::Find(arm9i, programs[0], programs[1]);
++        if (key && path) filestream_write_file(path->c_str(), key->data(), key->size());
++    }
++    if (key) melonDS::DSi::Boot2Key = *key;
++    return key.has_value();
++}
++
+ static MelonDsDs::DSiArgs MelonDsDs::GetDSiArgs(const CoreConfig& config, const retro::GameInfo* ndsInfo) {
+     ZoneScopedN(TracyFunction);
+     using namespace MelonDsDs::config::system;
+@@ -583,6 +628,11 @@ static MelonDsDs::DSiArgs MelonDsDs::GetDSiArgs(const CoreConfig& config, const
+         throw environment_exception("Failed to get the system directory, which means the NAND image can't be loaded.");
+     }
+ 
++    if (!HasFullDsiBios(*arm9i, *arm7i) && !FindBoot2Key(*nandPath, *arm9i, *arm7i, !ndsInfo) && !ndsInfo) {
++        // Games don't need it, as they start directly
++        throw dsi_boot2_key_exception();
++    }
++
+     NANDImage nand = LoadNANDImage(*nandPath, &(*arm7i)[0x8308]);
+     unique_ptr<melonDS::NDSCart::CartCommon> ndsRom = ndsInfo ? LoadNdsCart(config, *ndsInfo) : nullptr;
+ 
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..5213a99 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -261,6 +261,14 @@ void MelonDsDs::CoreState::Run() noexcept {
+             // The Rumble Pak was flipped an unknown number of times during that frame;
+             // turn those into a single level before anything else can block.
+             _inputState.UpdateRumble();
++
++            if (const int light = nds.SPI.GetPowerMan()->GetPowerLight(); light != _powerLight) {
++                _powerLight = light;
++                retro_led_interface leds {};
++                if (retro::environment(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds) && leds.set_led_state) {
++                    leds.set_led_state(0, light);
++                }
++            }
+         }
+         else {
+             // Nothing is driving the Rumble Pak while the console is stopped
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
 index bb52319..433b191 100644
 --- a/src/libretro/core/core.hpp
@@ -77,6 +252,34 @@ index bb52319..433b191 100644
          bool _ndsSramInstalled = false;
          bool _deferredInitializationPending = false;
          /// If set, we report a maximum geometry one row taller than we need,
+diff --git a/src/libretro/core/tasks.cpp b/src/libretro/core/tasks.cpp
+index 87bfa2a..ca7436d 100644
+--- a/src/libretro/core/tasks.cpp
++++ b/src/libretro/core/tasks.cpp
+@@ -243,8 +243,21 @@ void MelonDsDs::CoreState::FlushFirmware(string_view firmwarePath, string_view w
+ 
+         retro_assert(firmwarePath.rfind("//notfound") == std::string_view::npos);
+         Firmware firmwareCopy(firmware);
+-        // TODO: Apply the original values of the settings that were overridden
+-        if (filestream_write_file(firmwarePath.data(), firmware.Buffer(), firmware.Length())) {
++        // TODO: Apply the original values of the other settings that were overridden
++        if (Config.MacAddress()) {
++            // A borrowed address must not take the place of the console's own, as online games know the player by it
++            alignas(Firmware::FirmwareHeader) uint8_t original[sizeof(Firmware::FirmwareHeader)];
++            RFILE* file = filestream_open(firmwarePath.data(), RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
++            const bool known = file && filestream_read(file, original, sizeof(original)) == sizeof(original);
++            if (file) filestream_close(file);
++            if (!known) {
++                retro::error("Failed to read \"{}\", so firmware changes aren't saved", firmwarePath);
++                return;
++            }
++            firmwareCopy.GetHeader().MacAddr = reinterpret_cast<const Firmware::FirmwareHeader*>(original)->MacAddr;
++            firmwareCopy.UpdateChecksums();
++        }
++        if (filestream_write_file(firmwarePath.data(), firmwareCopy.Buffer(), firmwareCopy.Length())) {
+             // ...then write the whole thing back.
+             retro::debug("Flushed {}-byte firmware to \"{}\"", firmware.Length(), firmwarePath);
+         }
 diff --git a/src/libretro/environment.cpp b/src/libretro/environment.cpp
 index 2608b2e..b401937 100644
 --- a/src/libretro/environment.cpp
@@ -89,6 +292,42 @@ index 2608b2e..b401937 100644
      };
      environment(RETRO_ENVIRONMENT_SET_NETPACKET_INTERFACE, &netpacket_callback);
  
+diff --git a/src/libretro/exceptions.cpp b/src/libretro/exceptions.cpp
+index d47d198..eac38db 100644
+--- a/src/libretro/exceptions.cpp
++++ b/src/libretro/exceptions.cpp
+@@ -169,6 +169,15 @@ MelonDsDs::dsi_no_nand_found_exception::dsi_no_nand_found_exception() noexcept
+ 
+ }
+ 
++MelonDsDs::dsi_boot2_key_exception::dsi_boot2_key_exception() noexcept
++    : bios_exception(
++    "Your DSi's boot ROM files are incomplete, and the key to start without them wasn't found.",
++    "Use complete dumps of both DSi boot ROMs, or import your DSi's boot2 key as a file of 16 bytes. "
++    "The DS home screen works without this."
++) {
++
++}
++
+ MelonDsDs::dsi_no_compatible_nand_exception::dsi_no_compatible_nand_exception(melonDS::RegionMask gameRegionMask) noexcept
+     : bios_exception(
+         fmt::format("No DSi NAND image with a region compatible with the loaded DSiWare ROM (region mask 0x{:08x}) was found.",
+diff --git a/src/libretro/exceptions.hpp b/src/libretro/exceptions.hpp
+index f27209d..c74f4e7 100644
+--- a/src/libretro/exceptions.hpp
++++ b/src/libretro/exceptions.hpp
+@@ -136,6 +136,11 @@ namespace MelonDsDs
+         dsi_no_nand_found_exception() noexcept;
+     };
+ 
++    class dsi_boot2_key_exception : public bios_exception {
++    public:
++        dsi_boot2_key_exception() noexcept;
++    };
++
+     class dsi_no_compatible_nand_exception : public bios_exception {
+     public:
+         explicit dsi_no_compatible_nand_exception(melonDS::RegionMask gameRegionMask) noexcept;
 diff --git a/src/libretro/gles.cpp b/src/libretro/gles.cpp
 new file mode 100644
 index 0000000..f82097b
@@ -780,22 +1019,3 @@ index d2aec34..d380578 100644
      TracyGpuContext; // Must be called AFTER the function pointers are bound!
  
      const char *vendor   = (const char*)glGetString(GL_VENDOR);
-diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
-index df32f07..5213a99 100644
---- a/src/libretro/core/core.cpp
-+++ b/src/libretro/core/core.cpp
-@@ -261,6 +261,14 @@ void MelonDsDs::CoreState::Run() noexcept {
-             // The Rumble Pak was flipped an unknown number of times during that frame;
-             // turn those into a single level before anything else can block.
-             _inputState.UpdateRumble();
-+
-+            if (const int light = nds.SPI.GetPowerMan()->GetPowerLight(); light != _powerLight) {
-+                _powerLight = light;
-+                retro_led_interface leds {};
-+                if (retro::environment(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds) && leds.set_led_state) {
-+                    leds.set_led_state(0, light);
-+                }
-+            }
-         }
-         else {
-             // Nothing is driving the Rumble Pak while the console is stopped

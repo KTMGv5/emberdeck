@@ -128,6 +128,18 @@ class RomLibrary(private val context: Context) {
         return if (type.isEmpty()) file else file.copy(name = GameSorter.typed(file.name, type))
     }
 
+    /** Puts the consoles' home screens among the games. */
+    fun addHomeScreens(files: List<File>) = synchronized(LOCK) {
+        val all = readAll()
+        val fresh = files.filter { file -> all.none { it.path == file.path } }.map { file ->
+            RomEntry(
+                id = UUID.randomUUID().toString(), title = file.nameWithoutExtension, fileName = file.name, path = file.path,
+                system = ConsoleSystem.NDS, sizeBytes = file.length(), addedAt = System.currentTimeMillis()
+            )
+        }
+        if (fresh.isNotEmpty()) saveAll(all + fresh)
+    }
+
     fun find(id: String): RomEntry? = readAll().firstOrNull { it.id == id }
 
     /** The path of a game with exactly this content, ready to be opened, or null. */

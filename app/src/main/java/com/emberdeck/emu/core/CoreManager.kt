@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.zip.CRC32
 import java.util.zip.ZipInputStream
 
@@ -33,6 +34,11 @@ class CoreManager(private val context: Context) {
 
     val statesDir: File
         get() = File(context.filesDir, "states").apply { mkdirs() }
+
+    /** The home screens that can start, as files for the library. */
+    fun homeScreens(): List<File> = DsHome.entries.filter { it.isReady(systemDir) }.map { home ->
+        File(File(context.filesDir, "home").apply { mkdirs() }, home.fileName).apply { if (length() == 0L) writeText(home.title) }
+    }
 
     fun saveFile(system: ConsoleSystem, saves: String) = File(savesDir, "${system.id}_$saves.srm")
 
@@ -110,10 +116,19 @@ class CoreManager(private val context: Context) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         out.write(buffer, 0, n)
-                        check(copy.length() <= BiosFiles.MAX_SIZE) { "This file is too big for a BIOS." }
+                        check(copy.length() <= BiosFiles.NAND_SIZES.max()) { "This file is too big for a BIOS." }
                     }
                 }
             } ?: error("The file can't be read.")
+            if (copy.length() in BiosFiles.NAND_SIZES) {
+                check(RandomAccessFile(copy, "r").use(BiosFiles::hasConsoleNumbers)) {
+                    "This DSi NAND backup lacks the console's own numbers (the \"nocash footer\"). Back it up again with a tool that adds them, like dumpTool."
+                }
+                val nand = File(systemDir, "dsi_nand.bin")
+                if (!copy.renameTo(nand)) copy.copyTo(nand, overwrite = true)
+                return@withContext Result.success("Added: DSi NAND backup")
+            }
+            check(copy.length() <= BiosFiles.MAX_SIZE) { "This file is too big for a BIOS." }
             val bios = BiosFiles.recognise(File(fileName).name, copy.readBytes())
             for (name in bios.names) copy.copyTo(File(systemDir, name), overwrite = true)
             Result.success(bios.told)

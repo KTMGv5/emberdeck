@@ -33,6 +33,7 @@ import com.emberdeck.emu.achievements.RetroAchievements
 import com.emberdeck.emu.backup.SaveBackups
 import com.emberdeck.emu.core.ConsoleKeys
 import com.emberdeck.emu.core.CoreManager
+import com.emberdeck.emu.core.DsHome
 import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.ExternalCores
@@ -103,17 +104,22 @@ class HomeActivity : AppCompatActivity() {
     private val externalCores = ExternalCoreScreens(this, { coreManager }, { romLibrary.queryFileName(it) })
 
     private val pickBiosLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@registerForActivityResult
-        val name = romLibrary.queryFileName(uri) ?: "bios.bin"
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isEmpty()) return@registerForActivityResult
         lifecycleScope.launch {
-            val res = coreManager.importBiosFile(uri, name)
-            res.onSuccess {
-                Toast.makeText(this@HomeActivity, it, Toast.LENGTH_LONG).show()
-            }.onFailure { err ->
-                Toast.makeText(this@HomeActivity, err.message ?: "BIOS import failed", Toast.LENGTH_LONG).show()
+            val before = DsHome.entries.filter { it.isReady(coreManager.systemDir) }
+            if (uris.size > 1) toast("Adding ${uris.size} files…")
+            val told = uris.map { uri ->
+                val name = romLibrary.queryFileName(uri) ?: "bios.bin"
+                coreManager.importBiosFile(uri, name).getOrElse { "$name: ${it.message ?: "couldn't be added"}" }
             }
+            val ready = DsHome.entries.filter { it.isReady(coreManager.systemDir) }
+            withContext(Dispatchers.IO) { romLibrary.addHomeScreens(coreManager.homeScreens()) }
+            refreshLibrary()
+            val news = (ready - before.toSet()).map { "The ${it.title} is in your library now." }
+            if (told.size + news.size == 1) toast(told.single())
+            else MaterialAlertDialogBuilder(this@HomeActivity).setTitle("Your files").setMessage((told + news).joinToString("\n\n")).setPositiveButton("OK", null).show()
         }
     }
 
@@ -585,7 +591,7 @@ class HomeActivity : AppCompatActivity() {
                 own.resetCoreOptions(entry.system)
                 toast("Back to the usual options")
             },
-            if (entry.system !in RomLibrary.PATCHABLE) null
+            if (entry.system !in RomLibrary.PATCHABLE || DsHome.of(entry.path) != null) null
             else SheetRow(R.drawable.ic_patch, "Apply a patch", "Makes a changed copy from an IPS, UPS, BPS or xdelta file") { patches.choosePatch(entry) },
             SheetRow(R.drawable.ic_image, if (hasPicture) "Change the picture" else "Choose a picture", if (hasPicture) "" else "From your photos") {
                 pictureFor = entry.id
@@ -814,8 +820,30 @@ class HomeActivity : AppCompatActivity() {
             rows += SheetRow(R.drawable.ic_key, "Wii key", if (keys.hasWii) "Added" else "Needed for most Wii games") { showWiiKey() }
             rows += SheetRow(R.drawable.ic_key, "3DS keys", if (keys.has3ds) "Added" else "Optional") { show3dsKeys() }
         }
-        rows += SheetRow(R.drawable.ic_folder, "Import a BIOS file", "Optional, for GB, GBA and DS") { pickBiosLauncher.launch(arrayOf("*/*")) }
+        rows += SheetRow(R.drawable.ic_folder, "Import BIOS files", "Optional, for GB, GBA, DS and DSi. You can pick several at once") { pickBiosLauncher.launch(arrayOf("*/*")) }
+        for (home in DsHome.entries) {
+            rows += SheetRow(R.drawable.ic_chip, home.title, if (home.isReady(coreManager.systemDir)) "With PictoChat. Ready to start" else "With PictoChat. Needs files from your own console") { showHomeScreen(home) }
+        }
         ActionSheet.show(this, CORES_TITLE, rows)
+    }
+
+    private fun showHomeScreen(home: DsHome) {
+        val missing = home.missing(coreManager.systemDir)
+        if (missing.isEmpty()) {
+            romLibrary.addHomeScreens(coreManager.homeScreens())
+            refreshLibrary()
+            romLibrary.getAllRoms().firstOrNull { DsHome.of(it.path) == home }?.let(::launchRom)
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(home.title)
+            .setMessage(
+                "This is the console's own software, so it needs copies of the files in your own console. Still missing:\n\n" +
+                    missing.joinToString("\n") { "• $it" } + "\n\nThe files stay on this phone and aren't in your save backups."
+            )
+            .setPositiveButton("Import files") { _, _ -> pickBiosLauncher.launch(arrayOf("*/*")) }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun showWiiKey(reason: String = "") = showKeys(

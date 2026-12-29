@@ -1,5 +1,6 @@
 package com.emberdeck.emu.core
 
+import java.io.RandomAccessFile
 import java.util.zip.CRC32
 
 /**
@@ -14,12 +15,30 @@ object BiosFiles {
 
     private const val DS_ARM7 = 0x1280F0D5L
     private const val GBA = 0x81977335L
-    private val firmwareSizes = setOf(131072, 262144, 524288)
+    val FIRMWARE_SIZES = setOf(131072L, 262144L, 524288L)
+    /** A backup of the DSi's storage, with or without 64 more bytes that belong to the console. */
+    val NAND_SIZES = setOf(251658240L, 251658304L, 257425408L, 257425472L)
+    private const val NAND_MARK = "DSi eMMC CID/CPU"
+    private const val NAND_MARK_AT = 0xFF800L
+
+    /** The byte that says which console it is from. */
+    private fun console(firmware: ByteArray) = firmware[0x1D].toInt() and 0xFF
+    fun isDsiFirmware(content: ByteArray) = console(content) == 0x57
+    /** The smallest size is only found in the DSi, and can't start a DS. */
+    fun isDsFirmware(content: ByteArray, size: Long) = size != 131072L && console(content) in setOf(0xFF, 0x20, 0x43, 0x63)
+
+    /** The DS core can only read a DSi's storage together with two numbers from the same console. */
+    fun hasConsoleNumbers(nand: RandomAccessFile) = listOf(nand.length() - 64, NAND_MARK_AT).any { at ->
+        val mark = ByteArray(NAND_MARK.length)
+        nand.seek(at)
+        nand.readFully(mark)
+        mark.decodeToString() == NAND_MARK
+    }
 
     /** What the cores we have ask for by name. */
     private val known = setOf(
         "gb_bios.bin", "gbc_bios.bin", "gba_bios.bin", "sgb_bios.bin", "sgb2_bios.bin", "dmg_boot.bin", "cgb_boot.bin",
-        "sgb_boot.bin", "sgb2_boot.bin", "disksys.rom", "bios7.bin", "bios9.bin"
+        "sgb_boot.bin", "sgb2_boot.bin", "disksys.rom", "bios7.bin", "bios9.bin", "dsi_bios7.bin", "dsi_bios9.bin", "dsi_nand.bin"
     )
 
     fun recognise(name: String, content: ByteArray): Bios {
@@ -29,6 +48,7 @@ object BiosFiles {
         val gba = bios("GBA BIOS", "gba_bios.bin")
         return when (content.size) {
             0 -> error("This file is empty.")
+            16 -> bios("DSi boot2 key", "dsi_boot2.key")
             256 -> if ("sgb" in plain) byName(name) else bios("Game Boy boot ROM", "gb_bios.bin", "dmg_boot.bin")
             2304 -> bios("Game Boy Color boot ROM", "gbc_bios.bin", "cgb_boot.bin")
             4096 -> bios("DS BIOS, ARM9 part", "bios9.bin")
@@ -38,8 +58,16 @@ object BiosFiles {
                 GBA -> gba
                 else -> if ("gba" in plain) gba else if ("7" in plain) arm7 else byName(name)
             }
-            // The DS core finds it by its content
-            in firmwareSizes -> Bios(listOf(name), "Added: DS firmware")
+            // Nothing in them says which is which
+            65536 -> {
+                val parts = plain.filter { it == '7' || it == '9' }.toSet()
+                val part = parts.singleOrNull() ?: error("Is this the DSi's ARM7 or ARM9 BIOS? Put a 7 or a 9 in the file's name, then import it again.")
+                bios("DSi BIOS, ARM$part part", "dsi_bios$part.bin")
+            }
+            131072, 262144, 524288 ->
+                if (isDsiFirmware(content)) bios("DSi firmware", "dsi_firmware.bin")
+                else if (isDsFirmware(content, content.size.toLong())) bios("DS firmware", "firmware.bin")
+                else Bios(listOf(name), "Added: DS firmware")
             else -> byName(name)
         }
     }

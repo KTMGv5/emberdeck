@@ -1,3 +1,39 @@
+diff --git a/src/DSi.cpp b/src/DSi.cpp
+index 4a3f15a3..6c6e9036 100644
+--- a/src/DSi.cpp
++++ b/src/DSi.cpp
+@@ -951,7 +951,7 @@ bool DSi::LoadNAND()
+         *(u32*)&tmp[12] = 0;
+         Bswap128(boot2iv, tmp);
+ 
+-        AES_init_ctx_iv(&ctx, boot2key, boot2iv);
++        AES_init_ctx_iv(&ctx, Boot2Key.data(), boot2iv);
+ 
+         FileSeek(nand, bootparams[0], FileSeekOrigin::Start);
+         dstaddr = bootparams[2];
+@@ -976,7 +976,7 @@ bool DSi::LoadNAND()
+         *(u32*)&tmp[12] = 0;
+         Bswap128(boot2iv, tmp);
+ 
+-        AES_init_ctx_iv(&ctx, boot2key, boot2iv);
++        AES_init_ctx_iv(&ctx, Boot2Key.data(), boot2iv);
+ 
+         FileSeek(nand, bootparams[4], FileSeekOrigin::Start);
+         dstaddr = bootparams[6];
+diff --git a/src/DSi.h b/src/DSi.h
+index 58ff85c5..43405b90 100644
+--- a/src/DSi.h
++++ b/src/DSi.h
+@@ -99,6 +99,9 @@ public:
+ 
+     bool LoadNAND();
+ 
++    /// From the player's own files, see boot2.hpp. Only needed if the boot ROMs are incomplete.
++    static inline std::array<u8, 16> Boot2Key {};
++
+     void RunNDMAs(u32 cpu);
+     void StallNDMAs();
+     bool NDMAsInMode(u32 cpu, u32 mode) const;
 diff --git a/src/FATStorage.cpp b/src/FATStorage.cpp
 index c9dbe7db..41e00f11 100644
 --- a/src/FATStorage.cpp

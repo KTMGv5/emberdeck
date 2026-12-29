@@ -27,6 +27,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Optional [RetroAchievements](https://retroachievements.org)
 - Talk or blow into your phone's microphone in DS and 3DS games. Emberdeck only asks for it when you press MIC
 - Tilt and swing your phone in Wii and 3DS games
+- Starts the home screen of the DS and DSi with the files of your own console, with PictoChat between two phones
 - Online play in DS games through servers run by fans, with a choice of server
 - Nearly every option of the cores under All options, with a search, for a whole console or only one game
 - One game can have its own screen filter, 3D detail and other settings
@@ -46,6 +47,7 @@ Emberdeck comes without the decryption keys of any console, and doesn't help you
 
 - **Wii:** encrypted games (ISO, WBFS, WAD) need the key of your own Wii. It's in the `keys.bin` that BootMii saves when it backs up the console. Add it under Settings, Cores, BIOS & keys.
 - **3DS:** decrypted games play without keys. Encrypted ones don't work.
+- **DS and DSi home screens:** they need the BIOS and firmware of your own console, and the DSi's also a backup of its storage. Add them under Settings, Cores, BIOS & keys.
 - **All others:** no keys needed.
 
 ## Download

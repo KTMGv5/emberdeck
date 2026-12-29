@@ -38,5 +38,5 @@ elif core == 'azahar':
     # Built with ENABLE_BUILTIN_KEYBLOB=OFF, which never includes it
     (src / 'src/core/hw/default_keys.h').unlink(missing_ok=True)
 elif core == 'melonds':
-    # Only for starting a DSi from its own storage, which the app doesn't offer
+    # For the DSi's home screen. The core looks for it in the player's own files instead, see boot2.hpp
     change('src/DSi.cpp', (r'(boot2key\[16\] = )\{' + BYTES + r'\}', r'\1{}', 1))

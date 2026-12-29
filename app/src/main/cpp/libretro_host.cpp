@@ -217,7 +217,10 @@ bool LibretroHost::loadCoreAndGame(
         gameInfo.size = romData.size();
     }
 
-    if (!fn_load_game_(&gameInfo)) {
+    // The DS's and DSi's own menus start without a game, see DsHome.kt
+    const bool homeScreen = ext == ".dshome" || ext == ".dsihome";
+    if (!fn_load_game_(homeScreen ? nullptr : &gameInfo)) {
+        if (homeScreen && !lastMessage_.empty()) lastError_ = lastMessage_; // which of the player's files is wrong
         if (lastError_.empty()) lastError_ = "Core rejected ROM file (missing BIOS or unsupported format?)";
         LOGE("%s", lastError_.c_str());
         unload();
@@ -817,7 +820,8 @@ void LibretroHost::declareOption(CoreOption option) {
     auto it = coreOptions_.find(option.key);
     if (it == coreOptions_.end()) {
         it = coreOptions_.emplace(option.key, option.usual).first;
-    } else if (option.key == "melonds_firmware_wfc_dns") {
+    } else if (option.key == "melonds_firmware_wfc_dns" ||
+               (option.key == "melonds_mac_address_mode" && it->second.find(':') != std::string::npos)) {
         // The core takes any address, not just those on its list
     } else if (!option.values.empty() && !has(it->second)) {
         // Some cores spell a scale "3x" or "1x (Native)" where others say "3"
