@@ -57,6 +57,7 @@ class GraphicsChoice(private val context: Context) {
         val exit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             context.getSystemService(ActivityManager::class.java)
                 .getHistoricalProcessExitReasons(null, pid.toInt(), 1).firstOrNull()?.let { it.reason to "$it" }
+                ?: return // Android notes every crash, so the phone went off, for example with an empty battery
         } else null
         if (!wasCrash(exit?.first)) return
         Log.w("Emberdeck-Vulkan", "The app crashed while it drew with Vulkan, so this game uses OpenGL now")
@@ -80,7 +81,7 @@ class GraphicsChoice(private val context: Context) {
         private const val VULKAN_1_1 = 0x401000
         private val WITHOUT_VULKAN = listOf("citra", "melondsds", "parallel_n64")
 
-        /** [reason]: one of [ApplicationExitInfo], or null if Android can't say, when a crash is the likeliest. */
+        /** [reason]: one of [ApplicationExitInfo], or null if Android is too old to say, when a crash is the likeliest. */
         fun wasCrash(reason: Int?): Boolean = reason == null || reason in listOf(
             ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR
         )

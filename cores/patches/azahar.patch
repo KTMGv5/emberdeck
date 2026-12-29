@@ -101,6 +101,56 @@ index 835566b..af35b34 100644
      std::map<CodePtr, IR::LocationDescriptor> reverse_block_entries;
      tsl::robin_map<CodePtr, EmittedBlockInfo> block_infos;
      tsl::robin_map<IR::LocationDescriptor, tsl::robin_set<CodePtr>> block_references;
+diff --git a/externals/dynarmic/src/dynarmic/backend/exception_handler_posix.cpp b/externals/dynarmic/src/dynarmic/backend/exception_handler_posix.cpp
+index 2d6d6ea..694423e 100644
+--- a/externals/dynarmic/src/dynarmic/backend/exception_handler_posix.cpp
++++ b/externals/dynarmic/src/dynarmic/backend/exception_handler_posix.cpp
+@@ -71,6 +71,8 @@ private:
+ 
+     struct sigaction old_sa_segv;
+     struct sigaction old_sa_bus;
++    stack_t old_signal_stack{};
++    bool handles_segv = false;
+ 
+     static void SigAction(int sig, siginfo_t* info, void* raw_context);
+ };
+@@ -94,7 +96,7 @@ SigHandler::SigHandler() {
+     signal_stack.ss_sp = signal_stack_memory;
+     signal_stack.ss_size = signal_stack_size;
+     signal_stack.ss_flags = 0;
+-    if (sigaltstack(&signal_stack, nullptr) != 0) {
++    if (sigaltstack(&signal_stack, &old_signal_stack) != 0) {
+         fmt::print(stderr, "dynarmic: POSIX SigHandler: init failure at sigaltstack\n");
+         supports_fast_mem = false;
+         return;
+@@ -110,6 +112,7 @@ SigHandler::SigHandler() {
+         supports_fast_mem = false;
+         return;
+     }
++    handles_segv = true;
+ #ifdef __APPLE__
+     if (sigaction(SIGBUS, &sa, &old_sa_bus) != 0) {
+         fmt::print(stderr, "dynarmic: POSIX SigHandler: could not set SIGBUS handler\n");
+@@ -120,7 +123,18 @@ SigHandler::SigHandler() {
+ }
+ 
+ SigHandler::~SigHandler() {
+-    std::free(signal_stack_memory);
++    // A core is unloaded when its game ends. Without this, the next fault anywhere in the app would
++    // jump to where this code used to be, and Android couldn't even write a report.
++    struct sigaction current;
++    if (handles_segv && sigaction(SIGSEGV, nullptr, &current) == 0 && current.sa_sigaction == &SigHandler::SigAction) {
++        sigaction(SIGSEGV, &old_sa_segv, nullptr);
++    }
++    // The stack belongs to the thread that made this. If that is another one, it may still use it.
++    stack_t in_use{};
++    if (sigaltstack(nullptr, &in_use) == 0 && in_use.ss_sp == signal_stack_memory) {
++        sigaltstack(&old_signal_stack, nullptr);
++        std::free(signal_stack_memory);
++    }
+ }
+ 
+ void SigHandler::AddCodeBlock(CodeBlockInfo cbi) {
 diff --git a/externals/dynarmic/src/dynarmic/common/spin_lock.h b/externals/dynarmic/src/dynarmic/common/spin_lock.h
 index f653704..f2a8e10 100644
 --- a/externals/dynarmic/src/dynarmic/common/spin_lock.h
@@ -821,7 +871,7 @@ index 7acdabe..0d93003 100644
      int RecvFrom(u16 node_id, std::vector<u8>& buffer, u16* out_node = nullptr);
      bool SendTo(u16 node_id, u8 data_channel, std::vector<u8>& buffer, u8 flags = 0);
 diff --git a/src/core/hle/service/dlp/dlp_clt_base.cpp b/src/core/hle/service/dlp/dlp_clt_base.cpp
-index 335d66d..1793fdf 100644
+index 335d66d..512f47d 100644
 --- a/src/core/hle/service/dlp/dlp_clt_base.cpp
 +++ b/src/core/hle/service/dlp/dlp_clt_base.cpp
 @@ -48,6 +48,13 @@ void DLP_Clt_Base::InitializeCltBase(u32 shared_mem_size, u32 max_beacons, u32 c
@@ -856,7 +906,7 @@ index 335d66d..1793fdf 100644
      auto shared_this = std::dynamic_pointer_cast<DLP_Clt_Base>(GetServiceFrameworkSharedPtr());
      if (!shared_this) {
          LOG_CRITICAL(Service_DLP,
-@@ -452,47 +457,39 @@ void DLP_Clt_Base::BeaconScanCallback(std::uintptr_t user_data, s64 cycles_late)
+@@ -452,47 +457,40 @@ void DLP_Clt_Base::BeaconScanCallback(std::uintptr_t user_data, s64 cycles_late)
          return;
      }
  
@@ -893,8 +943,9 @@ index 335d66d..1793fdf 100644
 +            if (auto idx = GetCachedTitleInfoIdx(beacon.transmitter_address); idx != -1) {
 +                // update server info from beacon
 +                auto b = GetDLPServerInfoFromRawBeacon(beacon);
-+                scanned_title_info[idx].second.clients_joined =
-+                    b.clients_joined; // we only want to update clients joined
++                auto& known = scanned_title_info[idx].second;
++                known.clients_joined = b.clients_joined;
++                known.last_seen = b.last_seen;
 +                continue;
 +            }
 +            // One at a time. The others send more beacons.
@@ -929,7 +980,7 @@ index 335d66d..1793fdf 100644
      auto uds = GetUDS();
  
      NWM::NetworkInfo net_info;
-@@ -501,64 +498,100 @@ void DLP_Clt_Base::CacheBeaconTitleInfo(Network::WifiPacket& beacon) {
+@@ -501,64 +499,100 @@ void DLP_Clt_Base::CacheBeaconTitleInfo(Network::WifiPacket& beacon) {
      net_info.initialized = true;
      net_info.oui_value = NWM::NintendoOUI;
  
@@ -1074,7 +1125,18 @@ index 335d66d..1793fdf 100644
  
      // parse packets into cached DLPServerInfo and DLPTitleInfo
      auto broad_pk1 = reinterpret_cast<DLPBroadcastPacket1*>(broadcast_packet_idx_buf[0].data());
-@@ -708,6 +741,7 @@ void DLP_Clt_Base::ClientConnectionManager() {
+@@ -647,7 +681,9 @@ DLPServerInfo DLP_Clt_Base::GetDLPServerInfoFromRawBeacon(Network::WifiPacket& b
+     srv_info.max_clients = net_info.max_nodes;
+     srv_info.clients_joined = net_info.total_nodes;
+     srv_info.signal_strength = DLPSignalStrength::Strong;
+-    srv_info.unk5 = 0x6;
++    // The clock of the core that games run on. Another one can be ahead, and then the game would
++    // see a time that hasn't come yet.
++    srv_info.last_seen = system.CoreTiming().GetTimer(0)->GetTicks();
+     // TODO: decrypt node info and load it in here
+     return srv_info;
+ }
+@@ -708,6 +744,7 @@ void DLP_Clt_Base::ClientConnectionManager() {
                      s_body->initialized = true;
                      s_body->unk2 = 0x0;
                      is_downloading_content = false;
@@ -1083,7 +1145,7 @@ index 335d66d..1793fdf 100644
                  } else {
                      // send content needed ack
 diff --git a/src/core/hle/service/dlp/dlp_clt_base.h b/src/core/hle/service/dlp/dlp_clt_base.h
-index 3b03edf..050a39c 100644
+index 3b03edf..8bd88ec 100644
 --- a/src/core/hle/service/dlp/dlp_clt_base.h
 +++ b/src/core/hle/service/dlp/dlp_clt_base.h
 @@ -4,6 +4,7 @@
@@ -1094,7 +1156,17 @@ index 3b03edf..050a39c 100644
  #include "core/hle/kernel/event.h"
  #include "core/hle/kernel/shared_memory.h"
  #include "dlp_base.h"
-@@ -69,10 +70,21 @@ protected:
+@@ -29,8 +30,7 @@ struct DLPServerInfo {
+     u16 unk3;    // node bitmask?
+     u32 padding; // all zeros
+     std::array<DLPNodeInfo, 16> node_info;
+-    u32 unk4;
+-    u32 unk5;
++    u64 last_seen; // in system ticks. Mario Kart 7 drops a server that it thinks is long gone.
+     std::vector<u8> ToBuffer() {
+         std::vector<u8> out;
+         out.resize(sizeof(DLPServerInfo));
+@@ -69,10 +69,21 @@ protected:
                              ///< beacons until at least one tinfo buf element is cleared
      bool is_scanning = false;
      constexpr static inline int beacon_scan_interval_ms = 1000;
@@ -1116,7 +1188,7 @@ index 3b03edf..050a39c 100644
      u64 scan_title_id_filter;
      Network::MacAddress scan_mac_address_filter;
      Network::MacAddress host_mac_address;
-@@ -102,7 +114,10 @@ protected:
+@@ -102,7 +113,10 @@ protected:
      void GenerateChannelHandle();
      u32 GetCltState();
      void BeaconScanCallback(std::uintptr_t user_data, s64 cycles_late);
@@ -1147,7 +1219,7 @@ index c7b23c3..8110ccc 100644
      // HLE func in FS, but this is so small that it
      // doesn't matter
 diff --git a/src/core/hle/service/nwm/nwm_uds.cpp b/src/core/hle/service/nwm/nwm_uds.cpp
-index 8285ef4..0a2290c 100644
+index 8285ef4..01606b9 100644
 --- a/src/core/hle/service/nwm/nwm_uds.cpp
 +++ b/src/core/hle/service/nwm/nwm_uds.cpp
 @@ -22,6 +22,7 @@
@@ -1166,7 +1238,23 @@ index 8285ef4..0a2290c 100644
      if (auto room_member = Network::GetRoomMember().lock()) {
          if (room_member->GetState() == Network::RoomMember::State::Joined ||
              room_member->GetState() == Network::RoomMember::State::Moderator) {
-@@ -554,6 +556,7 @@ void NWM_UDS::OnWifiPacketReceived(const Network::WifiPacket& packet) {
+@@ -277,6 +279,15 @@ void NWM_UDS::HandleEAPoLPacket(const Network::WifiPacket& packet) {
+     } else if (connection_status.status == NetworkStatus::Connecting) {
+         auto logoff = ParseEAPoLLogoffFrame(packet.data);
+ 
++        // This is broadcast, so it may be the answer to another console that is joining right now.
++        // Taking it would give both the same node id. Hosts without this change leave it empty.
++        const auto member = Network::GetRoomMember().lock();
++        if (logoff.client_mac_address != MacAddress{} && member &&
++            logoff.client_mac_address != member->GetMacAddress()) {
++            LOG_DEBUG(Service_NWM, "Ignored the node id of another client");
++            return;
++        }
++
+         network_info.host_mac_address = packet.transmitter_address;
+         network_info.total_nodes = logoff.connected_nodes;
+         network_info.max_nodes = logoff.max_nodes;
+@@ -554,6 +565,7 @@ void NWM_UDS::OnWifiPacketReceived(const Network::WifiPacket& packet) {
      if (!initialized) {
          return;
      }
@@ -1174,6 +1262,18 @@ index 8285ef4..0a2290c 100644
      switch (packet.type) {
      case Network::WifiPacket::PacketType::Beacon:
          HandleBeaconFrame(packet);
+diff --git a/src/core/hle/service/nwm/uds_data.cpp b/src/core/hle/service/nwm/uds_data.cpp
+index 1d66da3..73b54f3 100644
+--- a/src/core/hle/service/nwm/uds_data.cpp
++++ b/src/core/hle/service/nwm/uds_data.cpp
+@@ -346,6 +346,7 @@ std::vector<u8> GenerateEAPoLLogoffFrame(const MacAddress& mac_address, u16 netw
+                                          const NodeList& nodes, u8 max_nodes, u8 total_nodes) {
+     EAPoLLogoffPacket eapol_logoff{};
+     eapol_logoff.assigned_node_id = network_node_id;
++    eapol_logoff.client_mac_address = mac_address;
+     eapol_logoff.connected_nodes = total_nodes;
+     eapol_logoff.max_nodes = max_nodes;
+ 
 diff --git a/src/core/hle/service/ptm/ptm.cpp b/src/core/hle/service/ptm/ptm.cpp
 index e61b74e..17b3879 100644
 --- a/src/core/hle/service/ptm/ptm.cpp
@@ -1300,10 +1400,18 @@ index e07cb01..c44a270 100644
  
      // Then extract the data
 diff --git a/src/network/room_member.cpp b/src/network/room_member.cpp
-index decc4e5..cf467be 100644
+index decc4e5..be78b75 100644
 --- a/src/network/room_member.cpp
 +++ b/src/network/room_member.cpp
-@@ -68,6 +68,10 @@ public:
+@@ -4,6 +4,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <cstring>
+ #include <list>
+ #include <mutex>
+ #include <set>
+@@ -68,6 +69,10 @@ public:
      };
      Callbacks callbacks; ///< All CallbackSets to all events
  
@@ -1314,7 +1422,7 @@ index decc4e5..cf467be 100644
      void MemberLoop();
  
      void StartLoop();
-@@ -106,7 +110,7 @@ public:
+@@ -106,7 +111,7 @@ public:
       * Extracts a WifiPacket from a received ENet packet.
       * @param event The  ENet event that was received.
       */
@@ -1323,7 +1431,7 @@ index decc4e5..cf467be 100644
  
      /**
       * Extracts a chat entry from a received ENet packet and adds it to the chat queue.
-@@ -165,7 +169,7 @@ void RoomMember::RoomMemberImpl::MemberLoop() {
+@@ -165,7 +170,7 @@ void RoomMember::RoomMemberImpl::MemberLoop() {
              case ENET_EVENT_TYPE_RECEIVE:
                  switch (event.packet->data[0]) {
                  case IdWifiPacket:
@@ -1332,7 +1440,7 @@ index decc4e5..cf467be 100644
                      break;
                  case IdChatMessage:
                      HandleChatPacket(&event);
-@@ -314,8 +318,10 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
+@@ -314,8 +319,10 @@ void RoomMember::RoomMemberImpl::HandleRoomInformationPacket(const ENetEvent* ev
      room_information.preferred_game = info.preferred_game;
      room_information.host_username = info.host_username;
  
@@ -1344,7 +1452,7 @@ index decc4e5..cf467be 100644
      member_information.resize(num_members);
  
      for (auto& member : member_information) {
-@@ -348,10 +354,10 @@ void RoomMember::RoomMemberImpl::HandleJoinPacket(const ENetEvent* event) {
+@@ -348,10 +355,10 @@ void RoomMember::RoomMemberImpl::HandleJoinPacket(const ENetEvent* event) {
      packet >> mac_address;
  }
  
@@ -1357,7 +1465,7 @@ index decc4e5..cf467be 100644
  
      // Ignore the first byte, which is the message id.
      packet.IgnoreBytes(sizeof(u8)); // Ignore the message type
-@@ -366,6 +372,8 @@ void RoomMember::RoomMemberImpl::HandleWifiPackets(const ENetEvent* event) {
+@@ -366,6 +373,8 @@ void RoomMember::RoomMemberImpl::HandleWifiPackets(const ENetEvent* event) {
      packet >> wifi_packet.transmitter_address;
      packet >> wifi_packet.destination_address;
      packet >> wifi_packet.data;
@@ -1366,7 +1474,7 @@ index decc4e5..cf467be 100644
  
      Invoke<WifiPacket>(wifi_packet);
  }
-@@ -424,7 +432,8 @@ void RoomMember::RoomMemberImpl::Disconnect() {
+@@ -424,7 +433,8 @@ void RoomMember::RoomMemberImpl::Disconnect() {
      enet_peer_disconnect(server, 0);
  
      ENetEvent event;
@@ -1376,7 +1484,7 @@ index decc4e5..cf467be 100644
          switch (event.type) {
          case ENET_EVENT_TYPE_RECEIVE:
              enet_packet_destroy(event.packet); // Ignore all incoming data
-@@ -505,7 +514,7 @@ RoomMember::RoomMember() : room_member_impl{std::make_unique<RoomMemberImpl>()}
+@@ -505,7 +515,7 @@ RoomMember::RoomMember() : room_member_impl{std::make_unique<RoomMemberImpl>()}
  
  RoomMember::~RoomMember() {
      ASSERT_MSG(!IsConnected(), "RoomMember is being destroyed while connected");
@@ -1385,7 +1493,7 @@ index decc4e5..cf467be 100644
          Leave();
      }
  }
-@@ -569,7 +578,11 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
+@@ -569,7 +579,11 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
      }
  
      ENetEvent event{};
@@ -1398,7 +1506,7 @@ index decc4e5..cf467be 100644
      if (net > 0 && event.type == ENET_EVENT_TYPE_CONNECT) {
          room_member_impl->nickname = nick;
          room_member_impl->StartLoop();
-@@ -582,6 +595,31 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
+@@ -582,6 +596,39 @@ void RoomMember::Join(const std::string& nick, const std::string& console_id_has
      }
  }
  
@@ -1423,14 +1531,22 @@ index decc4e5..cf467be 100644
 +}
 +
 +void RoomMember::ReceiveDirect(const void* data, std::size_t size) {
-+    if (room_member_impl->direct_send)
++    // There is no room that would sort them, so with more than two consoles this also gets the
++    // packets for the others. In front of the destination: message, type, channel, transmitter.
++    constexpr std::size_t destination_at = 3 + sizeof(MacAddress);
++    MacAddress destination;
++    if (!room_member_impl->direct_send || size < destination_at + destination.size())
++        return;
++    std::memcpy(destination.data(), static_cast<const u8*>(data) + destination_at,
++                destination.size());
++    if (destination == BroadcastMac || destination == room_member_impl->mac_address)
 +        room_member_impl->HandleWifiPackets(data, size);
 +}
 +
  bool RoomMember::IsConnected() const {
      return room_member_impl->IsConnected();
  }
-@@ -594,6 +632,10 @@ void RoomMember::SendWifiPacket(const WifiPacket& wifi_packet) {
+@@ -594,6 +641,10 @@ void RoomMember::SendWifiPacket(const WifiPacket& wifi_packet) {
      packet << wifi_packet.transmitter_address;
      packet << wifi_packet.destination_address;
      packet << wifi_packet.data;
@@ -1441,7 +1557,7 @@ index decc4e5..cf467be 100644
      room_member_impl->Send(std::move(packet));
  }
  
-@@ -606,7 +648,7 @@ void RoomMember::SendChatMessage(const std::string& message) {
+@@ -606,7 +657,7 @@ void RoomMember::SendChatMessage(const std::string& message) {
  
  void RoomMember::SendGameInfo(const GameInfo& game_info) {
      room_member_impl->current_game_info = game_info;
@@ -1450,7 +1566,7 @@ index decc4e5..cf467be 100644
          return;
  
      Packet packet;
-@@ -679,12 +721,19 @@ void RoomMember::Unbind(CallbackHandle<T> handle) {
+@@ -679,12 +730,19 @@ void RoomMember::Unbind(CallbackHandle<T> handle) {
  }
  
  void RoomMember::Leave() {

@@ -1530,11 +1530,11 @@ class EmulatorActivity : AppCompatActivity() {
                     else "The core this game is running on can't link. Both phones need the same core, so change it on both.")
                 return@withGame
             }
-            val many = system == ConsoleSystem.NDS
+            val many = system in TWO_SCREENS
             val note = when {
                 homeOptions != null -> "Open the home screen on all phones and link them here. One waits, the others join. Then open PictoChat on all of them, and enter the same chat room. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow."
                 system == ConsoleSystem.NDS -> "All phones run the same game. One waits, the others join, then use the game's local wireless menu. The phone that waited should start the group. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for DS games."
-                system == ConsoleSystem.N3DS -> "Start the game on both phones, link them here, then use the game's own local wireless menu. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for most 3DS games."
+                system == ConsoleSystem.N3DS -> "All phones run the same game. One waits, the others join, then use the game's local wireless menu. The phone that waited should start the group. Use Wi-Fi or one phone's hotspot, as Bluetooth is too slow for most 3DS games."
                 coreId in LinkManager.RUNS_BOTH -> "Start the game on both phones. One waits, the other joins, then use the game's own multiplayer menu. For two different games, like two versions that trade, both phones need both games."
                 else -> "This core only stands in for the wireless adapter, which few games use. For all the others, change the core on both phones."
             }
@@ -1567,7 +1567,7 @@ class EmulatorActivity : AppCompatActivity() {
                 return@withGame
             }
             ActionSheet.show(this, "Network", listOf(
-                SheetRow(R.drawable.ic_link, "A phone nearby", "Two phones on the same Wi-Fi or hotspot") { showLinkDialog() },
+                SheetRow(R.drawable.ic_link, "Phones nearby", "Up to 8 on the same Wi-Fi or hotspot") { showLinkDialog() },
                 SheetRow(R.drawable.ic_search, "Find a public room", "Play with strangers over the internet. The list comes from a fan's server, which sees your internet address.") { findRooms() },
                 SheetRow(R.drawable.ic_wifi, "Join by address", "A friend's room, on your Wi-Fi or over the internet") { askForRoom() }
             ), "They all work with the game's local wireless menu. The game's own internet menu doesn't work, as Emberdeck can't use online servers for the 3DS.")
