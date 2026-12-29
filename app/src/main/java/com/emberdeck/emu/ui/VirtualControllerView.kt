@@ -175,6 +175,13 @@ class VirtualControllerView @JvmOverloads constructor(
 
     /** The top middle of a free place for something [w] x [h] on the console body, or null if it has to go over the picture. */
     fun freeSpot(w: Int, h: Int): PointF? {
+        if (portrait && consoleSystem.fold != null) {
+            // Between the shoulder buttons, so that the screens can start right below the camera
+            val row = buttons.filter { it.slot == Slot.SHOULDER_LEFT || it.slot == Slot.SHOULDER_RIGHT }.minOfOrNull { it.cy } ?: return null
+            val y = max(row - h / 2f, frame.shellTop.toFloat())
+            val spot = RectF((width - w) / 2f, y, (width + w) / 2f, y + h)
+            return if (pieces().none { RectF.intersects(bounds(it), spot) }) PointF(width / 2f, y) else null
+        }
         if (!grips || w > frame.side - unit * 0.1f) return null
         val taken = pieces().map(::bounds)
         // Under the shoulder buttons, above whatever comes next
@@ -454,7 +461,7 @@ class VirtualControllerView @JvmOverloads constructor(
         if (w <= 0 || h <= 0) return
         val dp = resources.displayMetrics.density
         val twoScreens = consoleSystem == ConsoleSystem.NDS || consoleSystem == ConsoleSystem.N3DS
-        fun device(wrap: Boolean) = DeviceLayout(w, h, aspect, topInset, min(8 * dp, w * 0.02f).toInt(), twoScreens, wrap)
+        fun device(wrap: Boolean) = DeviceLayout(w, h, aspect, topInset, min(8 * dp, w * 0.02f).toInt(), twoScreens, ((if (sticks.isEmpty()) 320 else 345) * dp).toInt(), wrap)
         frame = device(wrap = showGrips)
         portrait = frame.portrait
         val top = if (portrait) frame.shellTop.toFloat() else 0f

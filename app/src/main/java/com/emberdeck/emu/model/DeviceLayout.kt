@@ -14,6 +14,8 @@ class DeviceLayout(
     /** Between the glass and the controls when upright. */
     gap: Int,
     twoScreens: Boolean,
+    /** What the controls need below two stacked screens. The rest of a tall phone goes to the picture. */
+    controls: Int = Int.MAX_VALUE,
     /** Sideways, whether the body goes around the picture. Without it the picture is as big as it can be. */
     wrap: Boolean = true
 ) {
@@ -36,7 +38,7 @@ class DeviceLayout(
             rim = (width * (if (twoScreens) 0.012f else 0.022f)).toInt()
             strip = if (twoScreens) 0 else (width * 0.05f).toInt()
             val body = (width * (if (twoScreens) 0.012f else 0.022f)).toInt()
-            val lowest = (height * (if (twoScreens) 0.62f else 0.56f)).toInt()
+            val lowest = if (twoScreens) (height - controls).coerceIn((height * 0.62f).toInt(), (height * 0.70f).toInt()) else (height * 0.56f).toInt()
             val around = top + 2 * rim + strip + gap
             val fullWidth = width - 2 * (rim + body)
             val room = (lowest - around).coerceAtLeast(1)

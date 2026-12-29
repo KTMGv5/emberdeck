@@ -28,6 +28,18 @@ class DeviceLayoutTest {
     }
 
     @Test
+    fun aTallPhoneGivesTwoScreensMoreRoom() {
+        val aspect = ConsoleSystem.NDS.pictureAspect
+        fun screens(h: Int, controls: Int) = DeviceLayout(1440, h, aspect, 150, 25, true, controls)
+        val tall = screens(3120, 1024)
+        assertTrue(tall.pictureWidth > 1440 * 0.75f)
+        assertTrue(tall.shellTop <= 3120 - 1024 + 1)
+        // Never too little for the controls, whatever they say
+        assertTrue(screens(3120, 100).shellTop <= 3120 * 0.70f + 1)
+        assertEquals(screens(2400, 5000).pictureHeight, DeviceLayout(1440, 2400, aspect, 150, 25, true).pictureHeight)
+    }
+
+    @Test
     fun uprightTheBodyMeetsThePicture() {
         val gbc = layout(1080, 2340, 10f / 9)
         // Glass, a name below it, and a gap

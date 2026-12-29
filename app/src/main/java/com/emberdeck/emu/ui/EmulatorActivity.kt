@@ -381,7 +381,8 @@ class EmulatorActivity : AppCompatActivity() {
         // With touch controls hidden the picture can use the whole screen
         if (pictureAspect == 0f) pictureAspect = system.pictureAspect
         val ctrl = binding.virtualController
-        ctrl.setPicture(pictureAspect, top, cutout.left, cutout.right)
+        // Two screens need the height, so there the quick buttons go between the controls
+        ctrl.setPicture(pictureAspect, if (portrait && system.fold != null) cutout.top + (6 * dp).toInt() else top, cutout.left, cutout.right)
         placeQuickBar(barTop)
         // The picture goes exactly into the hole of the console body
         val body = touchControlsVisible && ctrl.width == w && ctrl.height == h
@@ -395,7 +396,7 @@ class EmulatorActivity : AppCompatActivity() {
         if (menuOpen) refreshSlots()
     }
 
-    /** Over the picture, or beside it if the console body has room there. */
+    /** Over the picture, or on the console body if it has room. */
     private fun placeQuickBar(barTop: Int) {
         val bar = binding.quickBar
         val spot = if (touchControlsVisible) binding.virtualController.freeSpot(bar.width, bar.height) else null
