@@ -253,7 +253,6 @@ class EmulatorActivity : AppCompatActivity() {
         applyFilter(settings.getShader(system))
         pictureScale = if (system.detailOption == null) 1 else settings.getDetail(system)
         NativeEmulator.nativeSetPictureScale(pictureScale)
-        NativeEmulator.nativeSetAmbient(settings.ambientGlow)
         NativeEmulator.nativeSetMuted(false)
         binding.virtualController.hapticsEnabled = settings.haptics
         binding.virtualController.onMenu = { if (!menuOpen) openMenu() }
@@ -261,6 +260,10 @@ class EmulatorActivity : AppCompatActivity() {
         binding.virtualController.onMic = ::pressMic
         binding.virtualController.touchesGame = { x, y -> system.hasTouchPointer && game.isOnPicture(x, y) }
         binding.root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
+        }
+        // They can get their size later than the rest, if they were hidden while the phone turned
+        binding.virtualController.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) binding.root.post { placePicture() }
         }
         binding.quickBar.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
@@ -388,12 +391,21 @@ class EmulatorActivity : AppCompatActivity() {
         val body = touchControlsVisible && ctrl.width == w && ctrl.height == h
         NativeEmulator.nativeSetPictureInsets(if (body) ctrl.frame.topInset else top, if (body) ctrl.frame.bottomInset else 0)
 
+        applyGlow()
+
         val side = ((if (portrait) 16 else 44) * dp).toInt()
         fitTiles(w - 2 * side)
         val edge = (14 * dp).toInt()
         binding.layoutEditor.root.updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = barTop }
         binding.pauseMenu.menuContent.setPadding(side, edge + if (portrait) cutout.top else 0, side, edge)
         if (menuOpen) refreshSlots()
+    }
+
+    /** The console body covers everything around the picture, but a TV doesn't show the body. */
+    private fun applyGlow() {
+        val canBeSeen = !touchControlsVisible || binding.virtualController.isFloating || tv.name != null
+        NativeEmulator.nativeSetAmbient(settings.ambientGlow && canBeSeen)
+        glowTile?.visibility = if (canBeSeen) View.VISIBLE else View.GONE
     }
 
     /** Over the picture, or on the console body if it has room. */
@@ -898,9 +910,9 @@ class EmulatorActivity : AppCompatActivity() {
             settings.setDiagonals(romId, it)
             binding.virtualController.diagonals = it
         }
-        addOption(R.drawable.ic_glow, "Ambient glow", settings.ambientGlow) {
+        glowTile = addOption(R.drawable.ic_glow, "Ambient glow", settings.ambientGlow) {
             settings.ambientGlow = it
-            NativeEmulator.nativeSetAmbient(it)
+            applyGlow()
         }
         if (system.colorOptions(true).isNotEmpty()) {
             colorsTile = addOption(R.drawable.ic_palette, "Original colors", settings.getRealColors(system)) {
@@ -912,6 +924,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private var motionTile: MaterialButton? = null
     private var abTile: MaterialButton? = null
+    private var glowTile: MaterialButton? = null
     private var colorsTile: MaterialButton? = null
 
     /** The switch that keeps changes to this game. */
@@ -1124,6 +1137,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     private val tv by lazy {
         TvOutput(this, gameView) { name ->
+            binding.root.post { applyGlow() }
             if (name != null) Toast.makeText(this, "The game is on $name. Your phone is the controller.", Toast.LENGTH_LONG).show()
         }
     }

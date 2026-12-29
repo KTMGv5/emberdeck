@@ -356,7 +356,7 @@ class HomeActivity : AppCompatActivity() {
             SheetRow(R.drawable.ic_vibration, "Vibration", on = settings.haptics) { settings.haptics = it },
             SheetRow(R.drawable.ic_gamepad, "Controller buttons", "Choose what each one does") { PadRemap.choose(this) },
             SheetRow(R.drawable.ic_eye, "Hide touch controls", "While a controller is connected", on = settings.hideWithPad) { settings.hideWithPad = it },
-            SheetRow(R.drawable.ic_glow, "Ambient glow", "Colors of the game around the picture", on = settings.ambientGlow) { settings.ambientGlow = it },
+            SheetRow(R.drawable.ic_glow, "Ambient glow", "Around the picture when no console body is shown", on = settings.ambientGlow) { settings.ambientGlow = it },
             SheetRow(R.drawable.ic_trophy, "RetroAchievements", if (account.isSignedIn) "Signed in as ${account.user}" else "Not signed in") { showAchievementAccount() },
             SheetRow(R.drawable.ic_bluetooth, "Bluetooth link play", "Allow it for trading between phones") { requestMultiplayerPermissions() },
             SheetRow.heading("App"),
