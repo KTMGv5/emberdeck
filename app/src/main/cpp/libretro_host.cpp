@@ -176,6 +176,8 @@ bool LibretroHost::loadCoreAndGame(
     fn_room_join_ = reinterpret_cast<decltype(fn_room_join_)>(dlsym(dlHandle_, "emberdeck_room_join"));
     fn_room_leave_ = reinterpret_cast<decltype(fn_room_leave_)>(dlsym(dlHandle_, "emberdeck_room_leave"));
     fn_room_status_ = reinterpret_cast<decltype(fn_room_status_)>(dlsym(dlHandle_, "emberdeck_room_status"));
+    fn_mii_request_ = reinterpret_cast<decltype(fn_mii_request_)>(dlsym(dlHandle_, "emberdeck_mii_request"));
+    fn_mii_answer_ = reinterpret_cast<decltype(fn_mii_answer_)>(dlsym(dlHandle_, "emberdeck_mii_answer"));
     fn_link_delay_ = reinterpret_cast<int (*)()>(dlsym(dlHandle_, "emberdeck_link_delay"));
     fn_link_partner_game_ = reinterpret_cast<void (*)(const void *, size_t)>(dlsym(dlHandle_, "emberdeck_link_partner_game"));
 
@@ -753,6 +755,12 @@ bool LibretroHost::loadSRAM(const std::string &path) {
 int LibretroHost::linkStatus() { return fn_link_status_ ? fn_link_status_() : -1; }
 
 int LibretroHost::roomStatus() { return fn_room_status_ ? fn_room_status_() : -1; }
+
+const char *LibretroHost::miiRequest() { return fn_mii_request_ && fn_mii_answer_ && gameLoaded_.load() ? fn_mii_request_() : nullptr; }
+
+void LibretroHost::answerMii(const void *data, size_t size) {
+    if (fn_mii_answer_ && gameLoaded_.load()) fn_mii_answer_(data, size);
+}
 
 void LibretroHost::joinRoom(const std::string &name, const std::string &host, unsigned port, const std::string &password) {
     if (!fn_room_join_ || !gameLoaded_.load()) return;

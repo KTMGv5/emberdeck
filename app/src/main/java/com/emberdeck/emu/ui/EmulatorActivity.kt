@@ -1,5 +1,6 @@
 package com.emberdeck.emu.ui
 
+import android.app.Dialog
 import android.animation.ValueAnimator
 import android.Manifest
 import android.annotation.SuppressLint
@@ -61,6 +62,9 @@ import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
 import com.emberdeck.emu.model.ConsoleLights
 import com.emberdeck.emu.model.ConsoleSystem
+import com.emberdeck.emu.model.Mii
+import com.emberdeck.emu.model.MiiList
+import com.emberdeck.emu.model.MiiRequest
 import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.DsServer
@@ -129,6 +133,8 @@ class EmulatorActivity : AppCompatActivity() {
     private var autoSaveJob: Job? = null
     private var followJob: Job? = null
     private var lightsJob: Job? = null
+    private var miiJob: Job? = null
+    private var miiPicker: Dialog? = null
     private var onlineJob: Job? = null
     private val online = OnlineWatch()
     /** Set if this is the DS's or DSi's own menu, and not a game. */
@@ -357,6 +363,15 @@ class EmulatorActivity : AppCompatActivity() {
                 }
             }
         }
+        miiJob?.cancel()
+        if (system == ConsoleSystem.N3DS) miiJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(400L)
+                if (gameStarted && !menuOpen && !editing && miiPicker == null) game.withGame({ NativeEmulator.nativeMiiRequest() }) { bytes ->
+                    if (isActive && !menuOpen && !editing && miiPicker == null) bytes?.let(MiiRequest::read)?.let(::pickMii)
+                }
+            }
+        }
         // Not for players who have switched off animations
         lightsJob?.cancel()
         if (system.fold != null && ValueAnimator.areAnimatorsEnabled()) lightsJob = lifecycleScope.launch {
@@ -379,6 +394,7 @@ class EmulatorActivity : AppCompatActivity() {
         pads.releaseAll() // their release would go to another app
         followJob?.cancel()
         lightsJob?.cancel()
+        miiJob?.cancel()
         onlineJob?.cancel()
         motion.stop()
         stopMic()
@@ -414,6 +430,7 @@ class EmulatorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         autoSaveJob?.cancel()
+        miiPicker?.dismiss()
         if (::linkManager.isInitialized) linkManager.stop()
         NativeEmulator.rumbleListener = null
         NativeEmulator.achievementRequestListener = null
@@ -1211,6 +1228,32 @@ class EmulatorActivity : AppCompatActivity() {
         val perRow = ((width + gap) / (112 * dp + gap)).toInt().coerceAtLeast(3)
         for (group in listOf(binding.pauseMenu.tileActions, binding.pauseMenu.tileOptions)) {
             for (tile in group.children) tile.updateLayoutParams { this.width = (width - gap * (perRow - 1)) / perRow }
+        }
+    }
+
+    /** The game waits for a Mii, and goes on once it has one. */
+    private fun pickMii(request: MiiRequest) {
+        game.paused = !NativeEmulator.nativeIsLinkActive()
+        pads.releaseAll()
+        setSticks(0f, 0f, 0f, 0f)
+        binding.virtualController.releaseAll()
+        fun done() {
+            miiPicker?.dismiss()
+            miiPicker = null
+        }
+        fun answer(mii: Mii?) {
+            done()
+            game.withGame({ NativeEmulator.nativeAnswerMii(mii?.bytes) })
+            game.paused = false
+        }
+        miiPicker = MiiScreen.dialog(this) { context ->
+            MiiScreen(this, context, MiiList(coreManager.savesDir), request, onLeave = {
+                if (request.canCancel) answer(null) else {
+                    // The only way out is the game's end. Resuming brings this back.
+                    done()
+                    openMenu()
+                }
+            }, onChosen = ::answer)
         }
     }
 

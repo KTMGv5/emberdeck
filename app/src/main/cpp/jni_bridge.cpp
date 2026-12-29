@@ -418,6 +418,25 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeRoomStatus(JNIEnv * /*env*/, jo
     return gHost.roomStatus();
 }
 
+// Bytes, as the game's text may hold what JNI's own strings can't
+JNIEXPORT jbyteArray JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeMiiRequest(JNIEnv *env, jobject /*thiz*/) {
+    const char *request = gHost.miiRequest();
+    if (!request) return nullptr;
+    const auto size = static_cast<jsize>(strlen(request));
+    jbyteArray result = env->NewByteArray(size);
+    if (result) env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(request));
+    return result;
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeAnswerMii(JNIEnv *env, jobject /*thiz*/, jbyteArray mii) {
+    if (!mii) return gHost.answerMii(nullptr, 0);
+    std::vector<jbyte> data(static_cast<size_t>(env->GetArrayLength(mii)));
+    env->GetByteArrayRegion(mii, 0, static_cast<jsize>(data.size()), data.data());
+    gHost.answerMii(data.data(), data.size());
+}
+
 // Returns [width, height, ARGB pixels...] or null when no frame has been drawn yet
 JNIEXPORT jintArray JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeCaptureFrame(JNIEnv *env, jobject /*thiz*/) {

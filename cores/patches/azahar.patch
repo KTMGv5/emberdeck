@@ -260,7 +260,7 @@ index 5a589f3..b1e4b1e 100644
  if(ENABLE_VULKAN)
    target_link_libraries(citra_libretro PRIVATE sirit vulkan-headers vma)
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..7a354ef 100644
+index 3acf136..ddda111 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
 @@ -3,6 +3,7 @@
@@ -271,16 +271,17 @@ index 3acf136..7a354ef 100644
  #include <list>
  #include <numeric>
  #include <vector>
-@@ -45,6 +46,8 @@
+@@ -45,13 +46,17 @@
  #include "common/settings.h"
  #include "common/string_util.h"
  #include "core/core.h"
 +#include "core/hle/service/cfg/cfg.h"
 +#include "core/hle/service/wireless_light.h"
  #include "core/frontend/applets/default_applets.h"
++#include "core/frontend/applets/mii_selector.h"
  #include "core/frontend/image_interface.h"
  #include "core/hle/kernel/kernel.h"
-@@ -52,6 +55,7 @@
+ #include "core/hle/kernel/memory.h"
  #include "core/hle/kernel/process.h"
  #include "core/loader/loader.h"
  #include "core/memory.h"
@@ -288,7 +289,59 @@ index 3acf136..7a354ef 100644
  
  #ifdef HAVE_LIBRETRO_VFS
  #include <streams/file_stream_transforms.h>
-@@ -98,6 +102,7 @@ void retro_init() {
+@@ -78,6 +83,42 @@ public:
+ 
+ CitraLibRetro* emu_instance;
+ 
++/// Lets the app ask the player which Mii a game gets. Everything happens on the frontend's thread.
++class PlayerMiiSelector final : public Frontend::MiiSelector {
++public:
++    void Setup(const Frontend::MiiSelectorConfig& config_) override {
++        MiiSelector::Setup(config_);
++        if (!frontend_asks) {
++            Answer(nullptr);
++            return;
++        }
++        request = config.enable_cancel_button ? "1\n" : "0\n";
++        request += std::to_string(config.initially_selected_mii_index) + '\n';
++        for (const u8 mii : config.allowed)
++            request += mii ? '1' : '0';
++        request += '\n' + config.title;
++        waiting = true;
++    }
++
++    bool DataReady() const override {
++        return !waiting;
++    }
++
++    void Answer(const Mii::MiiData* mii, bool cancelled = false) {
++        waiting = false;
++        Finalize(cancelled ? 1 : 0,
++                 mii ? *mii
++                     : Mii::MiiData(
++                           HLE::Applets::MiiSelector::GetStandardMiiResult().selected_mii_data));
++    }
++
++    bool frontend_asks = false; ///< Or a game would wait forever in a frontend without this
++    bool waiting = false;
++    std::string request;
++};
++
++static const std::shared_ptr<PlayerMiiSelector> mii_selector = std::make_shared<PlayerMiiSelector>();
++
+ void retro_init() {
+     emu_instance = new CitraLibRetro();
+     Common::Log::LibRetroStart(LibRetro::GetLoggingBackend());
+@@ -92,12 +133,16 @@ void retro_init() {
+ 
+     // Setup default, stub handlers for HLE applets
+     Frontend::RegisterDefaultApplets(Core::System::GetInstance());
++    mii_selector->frontend_asks = false;
++    mii_selector->waiting = false;
++    Core::System::GetInstance().RegisterMiiSelector(mii_selector);
+ 
+     // Register generic image interface
+     Core::System::GetInstance().RegisterImageInterface(
          std::make_shared<Frontend::ImageInterface>());
  
      LibRetro::Input::Init();
@@ -296,7 +349,7 @@ index 3acf136..7a354ef 100644
  }
  
  void retro_deinit() {
-@@ -106,6 +111,7 @@ void retro_deinit() {
+@@ -106,6 +151,7 @@ void retro_deinit() {
          Core::System::GetInstance().Shutdown();
      }
  
@@ -304,7 +357,7 @@ index 3acf136..7a354ef 100644
      LibRetro::Input::Shutdown();
  
      delete emu_instance;
-@@ -292,6 +298,22 @@ static void UpdateVideoViews() {
+@@ -292,6 +338,22 @@ static void UpdateVideoViews() {
  /**
   * libretro callback; Called every game tick.
   */
@@ -327,7 +380,7 @@ index 3acf136..7a354ef 100644
  void retro_run() {
      if (!emu_instance->game_loaded) {
          // Game failed to load (e.g. encrypted ROM, bad path).
-@@ -347,6 +369,7 @@ void retro_run() {
+@@ -347,6 +409,7 @@ void retro_run() {
          screen_swap_button_state = screen_swap_btn;
      }
  
@@ -335,7 +388,15 @@ index 3acf136..7a354ef 100644
      UpdateVideoViews();
  
  #ifdef ENABLE_OPENGL
-@@ -589,6 +612,78 @@ void retro_reset() {
+@@ -581,6 +644,7 @@ static void context_destroy() {
+ 
+ void retro_reset() {
+     LOG_DEBUG(Frontend, "retro_reset");
++    mii_selector->waiting = false;
+     Core::System::GetInstance().Shutdown();
+     emu_instance->game_loaded = do_load_game();
+     emu_instance->first_run_loop = true;
+@@ -589,6 +653,99 @@ void retro_reset() {
  /**
   * libretro callback; Called when a game is to be loaded.
   */
@@ -411,10 +472,31 @@ index 3acf136..7a354ef 100644
 +    }
 +}
 +
++/// What a game wants while it waits for a Mii, or null. Four lines: whether the player can cancel, the
++/// place of the Mii to start at, a 0 or 1 for each place in the list, and the title. A frontend that
++/// calls this has to answer. Not part of libretro.
++extern "C" RETRO_API const char* emberdeck_mii_request() {
++    mii_selector->frontend_asks = true;
++    return mii_selector->waiting ? mii_selector->request.c_str() : nullptr;
++}
++
++/// The 92 bytes of the chosen Mii, or null if the player cancelled.
++extern "C" RETRO_API void emberdeck_mii_answer(const void* data, size_t size) {
++    if (!mii_selector->waiting)
++        return;
++    Mii::MiiData mii;
++    if (!data || size != sizeof(mii)) {
++        mii_selector->Answer(nullptr, true);
++        return;
++    }
++    std::memcpy(&mii, data, sizeof(mii));
++    mii_selector->Answer(&mii);
++}
++
  bool retro_load_game(const struct retro_game_info* info) {
      LOG_INFO(Frontend, "Starting Azahar RetroArch game...");
  
-@@ -602,6 +697,7 @@ bool retro_load_game(const struct retro_game_info* info) {
+@@ -602,6 +759,7 @@ bool retro_load_game(const struct retro_game_info* info) {
  #endif
  
      UpdateSettings();
@@ -422,16 +504,37 @@ index 3acf136..7a354ef 100644
  
      // If using HW rendering, don't actually load the game here. azahar wants
      // the graphics context ready and available before calling System::Load.
-@@ -723,6 +819,9 @@ bool retro_load_game(const struct retro_game_info* info) {
+@@ -723,6 +881,10 @@ bool retro_load_game(const struct retro_game_info* info) {
  
  void retro_unload_game() {
      LOG_DEBUG(Frontend, "Unloading game...");
++    mii_selector->waiting = false;
 +    // Its packets come on a thread of their own, and must not reach a game that is going away
 +    if (auto member = Network::GetRoomMember().lock())
 +        member->Leave();
      Core::System::GetInstance().Shutdown();
      // The mode outlives retro_deinit() while the core stays loaded.
      LibRetro::VideoViews::SetCurrentMode({});
+@@ -789,6 +951,11 @@ size_t retro_serialize_size() {
+     auto& system = Core::System::GetInstance();
+     if (!system.IsPoweredOn())
+         return 0;
++    // States don't hold the selector, so the game would never get its answer
++    if (mii_selector->waiting) {
++        savestate.reset();
++        return 0;
++    }
+ 
+     if (!DrainAsyncOperations(system)) {
+         savestate.reset();
+@@ -825,6 +992,7 @@ bool retro_unserialize(const void* data, size_t size) {
+     }
+ 
+     try {
++        mii_selector->waiting = false;
+         return system.LoadStateBuffer({static_cast<const u8*>(data), size});
+     } catch (const std::exception& e) {
+         LOG_ERROR(Frontend, "Error loading state: {}", e.what());
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
 index c3061d2..5df11a4 100644
 --- a/src/citra_libretro/core_settings.cpp
@@ -564,6 +667,68 @@ index aedf7ef..fbbb91f 100644
  
      // Recreate output texture with new dimensions
      CreateOutputTexture(width, height);
+diff --git a/src/core/frontend/applets/mii_selector.h b/src/core/frontend/applets/mii_selector.h
+index 775c698..f292356 100644
+--- a/src/core/frontend/applets/mii_selector.h
++++ b/src/core/frontend/applets/mii_selector.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include <array>
+ #include <memory>
+ #include <string>
+ #include "core/hle/applets/mii_selector.h"
+@@ -20,6 +21,7 @@ struct MiiSelectorConfig {
+     bool enable_cancel_button;
+     std::string title;
+     u32 initially_selected_mii_index;
++    std::array<u8, 0x64> allowed; ///< Which of the player's Miis the game takes, by their place
+ };
+ 
+ struct MiiSelectorData {
+@@ -34,6 +36,11 @@ public:
+         config = MiiSelectorConfig(config_);
+     }
+ 
++    /// False while the player is still choosing
++    virtual bool DataReady() const {
++        return true;
++    }
++
+     const MiiSelectorData& ReceiveData() const {
+         return data;
+     }
+diff --git a/src/core/hle/applets/mii_selector.cpp b/src/core/hle/applets/mii_selector.cpp
+index 4504819..d7c8b8e 100644
+--- a/src/core/hle/applets/mii_selector.cpp
++++ b/src/core/hle/applets/mii_selector.cpp
+@@ -67,14 +67,14 @@ Result MiiSelector::Start(const Service::APT::MessageParameter& parameter) {
+ }
+ 
+ void MiiSelector::Update() {
++    if (!frontend_applet->DataReady())
++        return;
++
+     using namespace Frontend;
+     const MiiSelectorData& data = frontend_applet->ReceiveData();
+     result.return_code = data.return_code;
+     result.selected_mii_data = data.mii;
+     result.selected_guest_mii_index = 0xFFFFFFFF;
+-
+-    // TODO(Subv): We're finalizing the applet immediately after it's started,
+-    // but we should defer this call until after all the input has been collected.
+     Finalize();
+ }
+ 
+@@ -131,6 +131,7 @@ Frontend::MiiSelectorConfig MiiSelector::ToFrontendConfig(const MiiConfig& confi
+     frontend_config.enable_cancel_button = config.enable_cancel_button == 1;
+     frontend_config.title = Common::UTF16BufferToUTF8(config.title);
+     frontend_config.initially_selected_mii_index = config.initially_selected_mii_index;
++    frontend_config.allowed = config.user_mii_whitelist;
+     return frontend_config;
+ }
+ } // namespace HLE::Applets
 diff --git a/src/core/hle/service/nwm/nwm_uds.cpp b/src/core/hle/service/nwm/nwm_uds.cpp
 index 8285ef4..0a2290c 100644
 --- a/src/core/hle/service/nwm/nwm_uds.cpp
@@ -592,6 +757,32 @@ index 8285ef4..0a2290c 100644
      switch (packet.type) {
      case Network::WifiPacket::PacketType::Beacon:
          HandleBeaconFrame(packet);
+diff --git a/src/core/hle/service/ptm/ptm.cpp b/src/core/hle/service/ptm/ptm.cpp
+index e61b74e..17b3879 100644
+--- a/src/core/hle/service/ptm/ptm.cpp
++++ b/src/core/hle/service/ptm/ptm.cpp
+@@ -224,6 +224,8 @@ static void WriteGameCoinData(GameCoin gamecoin_data) {
+     } else {
+         ASSERT_MSG(archive_result.Succeeded(), "Could not open the PTM SharedExtSaveData archive!");
+         archive = std::move(archive_result).Unwrap();
++        // Does nothing if there is one. The folder can be older, as the Miis are in it too
++        archive->CreateFile(gamecoin_path, sizeof(GameCoin));
+     }
+ 
+     FileSys::Mode open_mode = {};
+@@ -276,7 +278,11 @@ Module::Module(Core::System& system_) : system(system_) {
+     const FileSys::Path archive_path(ptm_shared_extdata_id);
+     const auto archive_result = extdata_archive_factory.Open(archive_path, 0);
+     // If the archive didn't exist, write the default game coin file
+-    if (archive_result.Code() == FileSys::ResultNotFormatted) {
++    FileSys::Mode read_mode{};
++    read_mode.read_flag.Assign(1);
++    if (archive_result.Code() == FileSys::ResultNotFormatted ||
++        (archive_result.Succeeded() &&
++         !(*archive_result)->OpenFile("/gamecoin.dat", read_mode).Succeeded())) {
+         WriteGameCoinData(default_game_coin);
+     }
+ 
 diff --git a/src/core/hle/service/soc/soc_u.cpp b/src/core/hle/service/soc/soc_u.cpp
 index 8b24714..d405098 100644
 --- a/src/core/hle/service/soc/soc_u.cpp

@@ -155,6 +155,10 @@ object NativeEmulator {
     external fun nativeLeaveRoom()
     /** -1 if the core has no rooms, 0 outside, 1 while joining, 2 inside, and from 10 on why it ended. */
     external fun nativeRoomStatus(): Int
+    /** GL thread only, as is the next. What a 3DS game waiting for a Mii wants, see MiiRequest, or null. Whoever asks has to answer. */
+    external fun nativeMiiRequest(): ByteArray?
+    /** The 92 bytes of the chosen Mii, or null to cancel. */
+    external fun nativeAnswerMii(mii: ByteArray?)
     /** GL thread only. Returns [width, height, ARGB pixels...]. */
     external fun nativeCaptureFrame(): IntArray?
 

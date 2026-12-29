@@ -132,6 +132,9 @@ public:
     void joinRoom(const std::string &name, const std::string &host, unsigned port, const std::string &password);
     void leaveRoom();
     int roomStatus();
+    /** What a 3DS game that waits for a Mii wants, or null. See emberdeck_mii_request in the core. */
+    const char *miiRequest();
+    void answerMii(const void *data, size_t size);
     /** Linked with a phone or in a room, so this game can't stop or change its speed. */
     bool isLinked() const { return inRoom_ || gNetpacketBridge.isSessionActive(); }
     // The other phone's game, for cores that run both consoles. An empty path means it's the same game.
@@ -191,6 +194,8 @@ private:
     void (*fn_room_join_)(const char *, const char *, unsigned, const char *) = nullptr;
     void (*fn_room_leave_)() = nullptr;
     int (*fn_room_status_)() = nullptr;
+    const char *(*fn_mii_request_)() = nullptr;
+    void (*fn_mii_answer_)(const void *, size_t) = nullptr;
     std::atomic<bool> inRoom_{false};
     void (*fn_link_partner_game_)(const void *, size_t) = nullptr;
     std::vector<uint8_t> linkPartner_;
