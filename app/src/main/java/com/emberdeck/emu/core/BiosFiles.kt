@@ -35,6 +35,22 @@ object BiosFiles {
         mark.decodeToString() == NAND_MARK
     }
 
+    /**
+     * Most copies of the DSi's boot ROMs lack the second half, which the console hides while it starts.
+     * The DS core tells them by the same numbers.
+     */
+    fun isPartOfDsiBios(content: ByteArray): Boolean {
+        if (content.size != 65536) return false
+        val full = when (sum(content, 32768)) {
+            0x11E7C1EAL -> 0xBAE84F6CL // ARM9
+            0x5434691DL -> 0x4316CC42L // ARM7
+            else -> return false
+        }
+        return sum(content, content.size) != full
+    }
+
+    private fun sum(content: ByteArray, length: Int) = CRC32().apply { update(content, 0, length) }.value
+
     /** What the cores we have ask for by name. */
     private val known = setOf(
         "gb_bios.bin", "gbc_bios.bin", "gba_bios.bin", "sgb_bios.bin", "sgb2_bios.bin", "dmg_boot.bin", "cgb_boot.bin",

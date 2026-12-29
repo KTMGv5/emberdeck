@@ -18,6 +18,17 @@ enum class DsHome(val title: String, private val type: String) {
 
     fun isReady(system: File) = missing(system).isEmpty()
 
+    /**
+     * The files that are there but lack a part, if it can't start because of that. The DS core also looks for
+     * the start key inside the files, so this is no reason to refuse to try.
+     */
+    fun incomplete(system: File): List<String> =
+        if (this == DS || File(system, "dsi_boot2.key").length() == 16L) emptyList()
+        else listOf(7, 9).filter { part ->
+            val bios = File(system, "dsi_bios$part.bin")
+            bios.length() == 65536L && runCatching { BiosFiles.isPartOfDsiBios(bios.readBytes()) }.getOrDefault(false)
+        }.map { "DSi BIOS, ARM$it part" }
+
     private val needs: List<Pair<String, (File) -> Boolean>>
         get() = listOf<Pair<String, (File) -> Boolean>>(
             "DS BIOS, ARM7 part" to { File(it, "bios7.bin").length() == 16384L },

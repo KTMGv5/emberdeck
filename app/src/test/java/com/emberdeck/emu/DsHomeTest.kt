@@ -10,6 +10,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.zip.CRC32
 
 class DsHomeTest {
     @get:Rule val folder = TemporaryFolder()
@@ -61,6 +62,37 @@ class DsHomeTest {
         assertEquals("firmware", DsHome.usual(folder.root)["melonds_mac_address_mode"])
         file.writeText("half")
         assertTrue(DsHome.address(file).length == 17)
+    }
+
+    /** 32 KB with the sum that the first half of a real boot ROM has. */
+    private fun half(sum: Long): ByteArray {
+        val table = LongArray(256) { n -> (0 until 8).fold(n.toLong()) { c, _ -> if (c and 1L == 1L) 0xEDB88320L xor (c shr 1) else c shr 1 } }
+        val half = ByteArray(32768)
+        val before = CRC32().apply { update(half, 0, 32764) }.value xor 0xFFFFFFFFL
+        var wanted = sum xor 0xFFFFFFFFL
+        repeat(4) {
+            val n = table.indexOfFirst { it shr 24 == wanted shr 24 }
+            wanted = ((wanted xor table[n]) shl 8 and 0xFFFFFFFFL) or n.toLong()
+        }
+        val last = wanted xor before
+        for (i in 0 until 4) half[32764 + i] = (last shr 8 * i).toByte()
+        return half
+    }
+
+    @Test
+    fun saysWhichDsiBiosFilesLackTheirSecondHalf() {
+        val arm7 = half(0x5434691DL)
+        assertEquals(0x5434691DL, CRC32().apply { update(arm7) }.value)
+        assertTrue(DsHome.DSI.incomplete(folder.root).isEmpty())
+        add("biosdsi7.bin", arm7.copyOf(65536))
+        // Not one we know, so nothing is said about it
+        add("biosdsi9.bin", ByteArray(65536))
+        assertEquals(listOf("DSi BIOS, ARM7 part"), DsHome.DSI.incomplete(folder.root))
+        add("biosdsi9.bin", half(0x11E7C1EAL).copyOf(65536))
+        assertEquals(2, DsHome.DSI.incomplete(folder.root).size)
+        assertTrue(DsHome.DS.incomplete(folder.root).isEmpty())
+        add("boot2.key", ByteArray(16))
+        assertTrue(DsHome.DSI.incomplete(folder.root).isEmpty())
     }
 
     @Test

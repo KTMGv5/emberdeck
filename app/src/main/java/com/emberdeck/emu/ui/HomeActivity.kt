@@ -117,7 +117,9 @@ class HomeActivity : AppCompatActivity() {
             val ready = DsHome.entries.filter { it.isReady(coreManager.systemDir) }
             withContext(Dispatchers.IO) { romLibrary.addHomeScreens(coreManager.homeScreens()) }
             refreshLibrary()
-            val news = (ready - before.toSet()).map { "The ${it.title} is in your library now." }
+            val parts = DsHome.DSI.incomplete(coreManager.systemDir)
+            val news = (ready - before.toSet()).filter { it != DsHome.DSI || parts.isEmpty() }.map { "The ${it.title} is in your library now." } +
+                (if (parts.isNotEmpty() && told.any { "DSi" in it }) listOf(aboutIncomplete(parts)) else emptyList())
             if (told.size + news.size == 1) toast(told.single())
             else MaterialAlertDialogBuilder(this@HomeActivity).setTitle("Your files").setMessage((told + news).joinToString("\n\n")).setPositiveButton("OK", null).show()
         }
@@ -748,7 +750,18 @@ class HomeActivity : AppCompatActivity() {
         else "Try another console or search."
     }
 
-    private fun launchRom(entry: RomEntry, resume: Boolean = true) {
+    private fun launchRom(entry: RomEntry, resume: Boolean = true, tryAnyway: Boolean = false) {
+        val parts = if (tryAnyway) emptyList() else DsHome.of(entry.path)?.incomplete(coreManager.systemDir).orEmpty()
+        if (parts.isNotEmpty()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(DsHome.DSI.title)
+                .setMessage(aboutIncomplete(parts))
+                .setPositiveButton("Import files") { _, _ -> pickBiosLauncher.launch(arrayOf("*/*")) }
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Try anyway") { _, _ -> launchRom(entry, resume, tryAnyway = true) }
+                .show()
+            return
+        }
         if (entry.system == ConsoleSystem.WII) {
             entry.address?.let { LinkedFiles.register(this, entry.path, Uri.parse(it)) }
             val type = File(entry.path).extension
@@ -823,10 +836,22 @@ class HomeActivity : AppCompatActivity() {
         }
         rows += SheetRow(R.drawable.ic_folder, "Import BIOS files", "Optional, for GB, GBA, DS and DSi. You can pick several at once") { pickBiosLauncher.launch(arrayOf("*/*")) }
         for (home in DsHome.entries) {
-            rows += SheetRow(R.drawable.ic_chip, home.title, if (home.isReady(coreManager.systemDir)) "With PictoChat. Ready to start" else "With PictoChat. Needs files from your own console") { showHomeScreen(home) }
+            val status = when {
+                !home.isReady(coreManager.systemDir) -> "Needs files from your own console"
+                home.incomplete(coreManager.systemDir).isNotEmpty() -> "Your BIOS files are incomplete"
+                else -> "Ready to start"
+            }
+            rows += SheetRow(R.drawable.ic_chip, home.title, "With PictoChat. $status") { showHomeScreen(home) }
         }
         ActionSheet.show(this, CORES_TITLE, rows)
     }
+
+    private fun aboutIncomplete(parts: List<String>) =
+        "The DSi home screen probably can't start yet. " +
+            (if (parts.size == 1) "This file is" else "These files are") + " only partly there, as in most copies:\n\n" +
+            parts.joinToString("\n") { "• $it" } +
+            "\n\nThe part that starts the menu is missing. You need complete copies from your DSi, or its boot2 key as a file of 16 bytes." +
+            (if (DsHome.DS.isReady(coreManager.systemDir)) " The DS home screen works without this." else "")
 
     private fun showHomeScreen(home: DsHome) {
         val missing = home.missing(coreManager.systemDir)
