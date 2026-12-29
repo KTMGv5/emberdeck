@@ -260,7 +260,7 @@ index 5a589f3..b1e4b1e 100644
  if(ENABLE_VULKAN)
    target_link_libraries(citra_libretro PRIVATE sirit vulkan-headers vma)
 diff --git a/src/citra_libretro/citra_libretro.cpp b/src/citra_libretro/citra_libretro.cpp
-index 3acf136..ddda111 100644
+index 3acf136..5a21954 100644
 --- a/src/citra_libretro/citra_libretro.cpp
 +++ b/src/citra_libretro/citra_libretro.cpp
 @@ -3,6 +3,7 @@
@@ -289,6 +289,15 @@ index 3acf136..ddda111 100644
  
  #ifdef HAVE_LIBRETRO_VFS
  #include <streams/file_stream_transforms.h>
+@@ -59,7 +64,7 @@
+ 
+ class CitraLibRetro {
+ public:
+-    CitraLibRetro() : log_filter(Common::Log::Level::Debug) {}
++    CitraLibRetro() : log_filter(Common::Log::Level::Info) {} // Games ask for some things hundreds of times a second
+ 
+     Common::Log::Filter log_filter;
+     std::unique_ptr<EmuWindow_LibRetro> emu_window;
 @@ -78,6 +83,42 @@ public:
  
  CitraLibRetro* emu_instance;
@@ -388,7 +397,19 @@ index 3acf136..ddda111 100644
      UpdateVideoViews();
  
  #ifdef ENABLE_OPENGL
-@@ -581,6 +644,7 @@ static void context_destroy() {
+@@ -458,6 +521,11 @@ static void setup_memory_maps() {
+ }
+ 
+ static bool do_load_game() {
++    // Without a card, a game can't open its other parts, such as the one for Download Play that a
++    // console needs to host games over local wireless. Does nothing if it isn't one.
++    Core::System::GetInstance().EjectCartridge();
++    Core::System::GetInstance().InsertCartridge(LibRetro::settings.file_path);
++
+     const Core::System::ResultStatus load_result{
+         Core::System::GetInstance().Load(*emu_instance->emu_window, LibRetro::settings.file_path)};
+ 
+@@ -581,6 +649,7 @@ static void context_destroy() {
  
  void retro_reset() {
      LOG_DEBUG(Frontend, "retro_reset");
@@ -396,7 +417,7 @@ index 3acf136..ddda111 100644
      Core::System::GetInstance().Shutdown();
      emu_instance->game_loaded = do_load_game();
      emu_instance->first_run_loop = true;
-@@ -589,6 +653,99 @@ void retro_reset() {
+@@ -589,6 +658,99 @@ void retro_reset() {
  /**
   * libretro callback; Called when a game is to be loaded.
   */
@@ -496,7 +517,7 @@ index 3acf136..ddda111 100644
  bool retro_load_game(const struct retro_game_info* info) {
      LOG_INFO(Frontend, "Starting Azahar RetroArch game...");
  
-@@ -602,6 +759,7 @@ bool retro_load_game(const struct retro_game_info* info) {
+@@ -602,6 +764,7 @@ bool retro_load_game(const struct retro_game_info* info) {
  #endif
  
      UpdateSettings();
@@ -504,7 +525,7 @@ index 3acf136..ddda111 100644
  
      // If using HW rendering, don't actually load the game here. azahar wants
      // the graphics context ready and available before calling System::Load.
-@@ -723,6 +881,10 @@ bool retro_load_game(const struct retro_game_info* info) {
+@@ -723,6 +886,10 @@ bool retro_load_game(const struct retro_game_info* info) {
  
  void retro_unload_game() {
      LOG_DEBUG(Frontend, "Unloading game...");
@@ -515,7 +536,7 @@ index 3acf136..ddda111 100644
      Core::System::GetInstance().Shutdown();
      // The mode outlives retro_deinit() while the core stays loaded.
      LibRetro::VideoViews::SetCurrentMode({});
-@@ -789,6 +951,11 @@ size_t retro_serialize_size() {
+@@ -789,6 +956,11 @@ size_t retro_serialize_size() {
      auto& system = Core::System::GetInstance();
      if (!system.IsPoweredOn())
          return 0;
@@ -527,7 +548,7 @@ index 3acf136..ddda111 100644
  
      if (!DrainAsyncOperations(system)) {
          savestate.reset();
-@@ -825,6 +992,7 @@ bool retro_unserialize(const void* data, size_t size) {
+@@ -825,6 +997,7 @@ bool retro_unserialize(const void* data, size_t size) {
      }
  
      try {
@@ -729,6 +750,402 @@ index 4504819..d7c8b8e 100644
      return frontend_config;
  }
  } // namespace HLE::Applets
+diff --git a/src/core/hle/service/dlp/dlp_base.cpp b/src/core/hle/service/dlp/dlp_base.cpp
+index e624451..a029704 100644
+--- a/src/core/hle/service/dlp/dlp_base.cpp
++++ b/src/core/hle/service/dlp/dlp_base.cpp
+@@ -93,52 +93,6 @@ void DLP_Base::FinalizeDlpBase() {
+     username = DLP_Username{};
+ }
+ 
+-bool DLP_Base::ConnectToNetworkAsync(NWM::NetworkInfo net_info, NWM::ConnectionType conn_type,
+-                                     std::vector<u8> passphrase) {
+-    auto uds = GetUDS();
+-
+-    // we need to make this event manually
+-    uds->connection_event =
+-        system.Kernel().CreateEvent(Kernel::ResetType::OneShot, "dlp_connect_to_beacon");
+-
+-    uds->ConnectToNetworkHLE(net_info, static_cast<u8>(conn_type), passphrase);
+-
+-    // wait for connection
+-    Common::Timer t_time_out;
+-    t_time_out.Start();
+-    bool timed_out = false;
+-    while (true) { // busy wait, TODO: change to not busy wait?
+-        if (uds->GetConnectionStatusHLE().status == NWM::NetworkStatus::ConnectedAsSpectator ||
+-            uds->GetConnectionStatusHLE().status == NWM::NetworkStatus::ConnectedAsClient) {
+-            // connected
+-            break;
+-        }
+-        constexpr u32 connect_network_timeout_ms = 3000;
+-        if (t_time_out.GetTimeElapsed().count() > connect_network_timeout_ms) {
+-            timed_out = true;
+-            break;
+-        }
+-    }
+-
+-    if (timed_out) {
+-        // TODO: fix unlikely race cond, timeout happens, we disconnect, then server registers our
+-        // connection
+-        uds->DisconnectNetworkHLE();
+-        LOG_ERROR(Service_DLP, "Timed out when trying to connect to beacon");
+-        return false;
+-    }
+-
+-    if (uds->GetConnectionStatusHLE().status != NWM::NetworkStatus::ConnectedAsSpectator &&
+-        uds->GetConnectionStatusHLE().status != NWM::NetworkStatus::ConnectedAsClient) {
+-        // error!
+-        LOG_ERROR(Service_DLP, "Could not connect to network, connected as 0x{:x}",
+-                  static_cast<u32>(uds->GetConnectionStatusHLE().status));
+-        return false;
+-    }
+-
+-    return true;
+-}
+-
+ int DLP_Base::RecvFrom(u16 node_id, std::vector<u8>& buffer, u16* out_node) {
+     constexpr u32 max_pullpacket_size = 0x3c00;
+     std::vector<u8> buffer_out;
+diff --git a/src/core/hle/service/dlp/dlp_base.h b/src/core/hle/service/dlp/dlp_base.h
+index 7acdabe..0d93003 100644
+--- a/src/core/hle/service/dlp/dlp_base.h
++++ b/src/core/hle/service/dlp/dlp_base.h
+@@ -357,8 +357,6 @@ protected:
+                            std::shared_ptr<Kernel::Event> event, DLP_Username username);
+     void FinalizeDlpBase();
+ 
+-    bool ConnectToNetworkAsync(NWM::NetworkInfo net_info, NWM::ConnectionType conn_type,
+-                               std::vector<u8> passphrase);
+     // out_node: if node_id is broadcast, check which node we received from
+     int RecvFrom(u16 node_id, std::vector<u8>& buffer, u16* out_node = nullptr);
+     bool SendTo(u16 node_id, u8 data_channel, std::vector<u8>& buffer, u8 flags = 0);
+diff --git a/src/core/hle/service/dlp/dlp_clt_base.cpp b/src/core/hle/service/dlp/dlp_clt_base.cpp
+index 335d66d..1793fdf 100644
+--- a/src/core/hle/service/dlp/dlp_clt_base.cpp
++++ b/src/core/hle/service/dlp/dlp_clt_base.cpp
+@@ -48,6 +48,13 @@ void DLP_Clt_Base::InitializeCltBase(u32 shared_mem_size, u32 max_beacons, u32 c
+ void DLP_Clt_Base::FinalizeCltBase() {
+     clt_state = DLP_Clt_State::Initialized;
+ 
++    {
++        std::scoped_lock lock(beacon_mutex);
++        is_scanning = false;
++        system.CoreTiming().UnscheduleEvent(beacon_scan_event, 0);
++        StopReadingTitleInfo();
++    }
++
+     if (is_connected) {
+         DisconnectFromServer();
+     }
+@@ -158,6 +165,7 @@ void DLP_Clt_Base::StopScan(Kernel::HLERequestContext& ctx) {
+         std::scoped_lock lock{beacon_mutex, clt_state_mutex};
+         clt_state = DLP_Clt_State::Initialized;
+         is_scanning = false;
++        StopReadingTitleInfo();
+ 
+         LOG_INFO(Service_DLP, "Ending scan worker");
+ 
+@@ -332,9 +340,6 @@ void DLP_Clt_Base::StartSession(Kernel::HLERequestContext& ctx) {
+ 
+     dlp_download_child_tid = static_cast<u64>(dlp_child_high) << 32 | dlp_child_low;
+ 
+-    // ConnectToNetworkAsync won't work here beacuse this is
+-    // synchronous
+-
+     auto shared_this = std::dynamic_pointer_cast<DLP_Clt_Base>(GetServiceFrameworkSharedPtr());
+     if (!shared_this) {
+         LOG_CRITICAL(Service_DLP,
+@@ -452,47 +457,39 @@ void DLP_Clt_Base::BeaconScanCallback(std::uintptr_t user_data, s64 cycles_late)
+         return;
+     }
+ 
+-    auto uds = GetUDS();
+-    Common::Timer beacon_parse_timer_total;
+-
+-    // sadly, we have to impl the scan code ourselves
+-    // because the nwm recvbeaconbroadcastdata function
+-    // has a timeout in it, which won't work here because
+-    // we don't have a uds server/client session
+-    auto beacons = uds->GetReceivedBeacons(Network::BroadcastMac);
+-
+-    beacon_parse_timer_total.Start();
+-
+-    for (auto& beacon : beacons) {
+-        if (auto idx = GetCachedTitleInfoIdx(beacon.transmitter_address); idx != -1) {
+-            // update server info from beacon
+-            auto b = GetDLPServerInfoFromRawBeacon(beacon);
+-            scanned_title_info[idx].second.clients_joined =
+-                b.clients_joined; // we only want to update clients joined
+-            continue;
+-        }
+-        if (scanned_title_info.size() >= max_title_info) {
+-            break;
+-        }
+-        if (ignore_servers_list[beacon.transmitter_address]) {
+-            continue;
++    if (reading_step == ReadingStep::None) {
++        // sadly, we have to impl the scan code ourselves
++        // because the nwm recvbeaconbroadcastdata function
++        // has a timeout in it, which won't work here because
++        // we don't have a uds server/client session
++        for (auto& beacon : GetUDS()->GetReceivedBeacons(Network::BroadcastMac)) {
++            if (auto idx = GetCachedTitleInfoIdx(beacon.transmitter_address); idx != -1) {
++                // update server info from beacon
++                auto b = GetDLPServerInfoFromRawBeacon(beacon);
++                scanned_title_info[idx].second.clients_joined =
++                    b.clients_joined; // we only want to update clients joined
++                continue;
++            }
++            // One at a time. The others send more beacons.
++            if (reading_step != ReadingStep::None || scanned_title_info.size() >= max_title_info ||
++                ignore_servers_list[beacon.transmitter_address]) {
++                continue;
++            }
++            StartReadingTitleInfo(beacon);
+         }
+-
+-        CacheBeaconTitleInfo(beacon);
++    } else {
++        ContinueReadingTitleInfo();
+     }
+ 
+     // set our next scan interval
+-    system.CoreTiming().ScheduleEvent(
+-        msToCycles(std::max<int>(100, beacon_scan_interval_ms -
+-                                          beacon_parse_timer_total.GetTimeElapsed().count())) -
+-            cycles_late,
+-        beacon_scan_event, 0);
++    const int interval_ms =
++        reading_step == ReadingStep::None ? beacon_scan_interval_ms : read_interval_ms;
++    system.CoreTiming().ScheduleEvent(msToCycles(interval_ms) - cycles_late, beacon_scan_event, 0);
+ }
+ 
+-void DLP_Clt_Base::CacheBeaconTitleInfo(Network::WifiPacket& beacon) {
++void DLP_Clt_Base::StartReadingTitleInfo(const Network::WifiPacket& beacon) {
+     // connect to the network as a spectator
+     // and receive dlp data
+-
+     auto uds = GetUDS();
+ 
+     NWM::NetworkInfo net_info;
+@@ -501,64 +498,100 @@ void DLP_Clt_Base::CacheBeaconTitleInfo(Network::WifiPacket& beacon) {
+     net_info.initialized = true;
+     net_info.oui_value = NWM::NintendoOUI;
+ 
+-    if (!ConnectToNetworkAsync(net_info, NWM::ConnectionType::Spectator, dlp_password_buf)) {
+-        LOG_ERROR(Service_DLP, "Could not connect to network.");
+-        return;
+-    }
++    // we need to make this event manually
++    uds->connection_event =
++        system.Kernel().CreateEvent(Kernel::ResetType::OneShot, "dlp_connect_to_beacon");
+ 
+-    LOG_INFO(Service_DLP, "Connected to spec to network");
++    reading_step = ReadingStep::Connecting;
++    reading_beacon = beacon;
++    reading_packets.clear();
++    reading_timer.Start();
++    uds->ConnectToNetworkHLE(net_info, static_cast<u8>(NWM::ConnectionType::Spectator),
++                             dlp_password_buf);
++}
+ 
+-    auto [ret, data_available_event] =
+-        uds->BindHLE(dlp_bind_node_id, dlp_recv_buffer_size, dlp_broadcast_data_channel,
+-                     dlp_host_network_node_id);
+-    if (ret != NWM::ResultStatus::ResultSuccess) {
+-        LOG_ERROR(Service_DLP, "Could not bind on node id 0x{:x}", dlp_bind_node_id);
++void DLP_Clt_Base::StopReadingTitleInfo() {
++    if (reading_step == ReadingStep::None) {
+         return;
+     }
++    auto uds = GetUDS();
++    if (reading_step == ReadingStep::Receiving) {
++        uds->UnbindHLE(dlp_bind_node_id);
++    }
++    // Also if we never got in, or the server would take us for connected the next time
++    uds->DisconnectNetworkHLE();
++    reading_step = ReadingStep::None;
++}
+ 
+-    auto aes = GenDLPChecksumKey(beacon.transmitter_address);
+-
+-    constexpr u32 max_beacon_recv_time_out_ms = 1000;
+-
+-    Common::Timer beacon_parse_timer;
+-    beacon_parse_timer.Start();
++void DLP_Clt_Base::ContinueReadingTitleInfo() {
++    // The server can be far away, and slow
++    constexpr s64 connect_time_out_ms = 3000;
++    constexpr s64 receive_time_out_ms = 3000;
+ 
+-    std::unordered_map<int, bool> got_broadcast_packet;
+-    std::unordered_map<int, std::vector<u8>> broadcast_packet_idx_buf;
+-    DLP_Username server_username; // workaround before I decrypt the beacon data
+-    std::vector<u8> recv_buf;
+-    bool got_all_packets = false;
+-    while (beacon_parse_timer.GetTimeElapsed().count() < max_beacon_recv_time_out_ms) {
+-        if (int sz = RecvFrom(dlp_host_network_node_id, recv_buf)) {
+-            auto p_head = reinterpret_cast<DLPPacketHeader*>(recv_buf.data());
+-            if (!ValidatePacket(aes, p_head, sz, should_verify_checksum) ||
+-                p_head->packet_index >= num_broadcast_packets) {
+-                ignore_servers_list[beacon.transmitter_address] = true;
+-                break; // corrupted info
+-            }
+-            got_broadcast_packet[p_head->packet_index] = true;
+-            broadcast_packet_idx_buf[p_head->packet_index] = recv_buf;
+-            if (got_broadcast_packet.size() == num_broadcast_packets) {
+-                got_all_packets = true;
+-                constexpr u16 nwm_host_node_network_id = 0x1;
+-                server_username = uds->GetNodeInformationHLE(nwm_host_node_network_id)->username;
+-                break; // we got all 5!
++    auto uds = GetUDS();
++    const auto address = reading_beacon.transmitter_address;
++    const s64 waited_ms = reading_timer.GetTimeElapsed().count();
++
++    if (reading_step == ReadingStep::Connecting) {
++        if (uds->GetConnectionStatusHLE().status != NWM::NetworkStatus::ConnectedAsSpectator) {
++            if (waited_ms > connect_time_out_ms) {
++                LOG_ERROR(Service_DLP, "Timed out when trying to connect to beacon");
++                StopReadingTitleInfo();
+             }
++            return;
++        }
++        LOG_INFO(Service_DLP, "Connected to spec to network");
++
++        auto [ret, data_available_event] =
++            uds->BindHLE(dlp_bind_node_id, dlp_recv_buffer_size, dlp_broadcast_data_channel,
++                         dlp_host_network_node_id);
++        if (ret != NWM::ResultStatus::ResultSuccess) {
++            LOG_ERROR(Service_DLP, "Could not bind on node id 0x{:x}", dlp_bind_node_id);
++            StopReadingTitleInfo();
++            return;
+         }
++        reading_step = ReadingStep::Receiving;
++        reading_timer.Start();
++        return;
+     }
+ 
+-    uds->UnbindHLE(dlp_bind_node_id);
+-    uds->DisconnectNetworkHLE();
++    // The server left while we were listening
++    if (uds->GetConnectionStatusHLE().status != NWM::NetworkStatus::ConnectedAsSpectator) {
++        StopReadingTitleInfo();
++        return;
++    }
+ 
+-    if (!got_all_packets) {
+-        if (!got_broadcast_packet.size()) {
+-            // we didn't get ANY packet info from this server
+-            // so we add it to the ignore list
+-            ignore_servers_list[beacon.transmitter_address] = true;
++    const auto aes = GenDLPChecksumKey(address);
++    std::vector<u8> recv_buf;
++    while (int sz = RecvFrom(dlp_host_network_node_id, recv_buf)) {
++        auto p_head = reinterpret_cast<DLPPacketHeader*>(recv_buf.data());
++        if (!ValidatePacket(aes, p_head, sz, should_verify_checksum) ||
++            p_head->packet_index >= num_broadcast_packets) {
++            ignore_servers_list[address] = true; // corrupted info
++            StopReadingTitleInfo();
++            return;
++        }
++        reading_packets[p_head->packet_index] = recv_buf;
++        if (reading_packets.size() == num_broadcast_packets) {
++            CacheTitleInfo(); // we got all 5!
++            StopReadingTitleInfo();
++            return;
+         }
++    }
++
++    if (waited_ms > receive_time_out_ms) {
+         LOG_ERROR(Service_DLP, "Connected to beacon, but could not receive all dlp packets");
+-        return;
++        StopReadingTitleInfo();
+     }
++}
++
++void DLP_Clt_Base::CacheTitleInfo() {
++    auto& beacon = reading_beacon;
++    auto& broadcast_packet_idx_buf = reading_packets;
++    constexpr u16 nwm_host_node_network_id = 0x1;
++    const auto host = GetUDS()->GetNodeInformationHLE(nwm_host_node_network_id);
++    // workaround before I decrypt the beacon data
++    const DLP_Username server_username = host ? host->username : DLP_Username{};
+ 
+     // parse packets into cached DLPServerInfo and DLPTitleInfo
+     auto broad_pk1 = reinterpret_cast<DLPBroadcastPacket1*>(broadcast_packet_idx_buf[0].data());
+@@ -708,6 +741,7 @@ void DLP_Clt_Base::ClientConnectionManager() {
+                     s_body->initialized = true;
+                     s_body->unk2 = 0x0;
+                     is_downloading_content = false;
++                    dlp_poll_rate_ms = dlp_poll_rate_waiting;
+                     clt_state = DLP_Clt_State::WaitingForServerReady;
+                 } else {
+                     // send content needed ack
+diff --git a/src/core/hle/service/dlp/dlp_clt_base.h b/src/core/hle/service/dlp/dlp_clt_base.h
+index 3b03edf..050a39c 100644
+--- a/src/core/hle/service/dlp/dlp_clt_base.h
++++ b/src/core/hle/service/dlp/dlp_clt_base.h
+@@ -4,6 +4,7 @@
+ 
+ #pragma once
+ 
++#include "common/timer.h"
+ #include "core/hle/kernel/event.h"
+ #include "core/hle/kernel/shared_memory.h"
+ #include "dlp_base.h"
+@@ -69,10 +70,21 @@ protected:
+                             ///< beacons until at least one tinfo buf element is cleared
+     bool is_scanning = false;
+     constexpr static inline int beacon_scan_interval_ms = 1000;
++    constexpr static inline int read_interval_ms = 10;
+     constexpr static inline u32 dlp_poll_rate_distribute = 0;
++    constexpr static inline u32 dlp_poll_rate_waiting = 5; ///< Without content to download
+     std::vector<std::pair<DLPTitleInfo, DLPServerInfo>> scanned_title_info;
+     std::map<Network::MacAddress, bool>
+         ignore_servers_list; // ignore servers which give us bad broadcast data
++
++    /// A server tells its title only to those who are connected. The console goes on running
++    /// meanwhile, as the server's answers may come on the thread that runs it.
++    enum class ReadingStep { None, Connecting, Receiving };
++    ReadingStep reading_step = ReadingStep::None;
++    Network::WifiPacket reading_beacon;
++    Common::Timer reading_timer;
++    std::map<u8, std::vector<u8>> reading_packets;
++
+     u64 scan_title_id_filter;
+     Network::MacAddress scan_mac_address_filter;
+     Network::MacAddress host_mac_address;
+@@ -102,7 +114,10 @@ protected:
+     void GenerateChannelHandle();
+     u32 GetCltState();
+     void BeaconScanCallback(std::uintptr_t user_data, s64 cycles_late);
+-    void CacheBeaconTitleInfo(Network::WifiPacket& beacon);
++    void StartReadingTitleInfo(const Network::WifiPacket& beacon);
++    void ContinueReadingTitleInfo();
++    void StopReadingTitleInfo();
++    void CacheTitleInfo();
+     int GetCachedTitleInfoIdx(Network::MacAddress mac_addr);
+     bool TitleInfoIsCached(Network::MacAddress mac_addr);
+     DLPServerInfo GetDLPServerInfoFromRawBeacon(Network::WifiPacket& beacon);
+diff --git a/src/core/hle/service/dlp/dlp_srvr.cpp b/src/core/hle/service/dlp/dlp_srvr.cpp
+index c7b23c3..8110ccc 100644
+--- a/src/core/hle/service/dlp/dlp_srvr.cpp
++++ b/src/core/hle/service/dlp/dlp_srvr.cpp
+@@ -74,6 +74,13 @@ bool DLP_SRVR::CacheContentFileInMemory(u32 process_id) {
+ 
+     auto title_info = fs->GetProgramLaunchInfo(process_id);
+ 
++    // Consoles with the same game look for this, and don't need the content
++    title_broadcast_info = {};
++    if (title_info) {
++        title_broadcast_info.title_id =
++            (title_info->program_id & 0xFFFFFFFF) | DLP_CHILD_TID_HIGH;
++    }
++
+     // get special content index. could have made a new
+     // HLE func in FS, but this is so small that it
+     // doesn't matter
 diff --git a/src/core/hle/service/nwm/nwm_uds.cpp b/src/core/hle/service/nwm/nwm_uds.cpp
 index 8285ef4..0a2290c 100644
 --- a/src/core/hle/service/nwm/nwm_uds.cpp

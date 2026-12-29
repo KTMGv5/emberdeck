@@ -38,6 +38,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
@@ -335,6 +336,7 @@ class EmulatorActivity : AppCompatActivity() {
         checkPads()
         tv.start()
         linkManager.setAway(false)
+        if (badgeTime > 0) binding.tvLinkBadge.postDelayed(hideBadge, badgeTime)
         autoSaveJob?.cancel()
         autoSaveJob = lifecycleScope.launch {
             while (isActive) {
@@ -1783,13 +1785,16 @@ class EmulatorActivity : AppCompatActivity() {
     }
 
     private var linkWatch: Job? = null
+    private var badgeTime = 0L
     private val hideBadge = Runnable { binding.tvLinkBadge.visibility = View.GONE }
 
     private fun showBadge(text: String, passing: Boolean = false) {
         binding.tvLinkBadge.removeCallbacks(hideBadge)
         binding.tvLinkBadge.text = text
         binding.tvLinkBadge.visibility = View.VISIBLE
-        if (passing) binding.tvLinkBadge.postDelayed(hideBadge, 2000L + 60L * text.length)
+        badgeTime = if (passing) 2000L + 60L * text.length else 0
+        // In another app the player wouldn't see it
+        if (passing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) binding.tvLinkBadge.postDelayed(hideBadge, badgeTime)
     }
 
     /** True, with a word to the player, if a linked game forbids what they are about to do. */

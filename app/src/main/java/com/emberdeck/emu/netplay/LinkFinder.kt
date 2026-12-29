@@ -143,6 +143,27 @@ class LinkFinder(private val context: Context) {
         }
     }
 
+    /** Takes calls from linked phones whose line was cut. New ones don't learn of it. Null if that isn't possible. */
+    fun waitAgain(onConnected: (LinkConnection) -> Unit): ServerSocket? {
+        val server = try {
+            ServerSocket(0)
+        } catch (e: IOException) {
+            Log.w(TAG, "waiting for cut lines: ${e.message}")
+            return null
+        }
+        Log.i(TAG, "cut lines come back at port ${server.localPort}")
+        background("again") {
+            while (true) {
+                val socket = server.accept()
+                runCatching {
+                    hurry(socket)
+                    onConnected(LinkConnection(socket.inetAddress.hostAddress ?: "phone", true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress))
+                }
+            }
+        }
+        return server
+    }
+
     /** Says "here I am" to the local network until the other phone has come. */
     private fun beacon(game: String, done: AtomicBoolean, linked: AtomicBoolean) = background("beacon") {
         DatagramSocket().use { socket ->
@@ -191,11 +212,11 @@ class LinkFinder(private val context: Context) {
     }
 
     /** Calls a waiting phone. [onFailed] gets a sentence for the player. Close the result to give up. */
-    fun callWifi(address: String, port: Int, name: String, onConnected: (LinkConnection) -> Unit, onFailed: (String) -> Unit): Closeable {
+    fun callWifi(address: String, port: Int, name: String, timeout: Int = 6000, onConnected: (LinkConnection) -> Unit, onFailed: (String) -> Unit): Closeable {
         val socket = Socket()
         return call(socket, onFailed, "Couldn't reach $name. Both phones must be on the same Wi-Fi, and the other one must be waiting.") {
             hurry(socket)
-            socket.connect(InetSocketAddress(address, port), 6000)
+            socket.connect(InetSocketAddress(address, port), timeout)
             onConnected(LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress))
         }
     }

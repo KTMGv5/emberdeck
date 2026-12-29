@@ -34,7 +34,7 @@ class LinkManager(
     enum class State { IDLE, WAITING, CALLING, CHECKING, LINKED }
 
     /** Another phone that this one has a line to. */
-    private class Phone(val id: Int, val line: LinkConnection) {
+    private class Phone(val id: Int, @Volatile var line: LinkConnection) {
         @Volatile var name = line.peerName
         @Volatile var ownReady = false
         @Volatile var peerReady = false
@@ -43,6 +43,12 @@ class LinkManager(
         @Volatile var lastHeard = SystemClock.elapsedRealtime()
         @Volatile var away = false
         val delay = LinkDelay()
+        /** What a phone says to get its place back after its line was cut, or 0 if it can't. */
+        @Volatile var key = 0L
+        /** Since when there is no line to it, or 0. */
+        @Volatile var cutAt = 0L
+        /** Where it takes calls for that. */
+        @Volatile var port = 0
     }
 
     val finder = LinkFinder(context)
@@ -70,6 +76,10 @@ class LinkManager(
     private var lastBeat = 0L
     private var silent = false
     private var away = false
+    /** Where this phone takes calls from phones whose line was cut. */
+    private var door: java.net.ServerSocket? = null
+    /** The call that is to bring a cut line back. */
+    private var calling: Closeable? = null
 
     val isActive get() = state != State.IDLE
 
@@ -87,7 +97,7 @@ class LinkManager(
     private fun waitingText(many: Boolean) = if (many) "Waiting for other phones…" else "Waiting for the other phone…"
 
     fun join(phone: WifiPhone, game: () -> LinkGame) = begin(State.CALLING, false, game, "Calling ${phone.name}…") { mine ->
-        finder.callWifi(phone.address, phone.port, phone.name, { connected(mine, it) }) { fail(mine, it) }
+        finder.callWifi(phone.address, phone.port, phone.name, onConnected = { connected(mine, it) }) { fail(mine, it) }
     }
 
     fun join(device: BluetoothDevice, name: String, game: () -> LinkGame) = begin(State.CALLING, false, game, "Calling $name…") { mine ->
@@ -130,7 +140,7 @@ class LinkManager(
             }
             phones[phone.id] = phone
             if (state != State.LINKED) set(State.CHECKING, "Connecting with ${phone.name}…")
-            connection.start({ received(mine, phone, it) }) { lost(mine, phone, "The link to ${phone.name} has ended.") }
+            connection.start({ received(mine, phone, it) }) { ended(mine, phone, connection) }
             val own = ownGame ?: return@post
             say(phone, "hello", VERSION, own.system, own.core, own.size, own.sum, Build.MODEL, own.title)
             // An older Emberdeck doesn't know this greeting and says nothing
@@ -204,6 +214,13 @@ class LinkManager(
                 NativeEmulator.nativeOnPeerDisconnected(id)
                 main.post { if (mine == attempt && state == State.LINKED) show(linkedText()) }
             }
+            // Only the waiting phone can be called, so it gives the others what they need to come back
+            "key" -> if (!host) {
+                from.port = words.getOrNull(2)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return
+                from.key = words[1].toLongOrNull() ?: 0
+            }
+            // Without it, a line that ends was cut
+            "bye" -> lost(mine, from, "The link to ${from.name} has ended.")
             "no" -> lost(mine, from, words.getOrElse(1) { "The other phone can't link." })
         }
     }
@@ -246,8 +263,16 @@ class LinkManager(
         with.announced = true
         with.lastHeard = SystemClock.elapsedRealtime()
         Log.i(TAG, "linked over ${if (with.line.overWifi) "Wi-Fi" else "Bluetooth"} as ${if (host) "host, with number ${with.id}" else "guest number $ownId"}")
-        // DS games send little but often, and stand still until it comes
-        if (host && with.line.overWifi && ownGame?.system == ConsoleSystem.NDS.id) openFastLane(attempt, with)
+        // These games send little but often, and stand still or jump until it comes
+        if (host && with.line.overWifi && ownGame?.system in WIRELESS) {
+            val mine = attempt
+            if (door == null) door = finder.waitAgain { answer(mine, it) }
+            door?.let {
+                with.key = java.security.SecureRandom().nextLong() or 1
+                say(with, "key", with.key, it.localPort)
+            }
+            openFastLane(attempt, with)
+        }
         if (host) for (other in phones.values) if (other !== with && other.linked) {
             say(other, "joined", with.id, with.name)
             say(with, "joined", other.id, other.name)
@@ -281,18 +306,113 @@ class LinkManager(
         val now = SystemClock.elapsedRealtime()
         val linked = phones.values.filter { it.linked }
         // This phone slept, and what the others sent is still on its way in
-        if (now - lastBeat > 3 * BEAT_MS) linked.forEach { it.lastHeard = now }
+        if (now - lastBeat > 3 * BEAT_MS) linked.forEach {
+            it.lastHeard = now
+            if (it.cutAt != 0L) it.cutAt = now
+        }
         lastBeat = now
         linked.forEach { say(it, "beat", if (away) "away" else "here", System.nanoTime() / 1000) }
-        linked.filter { now - it.lastHeard > GONE_MS }.forEach { lost(mine, it, "The link to ${it.name} has ended.") }
+        for (phone in linked) when {
+            phone.cutAt != 0L -> if (now - phone.cutAt > CUT_MS) lost(mine, phone, "The link to ${phone.name} has ended.") else if (!host && !away) callAgain(mine, phone)
+            phone.key != 0L -> if (now - phone.lastHeard > SILENT_MS) cut(phone)
+            now - phone.lastHeard > GONE_MS -> lost(mine, phone, "The link to ${phone.name} has ended.")
+        }
         val gone = linked.filter { it.away }
-        val quiet = linked.filter { now - it.lastHeard > WAITING_MS }
+        val quiet = linked.filter { it.cutAt != 0L || now - it.lastHeard > WAITING_MS }
         val was = silent
         silent = gone.isNotEmpty() || quiet.isNotEmpty()
         if (gone.isNotEmpty()) show("${names(gone)} left the game for a moment…")
         else if (silent) show("Waiting for ${names(quiet)}…")
         else if (was) show(linkedText())
         main.postDelayed({ beat(mine) }, BEAT_MS)
+    }
+
+    /** Off the main thread. Android 15 and later cut all lines of an app a few seconds after the player has left it. */
+    private fun ended(mine: Int, phone: Phone, line: LinkConnection) {
+        main.post {
+            if (mine != attempt || phone.line !== line) return@post // it has a new one
+            if (phone.linked && phone.key != 0L) cut(phone) else lost(mine, phone, "The link to ${phone.name} has ended.")
+        }
+    }
+
+    /** The games stay linked, as if the consoles were out of each other's reach for a moment. */
+    private fun cut(phone: Phone) {
+        if (phone.cutAt != 0L) return
+        Log.i(TAG, "the line to number ${phone.id} was cut")
+        phone.cutAt = SystemClock.elapsedRealtime()
+        phone.line.close()
+        silent = true
+        if (!phone.away) show("Waiting for ${phone.name}…")
+    }
+
+    private fun callAgain(mine: Int, phone: Phone) {
+        if (calling != null) return
+        val address = phone.line.address?.hostAddress ?: return
+        fun over() = main.post { if (mine == attempt) calling = null }
+        calling = finder.callWifi(address, phone.port, phone.name, ANSWER_MS.toInt(), { line ->
+            if (mine != attempt) return@callWifi line.close()
+            line.start({ frame ->
+                if (phone.line === line) received(mine, phone, frame)
+                // On this thread, as what comes next belongs to the new line already
+                else if (mine == attempt && phone.cutAt != 0L && frame.kind == NetpacketFrame.APP) when (frame.payload.decodeToString()) {
+                    "again" -> {
+                        phone.line = line
+                        say(phone, "beat", "here")
+                        main.post { if (mine == attempt) hasLine(phone) }
+                    }
+                    "no" -> lost(mine, phone, "The link to ${phone.name} has ended.")
+                }
+            }) { if (phone.line === line) ended(mine, phone, line) else over() }
+            line.send(NetpacketFrame(NetpacketFrame.APP, "again\n${phone.key}".toByteArray()))
+            // Android may take the call while the other phone's app stands still
+            main.postDelayed({
+                if (phone.line !== line) {
+                    line.close()
+                    over()
+                }
+            }, ANSWER_MS)
+        }, { over() })
+    }
+
+    /** Someone calls at the [door]. Off the main thread. */
+    private fun answer(mine: Int, line: LinkConnection) {
+        var phone: Phone? = null
+        var taken = false
+        line.start({ frame ->
+            val known = phone
+            if (known == null) {
+                val words = frame.payload.decodeToString().split('\n')
+                val key = words.getOrNull(1)?.toLongOrNull()?.takeIf { words[0] == "again" && it != 0L }
+                phone = if (mine != attempt || key == null) null else phones.values.firstOrNull { it.key == key }
+                line.send(NetpacketFrame(NetpacketFrame.APP, (if (phone == null) "no" else "again").toByteArray()))
+                if (phone == null) line.closeAfterSending()
+            } else {
+                // Only now, as it may have given up on calls that this phone finds after a sleep
+                if (!taken) {
+                    taken = true
+                    val old = known.line
+                    known.line = line
+                    old.close()
+                    main.post {
+                        if (mine != attempt || known.line !== line) return@post
+                        openFastLane(mine, known)
+                        hasLine(known)
+                    }
+                }
+                if (known.line === line) received(mine, known, frame)
+            }
+        }) { if (taken) ended(mine, phone!!, line) }
+    }
+
+    private fun hasLine(phone: Phone) {
+        Log.i(TAG, "number ${phone.id} has a line again")
+        calling = null
+        phone.cutAt = 0
+        phone.away = false
+        phone.lastHeard = SystemClock.elapsedRealtime()
+        if (away) setAway(true)
+        silent = phones.values.any { it.linked && it.cutAt != 0L }
+        if (!silent) show(linkedText())
     }
 
     /** Whether this phone's player is in another app, where the game stands still. */
@@ -336,6 +456,7 @@ class LinkManager(
             val rest = phones.values.any { it !== phone && it.linked }
             if (!rest && !(many && state != State.LINKED)) return@post fail(mine, text)
             phones.remove(phone.id)
+            say(phone, "bye")
             phone.line.closeAfterSending()
             if (phone.announced) {
                 NativeEmulator.nativeOnPeerDisconnected(phone.id)
@@ -378,6 +499,10 @@ class LinkManager(
         ++attempt
         runCatching { pending?.close() }
         pending = null
+        calling?.close()
+        calling = null
+        runCatching { door?.close() }
+        door = null
         val old = phones.values.toList()
         phones.clear()
         others.clear()
@@ -386,7 +511,10 @@ class LinkManager(
             // The DS core may be waiting for another phone right now, and this ends that at once
             if (ownGame?.system == ConsoleSystem.NDS.id) old.forEach { NativeEmulator.nativeOnPeerDisconnected(it.id) }
             inGame { NativeEmulator.nativeStopNetpacket() }
-            old.forEach { it.line.closeAfterSending() }
+            old.forEach {
+                say(it, "bye")
+                it.line.closeAfterSending()
+            }
         }
         runCatching { wifiLock?.release() }
         wifiLock = null
@@ -407,6 +535,10 @@ class LinkManager(
         private const val BEAT_MS = 1000L
         private const val WAITING_MS = 3000L
         private const val GONE_MS = 15_000L
+        /** For phones that can call again: silence after which they do, how long one call may take, and when to give up. */
+        private const val SILENT_MS = 5000L
+        private const val ANSWER_MS = 2500L
+        private const val CUT_MS = 300_000L
         /** These cores run both phones' consoles (cores/link), so they need both games. */
         val RUNS_BOTH = setOf("mgba", "sameboy")
         private val WIRELESS = setOf(ConsoleSystem.NDS.id, ConsoleSystem.N3DS.id)
