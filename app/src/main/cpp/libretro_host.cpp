@@ -293,6 +293,7 @@ void LibretroHost::unload() {
     }
 
     discs_ = {};
+    for (auto &light : lights_) light.store(0);
     fn_set_environment_ = nullptr;
     fn_set_video_refresh_ = nullptr;
     fn_set_audio_sample_ = nullptr;
@@ -1087,6 +1088,11 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             declareOptions(us);
             return true;
         }
+        case RETRO_ENVIRONMENT_GET_LED_INTERFACE:
+            if (data) static_cast<retro_led_interface *>(data)->set_led_state = [](int led, int state) {
+                if (led >= 0 && led < 3) gHost.lights_[led].store(state);
+            };
+            return true;
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
             gHost.discs_ = data ? *static_cast<const retro_disk_control_callback *>(data) : retro_disk_control_callback{};

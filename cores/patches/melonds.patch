@@ -587,3 +587,16 @@ index 230a917f..bc35a786 100644
 -    fTexcoord = (vPosition.xyy + 1) * vec3(0.5, 0.5, 0.375);
 +    fTexcoord = (vPosition.xyy + 1.0) * vec3(0.5, 0.5, 0.375);
  }
+diff --git a/src/SPI.h b/src/SPI.h
+index 8a7e57e4..6dfbdb8e 100644
+--- a/src/SPI.h
++++ b/src/SPI.h
+@@ -102,6 +102,8 @@ public:
+ 
+     bool GetBatteryLevelOkay() const;
+     void SetBatteryLevelOkay(bool okay);
++    /** What the game wants of the power light: 0 or 2 is on, 1 blinks slowly, 3 fast (while it uses wireless). */
++    int GetPowerLight() const { return Registers[0] >> 4 & 3; }
+ 
+     void Write(u8 val) override;
+ 

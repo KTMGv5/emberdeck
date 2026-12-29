@@ -135,6 +135,8 @@ object NativeEmulator {
     external fun nativeChooseOption(key: String, value: String)
     /** See CoreOption.parse. */
     external fun nativeDescribeOptions(): ByteArray
+    /** See ConsoleLights. */
+    external fun nativeLights(): IntArray
     /** Drawing thread. */
     external fun nativeChangeDisc(path: String): Boolean
     external fun nativeSetMuted(muted: Boolean)

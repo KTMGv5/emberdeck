@@ -5,9 +5,11 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import com.emberdeck.emu.core.NativeEmulator
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.Motion
+import com.emberdeck.emu.model.TurnWatch
 
 /** Passes the phone's movements on to the game, as long as it wants to know them. */
 class MotionInput(private val activity: Activity, private val system: ConsoleSystem) : SensorEventListener {
@@ -21,6 +23,12 @@ class MotionInput(private val activity: Activity, private val system: ConsoleSys
 
     /** The Wii Remote is held on its side. */
     var sideways = false
+
+    private val turnWatch = TurnWatch()
+    private var turnUntil = 0L
+
+    /** The player holds the phone the other way now, so the picture should follow. */
+    val wantsTurn get() = SystemClock.elapsedRealtime() < turnUntil
 
     fun allow(yes: Boolean) = NativeEmulator.nativeAllowMotion(yes && available, yes && turns)
 
@@ -43,6 +51,9 @@ class MotionInput(private val activity: Activity, private val system: ConsoleSys
         val v = Motion.onScreen(event.values.copyOf(3), activity.windowManager.defaultDisplay.rotation)
         if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
             for (i in v.indices) v[i] /= SensorManager.GRAVITY_EARTH
+            // Long enough for Android to notice and turn it
+            val now = SystemClock.elapsedRealtime()
+            if (turnWatch.wantsTurn(v, now)) turnUntil = now + 1000
             val a = Motion.acceleration(system, sideways, v)
             NativeEmulator.nativeSetMotion(0, a[0], a[1], a[2])
         } else {

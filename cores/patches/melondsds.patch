@@ -56,7 +56,7 @@ index d8b1062..e3054fd 100644
  
  if (HAVE_OPENGL)
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
-index bb52319..20c3efe 100644
+index bb52319..433b191 100644
 --- a/src/libretro/core/core.hpp
 +++ b/src/libretro/core/core.hpp
 @@ -96,6 +96,9 @@ namespace MelonDsDs {
@@ -69,6 +69,14 @@ index bb52319..20c3efe 100644
          bool MpActive() const noexcept;
  
          void WriteNdsSave(std::span<const std::byte> savedata, uint32_t writeoffset, uint32_t writelen) noexcept;
+@@ -189,6 +192,7 @@ namespace MelonDsDs {
+         // so having this flag lets us detect if the core has been initialized
+         // regardless of the state of the underlying resources
+         const bool _initialized = true;
++        int _powerLight = 0;
+         bool _ndsSramInstalled = false;
+         bool _deferredInitializationPending = false;
+         /// If set, we report a maximum geometry one row taller than we need,
 diff --git a/src/libretro/environment.cpp b/src/libretro/environment.cpp
 index 2608b2e..b401937 100644
 --- a/src/libretro/environment.cpp
@@ -772,3 +780,22 @@ index d2aec34..d380578 100644
      TracyGpuContext; // Must be called AFTER the function pointers are bound!
  
      const char *vendor   = (const char*)glGetString(GL_VENDOR);
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..5213a99 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -261,6 +261,14 @@ void MelonDsDs::CoreState::Run() noexcept {
+             // The Rumble Pak was flipped an unknown number of times during that frame;
+             // turn those into a single level before anything else can block.
+             _inputState.UpdateRumble();
++
++            if (const int light = nds.SPI.GetPowerMan()->GetPowerLight(); light != _powerLight) {
++                _powerLight = light;
++                retro_led_interface leds {};
++                if (retro::environment(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds) && leds.set_led_state) {
++                    leds.set_led_state(0, light);
++                }
++            }
+         }
+         else {
+             // Nothing is driving the Rumble Pak while the console is stopped

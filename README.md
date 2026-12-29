@@ -31,6 +31,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Nearly every option of the cores under All options, with a search, for a whole console or only one game
 - One game can have its own screen filter, 3D detail and other settings
 - Can show how fast a game runs and how many frames came late
+- The lights in the hinge of the DS and 3DS do what the game makes them do, like blink while it uses wireless
 - Changes discs in GameCube games that have more than one
 - The GitHub version can tell you when a new one is out, if you want
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi

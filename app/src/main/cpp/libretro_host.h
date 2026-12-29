@@ -64,6 +64,8 @@ public:
     void declareOption(CoreOption option);
     /** 1 is the console's own speed. [fast] is for fast forward, where 0 is as fast as it goes. */
     void setSpeeds(double game, double fast);
+    /** The console's own, as our DS and 3DS cores report them: DS power light, 3DS wireless, 3DS notification color. */
+    std::array<int, 3> lights() const { return {lights_[0], lights_[1], lights_[2]}; }
     // Drawing thread, for games on more than one disc
     bool hasDiscs() const { return discs_.set_eject_state && discs_.add_image_index; }
     bool changeDisc(const std::string &path);
@@ -230,6 +232,7 @@ private:
     std::unordered_map<std::string, std::string> optionOverrides_;
     std::unordered_map<std::string, std::string> chosenOptions_;
     std::vector<CoreOption> declaredOptions_;
+    std::atomic<int> lights_[3]{};
     retro_disk_control_callback discs_{};
     std::atomic<double> gameSpeed_{1.0};
     std::atomic<double> fastSpeed_{2.0};

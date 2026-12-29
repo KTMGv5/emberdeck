@@ -1,5 +1,6 @@
 package com.emberdeck.emu.ui
 
+import android.animation.ValueAnimator
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -55,6 +56,7 @@ import com.emberdeck.emu.databinding.ItemTileBinding
 import com.emberdeck.emu.library.LinkedFiles
 import com.emberdeck.emu.library.RomLibrary
 import com.emberdeck.emu.library.Screenshots
+import com.emberdeck.emu.model.ConsoleLights
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
@@ -119,6 +121,7 @@ class EmulatorActivity : AppCompatActivity() {
     private val menuOpen get() = binding.pauseMenu.root.visibility == View.VISIBLE
     private var autoSaveJob: Job? = null
     private var followJob: Job? = null
+    private var lightsJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AppLook.applyTo(this)
@@ -330,6 +333,17 @@ class EmulatorActivity : AppCompatActivity() {
                 showPace()
             }
         }
+        // Not for players who have switched off animations
+        lightsJob?.cancel()
+        if (system.fold != null && ValueAnimator.areAnimatorsEnabled()) lightsJob = lifecycleScope.launch {
+            val lights = ConsoleLights(system)
+            while (isActive) {
+                delay(80L)
+                if (gameStarted && !menuOpen && binding.virtualController.hasLamps) {
+                    binding.virtualController.lights = lights.colors(NativeEmulator.nativeLights(), SystemClock.elapsedRealtime())
+                }
+            }
+        }
     }
 
     override fun onPause() {
@@ -337,6 +351,7 @@ class EmulatorActivity : AppCompatActivity() {
         tv.stop()
         pads.releaseAll() // their release would go to another app
         followJob?.cancel()
+        lightsJob?.cancel()
         motion.stop()
         stopMic()
         autoSaveJob?.cancel()
@@ -1348,11 +1363,11 @@ class EmulatorActivity : AppCompatActivity() {
     private fun followMotion() {
         motion.follow()
         val swings = system == ConsoleSystem.WII && NativeEmulator.nativeWantsMotion()
-        // Swinging the phone would turn the picture, so that waits for the menu
-        val turn = if (swings && !menuOpen) ActivityInfo.SCREEN_ORIENTATION_LOCKED else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        // Swinging the phone would turn the picture, so that waits until it is held still
+        val turn = if (swings && !menuOpen && !motion.wantsTurn) ActivityInfo.SCREEN_ORIENTATION_LOCKED else ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         if (requestedOrientation != turn) requestedOrientation = turn
         if (swings && settings.firstMotion()) {
-            Toast.makeText(this, "Swing your phone like a Wii Remote, and hold on tight! Open the menu to turn the screen.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Swing your phone like a Wii Remote, and hold on tight! To turn the screen, turn the phone and hold it still.", Toast.LENGTH_LONG).show()
         }
     }
 

@@ -263,6 +263,14 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeChooseOption(JNIEnv *env, jobje
     gHost.chooseOption(toString(env, key), toString(env, value));
 }
 
+JNIEXPORT jintArray JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeLights(JNIEnv *env, jobject /*thiz*/) {
+    const auto lights = gHost.lights();
+    jintArray result = env->NewIntArray(3);
+    if (result) env->SetIntArrayRegion(result, 0, 3, lights.data());
+    return result;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeChangeDisc(JNIEnv *env, jobject /*thiz*/, jstring path) {
     return gHost.changeDisc(toString(env, path));

@@ -376,6 +376,10 @@ struct retro_core_options_intl {
     struct retro_core_option_definition *local;
 };
 
+struct retro_led_interface {
+    void (*set_led_state)(int led, int state);
+};
+
 struct retro_game_info;
 /* The first part of the extended one is the same. */
 struct retro_disk_control_callback {

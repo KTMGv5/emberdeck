@@ -102,13 +102,33 @@ object ShellArt {
                 shader = LinearGradient(0f, barrel.top, 0f, barrel.bottom, intArrayOf(white(0.16f), white(0.52f), white(0.24f), black(0.10f), black(0.45f)), floatArrayOf(0f, 0.22f, 0.45f, 0.72f, 1f), Shader.TileMode.CLAMP)
             })
         }
-        // The microphone, and the lights at the end
+        // The microphone. The lights at the end are drawn live, see [lamp].
         drawCircle(area.centerX(), middle, line * 1.5f, paint().apply { color = black(0.7f) })
-        if (upright) for ((i, led) in listOf(Color.rgb(96, 226, 120), Color.rgb(255, 168, 62)).withIndex()) {
-            val x = area.right - end * (0.62f - i * 0.26f)
-            drawCircle(x, middle, half * 0.62f, paint().apply { shader = RadialGradient(x, middle, half * 0.62f, led.alpha(0.5f), Color.TRANSPARENT, Shader.TileMode.CLAMP) })
-            drawRoundRect(RectF(x - line * 3, middle - line * 1.4f, x + line * 3, middle + line * 1.4f), line * 1.4f, line * 1.4f, paint().apply { color = led })
+    }
+
+    /** Where the lights in the hinge are, or nothing if there is no hinge or no room. */
+    fun lamps(screen: Screen, all: RectF, line: Float, upright: Boolean): List<RectF> {
+        if (!screen.folds) return emptyList()
+        val (top, bottom) = screen.panes.map { it.glass }
+        val middle = (top.bottom + bottom.top) / 2
+        if ((bottom.top - top.bottom) / 2 - line * 3 < line * 2) return emptyList()
+        val (left, right) = if (upright) all.left to all.right else top.left to top.right
+        val end = (right - left) * 0.17f
+        return List(3) { i ->
+            val x = right - end * (0.74f - i * 0.25f)
+            RectF(x - line * 3, middle - line * 1.4f, x + line * 3, middle + line * 1.4f)
         }
+    }
+
+    /** One light, which is dark if [led] is 0. */
+    fun Canvas.lamp(spot: RectF, led: Int) {
+        drawRoundRect(spot, spot.height() / 2, spot.height() / 2, paint().apply { color = black(0.55f) })
+        if (led == 0) return
+        val x = spot.centerX()
+        val y = spot.centerY()
+        val glow = spot.height() * 2.2f
+        drawCircle(x, y, glow, paint().apply { shader = RadialGradient(x, y, glow, led.alpha(Color.alpha(led) / 255f * 0.5f), Color.TRANSPARENT, Shader.TileMode.CLAMP) })
+        drawRoundRect(spot, spot.height() / 2, spot.height() / 2, paint().apply { color = led })
     }
 
     /** Small holes on both sides of the top screen, if there is room. */

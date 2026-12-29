@@ -19,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import com.emberdeck.emu.R
 import com.emberdeck.emu.core.NativeEmulator
+import com.emberdeck.emu.model.ConsoleLights
 import com.emberdeck.emu.model.ConsoleSystem
 import com.emberdeck.emu.model.DeviceLayout
 import com.emberdeck.emu.model.Fold
@@ -293,6 +294,7 @@ class VirtualControllerView @JvmOverloads constructor(
         hold(emptySet())
         sticks.forEach(::release)
         consoleSystem = system
+        lights = ConsoleLights.steady(system)
         wiiController = wii
         buttons.clear()
         sticks.clear()
@@ -724,6 +726,19 @@ class VirtualControllerView @JvmOverloads constructor(
 
     val hasLeftStick get() = sticks.any { it.index == NativeEmulator.ANALOG_LEFT }
 
+    private var lamps: List<RectF> = emptyList()
+
+    /** Whether there are any to be seen. */
+    val hasLamps get() = shell != null && lamps.isNotEmpty()
+
+    /** The colors of the lights in the hinge, see [ConsoleLights]. */
+    var lights: List<Int> = emptyList()
+        set(value) {
+            if (value == field) return
+            field = value
+            if (hasLamps) invalidate()
+        }
+
     private fun renderShells(w: Int, h: Int, rightStick: Boolean) {
         if (!portrait && !grips) {
             shell = null
@@ -743,7 +758,9 @@ class VirtualControllerView @JvmOverloads constructor(
         val panes = holes.map { ShellArt.Pane(it, RectF(it.left - f.rim, it.top - f.rim, it.right + f.rim, it.bottom + f.rim + f.strip)) }
         val deck = RectF(0f, if (portrait) f.shellTop.toFloat() else 0f, w.toFloat(), h.toFloat())
         val line = min(resources.displayMetrics.density, min(w, h) / 390f)
-        shell = ShellArt.render(skin, look.shell, w, h, unit, line, ShellArt.Screen(panes, f.strip.toFloat(), name), deck).also { art ->
+        val screen = ShellArt.Screen(panes, f.strip.toFloat(), name)
+        lamps = ShellArt.lamps(screen, RectF(0f, 0f, w.toFloat(), h.toFloat()), line, portrait)
+        shell = ShellArt.render(skin, look.shell, w, h, unit, line, screen, deck).also { art ->
             if (portrait && !rightStick && consoleSystem.fold == null && skin != Skin.BLUEPRINT) with(ShellArt) { Canvas(art).speaker(w * 0.88f, deck.top + deck.height() * 0.905f, unit * 0.8f) }
         }
     }
@@ -800,7 +817,10 @@ class VirtualControllerView @JvmOverloads constructor(
             val f = frame
             canvas.drawBitmap(it, null, RectF(f.pictureLeft.toFloat(), f.pictureTop.toFloat(), (f.pictureLeft + f.pictureWidth).toFloat(), (f.pictureTop + f.pictureHeight).toFloat()), artPaint)
         }
-        shell?.let { canvas.drawBitmap(it, 0f, 0f, artPaint) }
+        shell?.let {
+            canvas.drawBitmap(it, 0f, 0f, artPaint)
+            with(ShellArt) { for ((spot, color) in lamps.zip(lights)) canvas.lamp(spot, color) }
+        }
         // Over the picture the controls let some of the game through
         fun onBody(x: Float, y: Float) = isOnBody(x, y).also { artPaint.alpha = ((opacity ?: if (it) 1f else 0.8f) * 255).toInt() }
 
