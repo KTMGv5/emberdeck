@@ -236,6 +236,60 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetCoreOption(
     if (k) env->ReleaseStringUTFChars(key, k);
 }
 
+static std::string toString(JNIEnv *env, jstring from) {
+    const char *chars = from ? env->GetStringUTFChars(from, nullptr) : nullptr;
+    std::string text = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(from, chars);
+    return text;
+}
+
+/** [pairs]: each key with its value after it. */
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetChosenOptions(JNIEnv *env, jobject /*thiz*/, jobjectArray pairs) {
+    std::unordered_map<std::string, std::string> chosen;
+    const jsize count = env->GetArrayLength(pairs);
+    for (jsize i = 0; i + 1 < count; i += 2) {
+        auto key = static_cast<jstring>(env->GetObjectArrayElement(pairs, i));
+        auto value = static_cast<jstring>(env->GetObjectArrayElement(pairs, i + 1));
+        chosen[toString(env, key)] = toString(env, value);
+        env->DeleteLocalRef(key);
+        env->DeleteLocalRef(value);
+    }
+    gHost.setChosenOptions(std::move(chosen));
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeChooseOption(JNIEnv *env, jobject /*thiz*/, jstring key, jstring value) {
+    gHost.chooseOption(toString(env, key), toString(env, value));
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeChangeDisc(JNIEnv *env, jobject /*thiz*/, jstring path) {
+    return gHost.changeDisc(toString(env, path));
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeDescribeOptions(JNIEnv *env, jobject /*thiz*/) {
+    const std::string all = gHost.describeOptions();
+    jbyteArray bytes = env->NewByteArray(static_cast<jsize>(all.size()));
+    if (bytes) env->SetByteArrayRegion(bytes, 0, static_cast<jsize>(all.size()), reinterpret_cast<const jbyte *>(all.data()));
+    return bytes;
+}
+
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeSetSpeeds(JNIEnv * /*env*/, jobject /*thiz*/, jfloat game, jfloat fast) {
+    gHost.setSpeeds(game, fast);
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeTakePace(JNIEnv *env, jobject /*thiz*/) {
+    const auto pace = gHost.takePace();
+    jlong values[4] = {pace[0], pace[1], pace[2], pace[3]};
+    jlongArray result = env->NewLongArray(4);
+    if (result) env->SetLongArrayRegion(result, 0, 4, values);
+    return result;
+}
+
 JNIEXPORT void JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeSetControllerDevice(JNIEnv * /*env*/, jobject /*thiz*/, jint device) {
     gHost.setControllerDevice(static_cast<unsigned>(device));

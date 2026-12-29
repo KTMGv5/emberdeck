@@ -125,6 +125,18 @@ object NativeEmulator {
     external fun nativeSetShaderMode(mode: Int)
     external fun nativeSetPictureScale(scale: Int)
     external fun nativeSetFastForward(enabled: Boolean)
+    /** 1 is the console's own speed. [fast] is for fast forward, where 0 is as fast as it goes. */
+    external fun nativeSetSpeeds(game: Float, fast: Float)
+    /** Since the last call: frames, microseconds the core took for all, for the slowest, and how many took too long. */
+    external fun nativeTakePace(): LongArray
+    /** For games loaded from now on: each option with its value after it. */
+    external fun nativeSetChosenOptions(pairs: Array<String>)
+    /** Right away, though many cores only look when a game starts. An empty value goes back to the usual. */
+    external fun nativeChooseOption(key: String, value: String)
+    /** See CoreOption.parse. */
+    external fun nativeDescribeOptions(): ByteArray
+    /** Drawing thread. */
+    external fun nativeChangeDisc(path: String): Boolean
     external fun nativeSetMuted(muted: Boolean)
     external fun nativeSetAmbient(enabled: Boolean)
     /** Keeps the picture out of the top/bottom [top]/[bottom] pixels of the surface. */

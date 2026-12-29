@@ -376,6 +376,18 @@ struct retro_core_options_intl {
     struct retro_core_option_definition *local;
 };
 
+struct retro_game_info;
+/* The first part of the extended one is the same. */
+struct retro_disk_control_callback {
+    bool (*set_eject_state)(bool ejected);
+    bool (*get_eject_state)(void);
+    unsigned (*get_image_index)(void);
+    bool (*set_image_index)(unsigned index);
+    unsigned (*get_num_images)(void);
+    bool (*replace_image_index)(unsigned index, const struct retro_game_info *info);
+    bool (*add_image_index)(void);
+};
+
 struct retro_message {
     const char *msg;
     unsigned frames;

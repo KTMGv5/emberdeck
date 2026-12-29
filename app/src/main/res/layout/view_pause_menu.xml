@@ -130,6 +130,25 @@
                 app:icon="@drawable/ic_gamepad" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAllOptions"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="All options"
+                app:icon="@drawable/ic_settings" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnDisc"
+                style="@style/Widget.Emberdeck.Tile"
+                android:layout_width="112dp"
+                android:layout_height="72dp"
+                android:maxLines="2"
+                android:text="Change disc"
+                android:visibility="gone"
+                app:icon="@drawable/ic_disc" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnBattery"
                 style="@style/Widget.Emberdeck.Tile"
                 android:layout_width="112dp"
@@ -219,6 +238,30 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             app:chipSpacing="8dp" />
+
+        <TextView
+            style="@style/Text.Emberdeck.Section"
+            android:text="Game speed" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipSpeed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:chipSpacingVertical="0dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
+
+        <TextView
+            style="@style/Text.Emberdeck.Section"
+            android:text="Fast forward" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipFast"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:chipSpacingVertical="0dp"
+            app:selectionRequired="true"
+            app:singleSelection="true" />
 
         <TextView
             android:id="@+id/tvLayout"

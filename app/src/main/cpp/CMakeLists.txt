@@ -49,6 +49,7 @@ find_library(glesv3-lib GLESv3)
 find_library(egl-lib EGL)
 find_library(vulkan-lib vulkan)
 find_library(aaudio-lib aaudio)
+find_library(mediandk-lib mediandk)
 
 target_link_options(emberdeck PRIVATE -Wl,-z,max-page-size=16384)
 
@@ -58,6 +59,7 @@ target_link_libraries(
     ${egl-lib}
     ${vulkan-lib}
     ${aaudio-lib}
+    ${mediandk-lib}
     ${log-lib}
     ${android-lib}
     rcheevos

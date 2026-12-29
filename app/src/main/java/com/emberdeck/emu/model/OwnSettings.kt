@@ -6,6 +6,8 @@ class OwnSettings(values: Map<String, String> = emptyMap()) {
 
     val isEmpty get() = values.isEmpty()
 
+    val keys: Set<String> get() = values.keys.toSet()
+
     operator fun get(key: String): String? = values[key]
 
     /** Null follows the other games again. */

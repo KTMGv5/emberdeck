@@ -7,6 +7,7 @@
 #include "audio_engine.h"
 #include "rewind_buffer.h"
 #include <algorithm>
+#include <array>
 #include <android/native_window.h>
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <mutex>
 
@@ -54,7 +56,25 @@ public:
     /** Takes the place of our default for a core option, right away if [live], else from the next game. */
     void setCoreOption(const std::string &key, const std::string &value, bool live);
     /** A setting the core offers: fills in its default, and replaces a value it does not know. */
-    void declareOption(const std::string &key, const std::string &defaultValue, const std::vector<std::string> &values);
+    struct CoreOption {
+        std::string key, category, name, info;
+        std::vector<std::pair<std::string, std::string>> values; // and what to call them
+        std::string usual; // unless the player chooses something else
+    };
+    void declareOption(CoreOption option);
+    /** 1 is the console's own speed. [fast] is for fast forward, where 0 is as fast as it goes. */
+    void setSpeeds(double game, double fast);
+    // Drawing thread, for games on more than one disc
+    bool hasDiscs() const { return discs_.set_eject_state && discs_.add_image_index; }
+    bool changeDisc(const std::string &path);
+    /** Since the last time: frames, microseconds the core took for all and for the slowest, and how many took too long. */
+    std::array<int64_t, 4> takePace();
+    /** What the player wants for games loaded from now on. Comes before our own defaults. */
+    void setChosenOptions(std::unordered_map<std::string, std::string> chosen);
+    /** Right away, though many cores only look when a game starts. An empty value goes back to the usual. */
+    void chooseOption(const std::string &key, const std::string &value);
+    /** All of the running core's: records end with 1E, their fields with 1F. */
+    std::string describeOptions();
     // GL thread. Ports other than the first are left unplugged.
     void setControllerDevice(unsigned device);
     void setButtonState(int port, int id, bool pressed);
@@ -208,6 +228,14 @@ private:
 
     std::unordered_map<std::string, std::string> coreOptions_;
     std::unordered_map<std::string, std::string> optionOverrides_;
+    std::unordered_map<std::string, std::string> chosenOptions_;
+    std::vector<CoreOption> declaredOptions_;
+    retro_disk_control_callback discs_{};
+    std::atomic<double> gameSpeed_{1.0};
+    std::atomic<double> fastSpeed_{2.0};
+    struct {
+        std::atomic<int64_t> frames{0}, spent{0}, worst{0}, late{0};
+    } pace_;
     std::mutex optionsMutex_;
 
     void (*rumbleCallback_)(int) = nullptr;

@@ -4,6 +4,7 @@
 #include "libretro_vulkan.h"
 #include "renderer.h"
 #include <android/native_window.h>
+#include <media/NdkImageReader.h>
 #include <mutex>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -132,6 +133,8 @@ private:
     uint32_t queueFamily_ = 0;
     /** Cores submit from threads of their own. */
     std::mutex queueMutex_;
+    AImageReader *unseen_ = nullptr;
+    VkSurfaceKHR unseenSurface_ = VK_NULL_HANDLE;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Frame frames_[kFrames];
     size_t nextFrame_ = 0;

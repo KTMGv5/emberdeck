@@ -19,6 +19,8 @@ public:
     void flush();
     void pushSamples(const int16_t *data, size_t frames);
     void setMuted(bool muted) { muted_.store(muted); }
+    /** How fast the game runs. Sound gets higher or lower with it, as on a tape. */
+    void setSpeed(double speed) { speed_.store(speed); }
 
 private:
     static aaudio_data_callback_result_t dataCallback(
@@ -30,6 +32,7 @@ private:
     double inputSampleRate_ = 48000.0;
     int outputSampleRate_ = 48000;
     std::atomic<bool> muted_{false};
+    std::atomic<double> speed_{1.0};
     std::atomic<bool> lost_{false}; // headphones came or went, and the stream with them
     bool playing_ = false;          // between start() and stop(), whether there is a stream or not
     std::chrono::steady_clock::time_point lastTry_{};

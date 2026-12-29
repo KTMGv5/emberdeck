@@ -7,6 +7,7 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -39,6 +40,7 @@ LibretroHost::~LibretroHost() {
 void LibretroHost::setupDefaultOptions() {
     std::lock_guard<std::mutex> lock(optionsMutex_);
     coreOptions_.clear();
+    declaredOptions_.clear();
     // Sensible Android hardware OpenGL ES defaults across cores
     // melonDS DS
     coreOptions_["melonds_render_mode"] = "software";
@@ -290,6 +292,7 @@ void LibretroHost::unload() {
         dlHandle_ = nullptr;
     }
 
+    discs_ = {};
     fn_set_environment_ = nullptr;
     fn_set_video_refresh_ = nullptr;
     fn_set_audio_sample_ = nullptr;
@@ -392,8 +395,14 @@ void LibretroHost::setRewinding(bool enabled) {
 void LibretroHost::runCoreFrame() {
     if (ended_.load()) return;
     lastMessage_.clear(); // only what it says as it ends is about that
+    const auto start = std::chrono::steady_clock::now();
     if (bench_.on()) bench_.time(fn_run_);
     else fn_run_();
+    const auto took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    pace_.frames.fetch_add(1, std::memory_order_relaxed);
+    pace_.spent.fetch_add(took, std::memory_order_relaxed);
+    if (took > pace_.worst.load(std::memory_order_relaxed)) pace_.worst.store(took, std::memory_order_relaxed);
+    if (took * getFps() > 1e6) pace_.late.fetch_add(1, std::memory_order_relaxed);
     gAchievements.frame();
     if (++rewindCounter_ < kRewindInterval) return;
     rewindCounter_ = 0;
@@ -443,15 +452,16 @@ void LibretroHost::runFrame() {
         return;
     }
 
-    if (fastForward_.load() && !gNetpacketBridge.isSessionActive()) {
+    // Two linked phones have to stay in step
+    const double speed = gNetpacketBridge.isSessionActive() ? 1.0 : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
+    audio_.setSpeed(speed > 0.0 ? speed : 4.0);
+    const auto now = std::chrono::steady_clock::now();
+    if (speed <= 0.0) { // as many as fit before the next picture
         hasLastFrameTime_ = false;
         frameAccumulatorSec_ = 0.0;
-        runCoreFrame();
-        runCoreFrame();
+        do runCoreFrame(); while (std::chrono::steady_clock::now() - now < std::chrono::milliseconds(12));
         return;
     }
-
-    const auto now = std::chrono::steady_clock::now();
     if (!hasLastFrameTime_) {
         lastFrameTime_ = now;
         hasLastFrameTime_ = true;
@@ -464,9 +474,12 @@ void LibretroHost::runFrame() {
     dt = std::clamp(dt, 0.0, 0.1);
     frameAccumulatorSec_ += dt;
 
-    const double step = 1.0 / getFps();
+    const double step = 1.0 / (getFps() * speed);
     int framesToRun = 0;
-    while (frameAccumulatorSec_ >= step && framesToRun < 2) {
+    const int most = speed > 1.0 ? static_cast<int>(std::ceil(speed)) + 1 : 2;
+    while (frameAccumulatorSec_ >= step && framesToRun < most) {
+        // A game that can't go that fast should still show pictures
+        if (framesToRun > 1 && std::chrono::steady_clock::now() - now > std::chrono::milliseconds(25)) break;
         runCoreFrame();
         frameAccumulatorSec_ -= step;
         ++framesToRun;
@@ -564,6 +577,27 @@ void LibretroHost::setFastForward(bool enabled) {
         hasLastFrameTime_ = false;
         frameAccumulatorSec_ = 0.0;
     }
+}
+
+bool LibretroHost::changeDisc(const std::string &path) {
+    if (!hasDiscs() || !gameLoaded_.load()) return false;
+    Renderer::CoreScope core(*renderer_);
+    if (!discs_.get_eject_state() && !discs_.set_eject_state(true)) return false;
+    retro_game_info disc{};
+    disc.path = path.c_str();
+    const bool ok = discs_.add_image_index() && discs_.replace_image_index(discs_.get_num_images() - 1, &disc) &&
+                    discs_.set_image_index(discs_.get_num_images() - 1);
+    // Closes the lid even if that went wrong, with the old disc still in
+    return discs_.set_eject_state(false) && ok;
+}
+
+void LibretroHost::setSpeeds(double game, double fast) {
+    gameSpeed_.store(std::clamp(game, 0.1, 4.0));
+    fastSpeed_.store(std::clamp(fast, 0.0, 10.0));
+}
+
+std::array<int64_t, 4> LibretroHost::takePace() {
+    return {pace_.frames.exchange(0), pace_.spent.exchange(0), pace_.worst.exchange(0), pace_.late.exchange(0)};
 }
 
 void LibretroHost::setMuted(bool muted) {
@@ -753,39 +787,108 @@ bool LibretroHost::cbRumble(unsigned port, enum retro_rumble_effect effect, uint
     return true;
 }
 
-void LibretroHost::declareOption(const std::string &key, const std::string &defaultValue,
-                                 const std::vector<std::string> &values) {
+void LibretroHost::declareOption(CoreOption option) {
     std::lock_guard<std::mutex> lock(optionsMutex_);
-    auto it = coreOptions_.find(key);
+    const auto has = [&option](const std::string &value) {
+        return std::any_of(option.values.begin(), option.values.end(), [&value](const auto &v) { return v.first == value; });
+    };
+    auto it = coreOptions_.find(option.key);
     if (it == coreOptions_.end()) {
-        coreOptions_[key] = defaultValue;
-    } else if (key == "melonds_firmware_wfc_dns") {
+        it = coreOptions_.emplace(option.key, option.usual).first;
+    } else if (option.key == "melonds_firmware_wfc_dns") {
         // The core takes any address, not just those on its list
-    } else if (!values.empty() && std::find(values.begin(), values.end(), it->second) == values.end()) {
+    } else if (!option.values.empty() && !has(it->second)) {
         // Some cores spell a scale "3x" or "1x (Native)" where others say "3"
         const std::string scale = it->second + "x";
-        for (const auto &v : values) {
-            if (v == scale || v.rfind(scale + " ", 0) == 0) {
-                it->second = v;
-                return;
-            }
+        const auto same = std::find_if(option.values.begin(), option.values.end(), [&scale](const auto &v) {
+            return v.first == scale || v.first.rfind(scale + " ", 0) == 0;
+        });
+        if (same != option.values.end()) {
+            it->second = same->first;
+        } else {
+            LOGW("Option %s has no value \"%s\", using \"%s\"", option.key.c_str(), it->second.c_str(), option.usual.c_str());
+            it->second = option.usual;
         }
-        LOGW("Option %s has no value \"%s\", using \"%s\"", key.c_str(), it->second.c_str(), defaultValue.c_str());
-        it->second = defaultValue;
     }
+    // Some cores declare theirs again and again, when what the player chose is already in place
+    const auto before = std::find_if(declaredOptions_.begin(), declaredOptions_.end(), [&option](const auto &o) { return o.key == option.key; });
+    if (before != declaredOptions_.end()) {
+        option.usual = before->usual;
+        *before = std::move(option);
+        return;
+    }
+    option.usual = it->second;
+    const auto chosen = chosenOptions_.find(option.key);
+    if (chosen != chosenOptions_.end() && has(chosen->second)) {
+        LOGI("The player chose %s=%s", chosen->first.c_str(), chosen->second.c_str());
+        it->second = chosen->second;
+    }
+    declaredOptions_.push_back(std::move(option));
 }
 
-// Versions 1 and 2 of the option structures share the fields used here
-template <typename Definition>
-static void declareOptions(const Definition *def) {
-    for (; def && def->key; ++def) {
-        std::vector<std::string> values;
-        for (const auto &v : def->values) {
-            if (!v.value) break;
-            values.emplace_back(v.value);
+void LibretroHost::setChosenOptions(std::unordered_map<std::string, std::string> chosen) {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    chosenOptions_ = std::move(chosen);
+}
+
+void LibretroHost::chooseOption(const std::string &key, const std::string &value) {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    const auto option = std::find_if(declaredOptions_.begin(), declaredOptions_.end(), [&key](const auto &o) { return o.key == key; });
+    if (option == declaredOptions_.end()) return;
+    if (value.empty()) chosenOptions_.erase(key);
+    else chosenOptions_[key] = value;
+    coreOptions_[key] = value.empty() ? option->usual : value;
+    varsUpdated_.store(true);
+}
+
+std::string LibretroHost::describeOptions() {
+    std::lock_guard<std::mutex> lock(optionsMutex_);
+    std::string all;
+    for (const auto &o : declaredOptions_) {
+        const auto add = [&all](const std::string &field) { all.append(field).push_back('\x1F'); };
+        for (const std::string *field : {&o.key, &o.category, &o.name, &o.info, &o.usual}) add(*field);
+        add(coreOptions_[o.key]);
+        for (const auto &[value, label] : o.values) {
+            add(value);
+            add(label);
         }
-        const char *fallback = def->default_value ? def->default_value : values.empty() ? "" : values.front().c_str();
-        gHost.declareOption(def->key, fallback, values);
+        all.push_back('\x1E');
+    }
+    return all;
+}
+
+static std::string text(const char *from) { return from ? from : ""; }
+
+template <typename Definition>
+static LibretroHost::CoreOption describe(const Definition &def) {
+    LibretroHost::CoreOption option;
+    option.key = def.key;
+    option.name = text(def.desc);
+    option.info = text(def.info);
+    for (const auto &v : def.values) {
+        if (!v.value) break;
+        option.values.emplace_back(v.value, v.label && *v.label ? v.label : v.value);
+    }
+    if (def.default_value) option.usual = def.default_value;
+    else if (!option.values.empty()) option.usual = option.values.front().first;
+    return option;
+}
+
+static void declareOptions(const retro_core_option_definition *def) {
+    for (; def && def->key; ++def) gHost.declareOption(describe(*def));
+}
+
+static void declareOptions(const retro_core_options_v2 *options) {
+    if (!options) return;
+    for (auto *def = options->definitions; def && def->key; ++def) {
+        auto option = describe(*def);
+        for (auto *c = options->categories; def->category_key && c && c->key; ++c) {
+            if (std::strcmp(c->key, def->category_key) != 0) continue;
+            option.category = text(c->desc);
+            // The short name is for a list that already says the category
+            if (def->desc_categorized && *def->desc_categorized) option.name = def->desc_categorized;
+        }
+        gHost.declareOption(std::move(option));
     }
 }
 
@@ -959,10 +1062,14 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
                 std::string text = v->value ? v->value : "";
                 size_t at = text.find("; ");
                 if (at == std::string::npos) continue;
-                std::vector<std::string> values;
+                CoreOption option;
+                option.key = v->key;
+                option.name = text.substr(0, at);
                 std::stringstream list(text.substr(at + 2));
-                for (std::string item; std::getline(list, item, '|');) values.push_back(item);
-                if (!values.empty()) gHost.declareOption(v->key, values.front(), values);
+                for (std::string item; std::getline(list, item, '|');) option.values.emplace_back(item, item);
+                if (option.values.empty()) continue;
+                option.usual = option.values.front().first;
+                gHost.declareOption(std::move(option));
             }
             return true;
         }
@@ -973,13 +1080,17 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             if (data) declareOptions(static_cast<const retro_core_options_intl *>(data)->us);
             return true;
         case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
-            if (data) declareOptions(static_cast<const retro_core_options_v2 *>(data)->definitions);
+            declareOptions(static_cast<const retro_core_options_v2 *>(data));
             return true;
         case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL: {
             auto *us = data ? static_cast<const retro_core_options_v2_intl *>(data)->us : nullptr;
-            if (us) declareOptions(us->definitions);
+            declareOptions(us);
             return true;
         }
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
+        case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
+            gHost.discs_ = data ? *static_cast<const retro_disk_control_callback *>(data) : retro_disk_control_callback{};
+            return true;
         case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
         case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
         case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:

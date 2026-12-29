@@ -62,6 +62,47 @@ class EmuSettings(context: Context, private val game: String = "") {
         saveOwn()
     }
 
+    private fun optionPrefix(system: ConsoleSystem) = "opt_${system.id}_"
+
+    /** What the player has chosen among the core's own options. */
+    fun getCoreOptions(system: ConsoleSystem): Map<String, String> {
+        val prefix = optionPrefix(system)
+        val all = prefs.all.filterKeys { it.startsWith(prefix) }.mapValues { "${it.value}" }
+        val mine = own?.keys.orEmpty().filter { it.startsWith(prefix) }.associateWith { own?.get(it).orEmpty() }
+        return (all + mine).mapKeys { it.key.removePrefix(prefix) }
+    }
+
+    /** [usual]: what the core has if nobody chooses, which needn't be remembered. */
+    fun setCoreOption(system: ConsoleSystem, key: String, value: String, usual: String) {
+        val name = optionPrefix(system) + key
+        val mine = own ?: return save(name, value.takeIf { it != usual })
+        mine[name] = value.takeIf { it != (prefs.getString(name, null) ?: usual) }
+        saveOwn()
+    }
+
+    /** Those of this game if it has any, else those of the console. */
+    fun resetCoreOptions(system: ConsoleSystem) {
+        val prefix = optionPrefix(system)
+        val mine = own?.keys.orEmpty().filter { it.startsWith(prefix) }
+        if (mine.isNotEmpty()) {
+            for (key in mine) own?.set(key, null)
+            return saveOwn()
+        }
+        val edit = prefs.edit()
+        for (key in prefs.all.keys) if (key.startsWith(prefix)) edit.remove(key)
+        edit.apply()
+    }
+
+    /** How many times as fast games run during fast forward. 0 is as fast as the phone can. */
+    fun getFastSpeed(system: ConsoleSystem): Float = text("fast_${system.id}")?.toFloatOrNull() ?: 2f
+
+    fun setFastSpeed(system: ConsoleSystem, speed: Float) = put("fast_${system.id}", speed.toString())
+
+    /** Whether the speed of the game is shown over it. */
+    var showPace: Boolean
+        get() = prefs.getBoolean("show_pace", false)
+        set(v) = prefs.edit().putBoolean("show_pace", v).apply()
+
     var ambientGlow: Boolean
         get() = prefs.getBoolean("ambient", true)
         set(v) = prefs.edit().putBoolean("ambient", v).apply()

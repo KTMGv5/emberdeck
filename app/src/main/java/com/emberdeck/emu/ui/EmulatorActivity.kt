@@ -74,6 +74,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 
@@ -96,6 +97,9 @@ class EmulatorActivity : AppCompatActivity() {
     private var padName: String? = null
     private val pads = PadInput(::padTarget)
     private var fastForward = false
+    /** For this session only. */
+    private var gameSpeed = 1f
+    private var paceSince = 0L
     private var muted = false
     private lateinit var settings: EmuSettings
     private lateinit var library: RomLibrary
@@ -185,6 +189,8 @@ class EmulatorActivity : AppCompatActivity() {
             applyScreenLayout()
         }
         applyColors(live = false)
+        NativeEmulator.nativeSetChosenOptions(settings.getCoreOptions(system).flatMap { listOf(it.key, it.value) }.toTypedArray())
+        NativeEmulator.nativeSetSpeeds(gameSpeed, settings.getFastSpeed(system))
         NativeEmulator.rumbleListener = ::rumble
         applySkin()
         applyControls()
@@ -200,7 +206,13 @@ class EmulatorActivity : AppCompatActivity() {
                         else err
                     )
                     .setPositiveButton("Close") { _, _ -> finish() }
-                    .apply { if (vulkan) setNeutralButton("Try with OpenGL") { _, _ -> restartWithOpenGl() } }
+                    .apply {
+                        if (vulkan) setNeutralButton("Try with OpenGL") { _, _ -> restartWithOpenGl() }
+                        if (settings.getCoreOptions(system).isNotEmpty()) setNegativeButton("Reset its options") { _, _ ->
+                            settings.resetCoreOptions(system)
+                            restart()
+                        }
+                    }
                     .setCancelable(false)
                     .show()
             } else {
@@ -315,6 +327,7 @@ class EmulatorActivity : AppCompatActivity() {
                 delay(250L)
                 followPicture()
                 followMotion()
+                showPace()
             }
         }
     }
@@ -347,6 +360,10 @@ class EmulatorActivity : AppCompatActivity() {
     /** Goes on where the game is now if its core can save that quickly. */
     private fun restartWithOpenGl() {
         graphics.setFailed(romId, told = true)
+        restart()
+    }
+
+    private fun restart() {
         intent.putExtra(EXTRA_RESUME, gameStarted)
         game.stopEmulationSync(sramPath) { saveAutoState() }
         recreate()
@@ -818,11 +835,16 @@ class EmulatorActivity : AppCompatActivity() {
         setupDsMenu()
         setupCoreChips()
         setupOwnSettings()
+        setupSpeedChips()
+        setupDiscs()
         val menu = binding.pauseMenu
         menu.tvMenuTitle.text = romTitle
         menu.btnResume.setOnClickListener { closeMenu() }
         menu.btnExit.setOnClickListener { finish() }
         menu.btnEditLayout.setOnClickListener { startEditing() }
+        menu.btnAllOptions.setOnClickListener {
+            OptionsDialog(this, system, settings, BuildConfig.HAS_3DS_AND_WII) { changed -> if (changed) offerRestart() }.show()
+        }
         menu.btnPadButtons.setOnClickListener { PadRemap(this, system, wiiController) { pads.mapping = it }.show() }
         menu.btnTv.setOnClickListener { showTvDialog() }
         menu.btnLink.setOnClickListener { showLinkDialog() }
@@ -910,6 +932,7 @@ class EmulatorActivity : AppCompatActivity() {
             settings.setDiagonals(romId, it)
             binding.virtualController.diagonals = it
         }
+        addOption(R.drawable.ic_speed, "Show speed", settings.showPace) { settings.showPace = it }
         glowTile = addOption(R.drawable.ic_glow, "Ambient glow", settings.ambientGlow) {
             settings.ambientGlow = it
             applyGlow()
@@ -918,6 +941,106 @@ class EmulatorActivity : AppCompatActivity() {
             colorsTile = addOption(R.drawable.ic_palette, "Original colors", settings.getRealColors(system)) {
                 settings.setRealColors(system, it)
                 applyColors(live = true)
+            }
+        }
+    }
+
+    private fun offerRestart() {
+        if (isFinishing) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Restart the game?")
+            .setMessage(
+                "Some options only count from the next start. " +
+                    if (system.resumes) "The game goes on where you are now." else "Save in the game first, or you lose what you did since."
+            )
+            .setPositiveButton("Restart") { _, _ -> if (!refusedWhileLinked()) restart() }
+            .setNegativeButton("Later", null)
+            .show()
+    }
+
+    private fun setupSpeedChips() {
+        fun chips(group: ViewGroup, choices: List<Pair<Float, String>>, now: Float, choose: (Float) -> Unit) {
+            for ((speed, label) in choices) group.addView(Chip(this).apply {
+                id = View.generateViewId()
+                text = label
+                tag = speed
+                isCheckable = true
+                isChecked = speed == now
+                setOnClickListener {
+                    choose(speed)
+                    NativeEmulator.nativeSetSpeeds(gameSpeed, settings.getFastSpeed(system))
+                }
+            })
+        }
+        chips(binding.pauseMenu.chipSpeed, listOf(0.25f to "¼", 0.5f to "½", 0.75f to "¾", 1f to "Normal", 1.25f to "1¼×"), gameSpeed) { gameSpeed = it }
+        chips(binding.pauseMenu.chipFast, listOf(1.5f to "1½×", 2f to "2×", 3f to "3×", 4f to "4×", 0f to "Fastest"), settings.getFastSpeed(system)) {
+            settings.setFastSpeed(system, it)
+        }
+    }
+
+    /** Once a second, how fast the game really runs and how long the core takes for a frame. */
+    private fun showPace() {
+        val view = binding.tvPace
+        val on = settings.showPace && gameStarted && !menuOpen
+        view.visibility = if (on) View.VISIBLE else View.GONE
+        // In the corner of the picture, but not under the camera
+        val (left, top) = NativeEmulator.nativeGetViewport()
+        view.translationX = maxOf(left, cutout.left).toFloat()
+        view.translationY = maxOf(top, cutout.top).toFloat()
+        val now = SystemClock.elapsedRealtime()
+        if (now - paceSince < 1000) return
+        val (frames, spent, worst, late) = NativeEmulator.nativeTakePace()
+        val seconds = (now - paceSince) / 1000f
+        paceSince = now
+        if (!on || frames == 0L) return
+        view.text = String.format(Locale.US, "%.0f fps  •  %.1f ms, slowest %.0f  •  %d slow", frames / seconds, spent / 1000f / frames, worst / 1000f, late)
+    }
+
+    /** Games on more than one disc, and Famicom disks, which have two sides. */
+    private fun setupDiscs() {
+        val button = binding.pauseMenu.btnDisc
+        if (romPath.endsWith(".fds", ignoreCase = true)) {
+            button.visibility = View.VISIBLE
+            button.text = "Turn the disk"
+            button.setOnClickListener {
+                closeMenu()
+                turnDisk()
+            }
+            return
+        }
+        if (system != ConsoleSystem.WII) return
+        val title = discTitle(romTitle)
+        val others = library.getRomsForSystem(system).filter { it.id != romId }
+            .sortedBy { discTitle(it.label) != title }
+        if (others.isEmpty()) return
+        button.visibility = View.VISIBLE
+        button.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Change to which disc?")
+                .setItems(others.map { it.label }.toTypedArray()) { _, at ->
+                    val disc = others[at]
+                    disc.address?.let { LinkedFiles.register(this, disc.path, Uri.parse(it)) }
+                    closeMenu()
+                    game.withGame({ NativeEmulator.nativeChangeDisc(disc.path) }) { ok ->
+                        Toast.makeText(this, if (ok == true) "${disc.label} is in" else "The disc can't be changed now", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+    }
+
+    /** The cores do this with buttons that a NES doesn't have. FCEUmm wants the disk out first. */
+    private fun turnDisk() {
+        val left = NativeEmulator.BTN_L
+        val right = NativeEmulator.BTN_R
+        val presses = if (coreId == "fceumm") listOf(right, left, right) else listOf(left)
+        lifecycleScope.launch {
+            for (button in presses) {
+                NativeEmulator.nativeSetButtonState(0, button, true)
+                delay(150)
+                NativeEmulator.nativeSetButtonState(0, button, false)
+                delay(600)
             }
         }
     }
@@ -941,7 +1064,9 @@ class EmulatorActivity : AppCompatActivity() {
             "3D detail".takeIf { system.detailOption != null },
             "Motion".takeIf { motion.available && (system == ConsoleSystem.N3DS || system == ConsoleSystem.WII && wiiController != WiiController.GAMECUBE) },
             "AB button".takeIf { system.hasAb },
-            "Original colors".takeIf { system.colorOptions(true).isNotEmpty() }
+            "Original colors".takeIf { system.colorOptions(true).isNotEmpty() },
+            "fast forward",
+            "all options"
         )
         val names = if (which.size == 1) which[0] else which.dropLast(1).joinToString(", ") + " and " + which.last()
         fun hint() {
@@ -959,6 +1084,9 @@ class EmulatorActivity : AppCompatActivity() {
 
     /** This game follows the others again. */
     private fun showUsualSettings() {
+        OptionsDialog.applyChosen(settings, system)
+        NativeEmulator.nativeSetSpeeds(gameSpeed, settings.getFastSpeed(system))
+        for (chip in binding.pauseMenu.chipFast.children) (chip as Chip).isChecked = chip.tag == settings.getFastSpeed(system)
         applyFilter(settings.getShader(system))
         markFilter()
         if (system.fold != null) applyScreenLayout()
@@ -1655,6 +1783,9 @@ class EmulatorActivity : AppCompatActivity() {
         const val EXTRA_CORE_ID = "core_id"
         const val EXTRA_ROM_ID = "extra_rom_id"
         const val EXTRA_RESUME = "extra_resume"
+
+        /** The same for all discs of a game: "Baten Kaitos (USA) (Disc 2)" is "baten kaitos". */
+        fun discTitle(name: String) = name.lowercase().replace(Regex("""\(.*?\)|\[.*?]|\b(disc|disk|cd)\s*\d\b"""), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
         private val SHADERS = listOf(
             NativeEmulator.SHADER_NEAREST to "Sharp",

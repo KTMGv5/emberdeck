@@ -18,8 +18,8 @@ An Android app for playing your own classic console and handheld games, in one l
 - An AB button that presses both at once, and a D-pad made for quick changes of direction
 - Controllers: the touch controls hide when one connects, and you choose what each button does
 - Six themes, six app icons, and eight skins that turn the whole screen into the console
-- Draws with OpenGL, or with Vulkan if you choose it for a console. That can be faster in 3DS games, but is still being tested. N64, GameCube and Wii only use OpenGL
-- Save states (not for Game & Watch), rewind, fast forward, screen filters, and cheats for the version of the game you have
+- Draws with OpenGL, or with Vulkan if you choose it for a console. That can be faster in 3DS, GameCube and Wii games, but is still being tested. 3DS effects are then prepared in the background, so the game doesn't stop for them. N64 only uses OpenGL
+- Save states (not for Game & Watch), rewind, fast forward from 1½× to as fast as the phone can, slow motion, screen filters, and cheats for the version of the game you have
 - Patches: makes a changed copy of a game from an IPS, UPS, BPS or xdelta file
 - Big screen: a second screen shows only the game, and a Chromecast mirrors the phone
 - Backs up saves to your games folder
@@ -28,7 +28,10 @@ An Android app for playing your own classic console and handheld games, in one l
 - Talk or blow into your phone's microphone in DS and 3DS games. Emberdeck only asks for it when you press MIC
 - Tilt and swing your phone in Wii and 3DS games
 - Online play in DS games through servers run by fans, with a choice of server
+- Nearly every option of the cores under All options, with a search, for a whole console or only one game
 - One game can have its own screen filter, 3D detail and other settings
+- Can show how fast a game runs and how many frames came late
+- Changes discs in GameCube games that have more than one
 - The GitHub version can tell you when a new one is out, if you want
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games over Wi-Fi
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)

@@ -193,7 +193,7 @@ void AudioEngine::pushSamples(const int16_t *data, size_t frames) {
     const double drc = std::clamp(1.0 + fillError * 0.005, 0.995, 1.005);
 
     const double baseRatio = inputSampleRate_ / decimator_.factor() / static_cast<double>(outputSampleRate_);
-    const double step = baseRatio * drc;
+    const double step = baseRatio * drc * speed_.load(std::memory_order_relaxed);
 
     auto writeStereo = [&](int16_t l, int16_t rr) -> bool {
         const size_t next1 = (w + 1) % kRingCapacitySamples;
@@ -212,7 +212,7 @@ void AudioEngine::pushSamples(const int16_t *data, size_t frames) {
     }
 
     // Clamp phase so overflow/jitter can never corrupt interpolation fractions
-    double pos = std::clamp(resamplePhase_, -1.0, 1.0);
+    double pos = std::clamp(resamplePhase_, -1.0, std::max(1.0, step));
     bool overflowed = false;
 
     while (pos < static_cast<double>(frames)) {
@@ -253,7 +253,7 @@ void AudioEngine::pushSamples(const int16_t *data, size_t frames) {
         // Never leave a large negative resamplePhase_ after dropping samples on overflow
         resamplePhase_ = 0.0;
     } else {
-        resamplePhase_ = std::clamp(pos - static_cast<double>(frames), -1.0, 1.0);
+        resamplePhase_ = std::clamp(pos - static_cast<double>(frames), -1.0, std::max(1.0, step));
     }
     prevL_ = data[(frames - 1) * 2];
     prevR_ = data[(frames - 1) * 2 + 1];

@@ -258,10 +258,54 @@ index 8a60b5a..dc1578b 100644
          if ((secondaryWindowEnabled && isSecondaryWindow) || (!secondaryWindowEnabled)) {
              Core::PerfStats::game_frames_updated = false;
 diff --git a/src/citra_libretro/core_settings.cpp b/src/citra_libretro/core_settings.cpp
-index c3061d2..387f86e 100644
+index c3061d2..5df11a4 100644
 --- a/src/citra_libretro/core_settings.cpp
 +++ b/src/citra_libretro/core_settings.cpp
-@@ -1135,6 +1135,9 @@ static void ParseLayoutOptions(void) {
+@@ -63,6 +63,8 @@ static constexpr const char* shaders_accurate_mul = citra_setting(BaseKeys::shad
+ static constexpr const char* shaders_fast_precision =
+     citra_setting(BaseKeys::shaders_fast_precision);
+ static constexpr const char* use_disk_shader_cache = citra_setting(BaseKeys::use_disk_shader_cache);
++static constexpr const char* async_shader_compilation =
++    citra_setting(BaseKeys::async_shader_compilation);
+ static constexpr const char* resolution_factor = citra_setting(BaseKeys::resolution_factor);
+ static constexpr const char* texture_filter = citra_setting(BaseKeys::texture_filter);
+ static constexpr const char* texture_sampling = citra_setting(BaseKeys::texture_sampling);
+@@ -395,6 +397,23 @@ static constexpr retro_core_option_v2_definition option_definitions[] = {
+         },
+         config::enabled
+     },
++#ifdef ENABLE_VULKAN
++    {
++        config::graphics::async_shader_compilation,
++        "Build Shaders in the Background",
++        "Background Shaders",
++        "Vulkan only. The game goes on while a new effect is prepared, instead of stopping for it. "
++        "Things may appear a moment late. Restart required.",
++        nullptr,
++        config::category::graphics,
++        {
++            { config::enabled, "Enabled" },
++            { config::disabled, "Disabled" },
++            { nullptr, nullptr }
++        },
++        config::enabled
++    },
++#endif
+     {
+         config::graphics::resolution_factor,
+         "Internal Resolution",
+@@ -1070,6 +1089,10 @@ static void ParseGraphicsOptions(void) {
+         LibRetro::FetchVariable(config::graphics::use_disk_shader_cache, config::enabled) ==
+         config::enabled;
+ 
++    Settings::values.async_shader_compilation =
++        LibRetro::FetchVariable(config::graphics::async_shader_compilation, config::enabled) ==
++        config::enabled;
++
+     auto resolution = LibRetro::FetchVariable(config::graphics::resolution_factor, "1");
+     Settings::values.resolution_factor = std::stoi(resolution);
+ 
+@@ -1135,6 +1158,9 @@ static void ParseLayoutOptions(void) {
          LibRetro::FetchVariable(config::layout::large_screen_proportion, "4.00");
      Settings::values.large_screen_proportion = std::stof(large_screen_proportion);
  

@@ -580,6 +580,11 @@ class HomeActivity : AppCompatActivity() {
                 own.onlyThisGame = false
                 toast("${entry.label} follows the other ${entry.system.shortName} games again")
             },
+            if (own.getCoreOptions(entry.system).isEmpty()) null
+            else SheetRow(R.drawable.ic_reset, "Reset its options", "If it no longer starts with what you changed under All options") {
+                own.resetCoreOptions(entry.system)
+                toast("Back to the usual options")
+            },
             if (entry.system !in RomLibrary.PATCHABLE) null
             else SheetRow(R.drawable.ic_patch, "Apply a patch", "Makes a changed copy from an IPS, UPS, BPS or xdelta file") { patches.choosePatch(entry) },
             SheetRow(R.drawable.ic_image, if (hasPicture) "Change the picture" else "Choose a picture", if (hasPicture) "" else "From your photos") {

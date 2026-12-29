@@ -124,8 +124,14 @@ bool VulkanRenderer::createDeviceByCore() {
     const VkPhysicalDeviceFeatures nothingSpecial{};
     const char *extensions[] = {kDeviceExtensions[0]};
     retro_vulkan_context made{};
-    // The surface can be left out: on Android every graphics queue can draw to one
-    if (!negotiation_->create_device(&made, instance_, gpu_, VK_NULL_HANDLE, vkGetInstanceProcAddr, extensions, 1, nullptr, 0, &nothingSpecial) || !made.device) {
+    // Dolphin asks a surface what it can do, but never draws on it. The window's own can only be made once.
+    ANativeWindow *unseen = nullptr;
+    if (AImageReader_new(64, 64, AIMAGE_FORMAT_RGBA_8888, 2, &unseen_) == AMEDIA_OK && AImageReader_getWindow(unseen_, &unseen) == AMEDIA_OK) {
+        VkAndroidSurfaceCreateInfoKHR surfaceInfo{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+        surfaceInfo.window = unseen;
+        ok(vkCreateAndroidSurfaceKHR(instance_, &surfaceInfo, nullptr, &unseenSurface_), "A surface for the core");
+    }
+    if (!negotiation_->create_device(&made, instance_, gpu_, unseenSurface_, vkGetInstanceProcAddr, extensions, 1, nullptr, 0, &nothingSpecial) || !made.device) {
         LOGE("The core couldn't create its device");
         return false;
     }
@@ -378,6 +384,10 @@ void VulkanRenderer::destroy() {
         vkDestroyCommandPool(device_, pool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
+    if (unseenSurface_) vkDestroySurfaceKHR(instance_, unseenSurface_, nullptr);
+    if (unseen_) AImageReader_delete(unseen_);
+    unseenSurface_ = VK_NULL_HANDLE;
+    unseen_ = nullptr;
     if (instance_) vkDestroyInstance(instance_, nullptr);
     pipeline_ = glowPipeline_ = glowSamplePipeline_ = VK_NULL_HANDLE;
     renderPass_ = glowPass_ = VK_NULL_HANDLE;
@@ -761,7 +771,9 @@ bool VulkanRenderer::captureFrame(std::vector<uint32_t> &argb, unsigned &width, 
 
 /** Cores have to let their image be copied from. */
 bool VulkanRenderer::copyCoreImage(std::vector<uint32_t> &argb) {
-    if (!core_.image || core_.format != VK_FORMAT_R8G8B8A8_UNORM) return false;
+    const bool deep = core_.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32; // ten bits for each color, as Dolphin likes
+    const bool blueFirst = core_.format == VK_FORMAT_B8G8R8A8_UNORM;
+    if (!core_.image || (core_.format != VK_FORMAT_R8G8B8A8_UNORM && !deep && !blueFirst)) return false;
     Buffer copy;
     if (!ensureBuffer(copy, static_cast<VkDeviceSize>(frameWidth_) * frameHeight_ * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) return false;
     VkCommandBufferAllocateInfo commandInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -794,6 +806,14 @@ bool VulkanRenderer::copyCoreImage(std::vector<uint32_t> &argb) {
         }
         waitIdle();
         copied = copied && !lost_;
+    }
+    if (copied && (deep || blueFirst)) {
+        auto *pixels = static_cast<uint32_t *>(copy.data);
+        for (size_t i = 0; i < static_cast<size_t>(frameWidth_) * frameHeight_; ++i) {
+            const uint32_t p = pixels[i];
+            pixels[i] = 0xFF000000 | (deep ? (p >> 2 & 0xFF) | (p >> 12 & 0xFF) << 8 | (p >> 22 & 0xFF) << 16
+                                           : (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16);
+        }
     }
     if (copied) rgbaToArgb(static_cast<const uint8_t *>(copy.data), frameWidth_, frameHeight_, false, argb);
     if (commands) vkFreeCommandBuffers(device_, pool_, 1, &commands);
