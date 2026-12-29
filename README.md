@@ -36,7 +36,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Changes discs in GameCube games that have more than one
 - The GitHub version can tell you when a new one is out, if you want
 - Link cable for GBA, GB and GBC games, between two phones over Wi-Fi or Bluetooth, and local wireless for DS games with up to eight phones and for 3DS games over Wi-Fi
-- 3DS games can also join the rooms of the desktop version of Azahar, to play with more people or over the internet
+- 3DS games can also join the rooms of the desktop version of Azahar, to play with more people or over the internet. A list shows rooms that are open to everyone
 - No ads and no tracking, see the [privacy policy](https://ktmgv5.github.io/emberdeck/privacy.html)
 
 It needs Android 8 or newer. 3DS, GameCube and Wii games need a fast phone.

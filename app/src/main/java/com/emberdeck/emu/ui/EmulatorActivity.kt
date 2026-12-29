@@ -65,6 +65,8 @@ import com.emberdeck.emu.model.CoreSpec
 import com.emberdeck.emu.model.DsLayout
 import com.emberdeck.emu.model.DsServer
 import com.emberdeck.emu.model.OnlineWatch
+import com.emberdeck.emu.model.PublicRoom
+import com.emberdeck.emu.model.PublicRooms
 import com.emberdeck.emu.model.WirelessRoom
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
@@ -1521,14 +1523,51 @@ class EmulatorActivity : AppCompatActivity() {
             }
             ActionSheet.show(this, "Network", listOf(
                 SheetRow(R.drawable.ic_link, "A phone nearby", "Two phones on the same Wi-Fi or hotspot") { showLinkDialog() },
-                SheetRow(R.drawable.ic_wifi, "A room", "Several players, also over the internet") { askForRoom() }
-            ), "Both work with the game's local wireless menu. The game's own internet menu doesn't work, as Emberdeck can't use online servers for the 3DS.")
+                SheetRow(R.drawable.ic_search, "Find a public room", "Play with strangers over the internet. The list comes from a fan's server, which sees your internet address.") { findRooms() },
+                SheetRow(R.drawable.ic_wifi, "Join by address", "A friend's room, on your Wi-Fi or over the internet") { askForRoom() }
+            ), "They all work with the game's local wireless menu. The game's own internet menu doesn't work, as Emberdeck can't use online servers for the 3DS.")
         }
     }
 
     private var roomPassword = ""
 
-    private fun askForRoom() {
+    private fun findRooms() {
+        showBadge("Looking for rooms…")
+        lifecycleScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching { PublicRooms.load() }.onFailure { android.util.Log.w("Emberdeck", "no list of rooms: $it") }
+            }
+            hideBadge.run()
+            if (isFinishing || isDestroyed) return@launch
+            val rooms = found.getOrNull()
+            if (rooms.isNullOrEmpty()) {
+                return@launch ActionSheet.show(this@EmulatorActivity, "Public rooms", listOf(
+                    SheetRow(R.drawable.ic_reset, "Try again") { findRooms() },
+                    SheetRow(R.drawable.ic_wifi, "Join by address") { askForRoom() }
+                ), if (rooms == null) "The list can't be reached right now." else "There are no public rooms right now.").let {}
+            }
+            val (fitting, others) = rooms.partition { it.fits(romTitle) }
+            fun row(room: PublicRoom) = SheetRow(
+                if (room.locked) R.drawable.ic_key else R.drawable.ic_wifi, room.name,
+                listOf(room.game, room.playing, "${room.players} of ${room.places} players", if (room.full) "full" else "", if (room.locked) "password" else "")
+                    .filter { it.isNotEmpty() }.joinToString(" • ")
+            ) {
+                roomPassword = ""
+                if (room.locked) askForRoom(room.room.toString()) else {
+                    settings.roomAddress = room.room.toString()
+                    closeMenu()
+                    joinRoom(room.room, settings.roomName)
+                }
+            }
+            ActionSheet.show(this@EmulatorActivity, "Public rooms",
+                (if (fitting.isEmpty()) emptyList() else listOf(SheetRow.heading("For this game")) + fitting.map(::row)) +
+                    (if (others.isEmpty()) emptyList() else listOf(SheetRow.heading("Other rooms")) + others.map(::row)),
+                (if (fitting.isEmpty()) "No room names this game, but any room works if everybody in it plays the same one. " else "") +
+                    "Strangers run these rooms and give them their names. Whoever runs a room sees your internet address. You join as ${settings.roomName}, and the list shows that name and your game to everyone.")
+        }
+    }
+
+    private fun askForRoom(at: String = settings.roomAddress) {
         fun field(label: String, value: String, type: Int) = EditText(this).apply {
             setTextColor(lookColor(R.attr.textPrimary))
             hint = label
@@ -1537,7 +1576,7 @@ class EmulatorActivity : AppCompatActivity() {
             isSingleLine = true
         }
         val plain = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        val address = field("Address", settings.roomAddress, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val address = field("Address", at, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         val name = field("Your name there", settings.roomName, plain)
         val password = field("Password, if it has one", roomPassword, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val edge = (24 * resources.displayMetrics.density).toInt()

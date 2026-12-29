@@ -148,4 +148,5 @@ dependencies {
     implementation("org.tukaani:xz:1.10") // many xdelta patches are packed with it
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own only works on a phone
 }

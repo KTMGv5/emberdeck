@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Only encrypted connections, as Android has it anyway -->
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- The list of public 3DS rooms (PublicRooms.kt) has no encrypted address. No secrets go there -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">88.198.47.46</domain>
+    </domain-config>
+</network-security-config>
