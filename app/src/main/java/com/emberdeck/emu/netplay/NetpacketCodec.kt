@@ -22,6 +22,8 @@ class NetpacketFrame(val kind: Int, val payload: ByteArray) {
         const val CORE = 0
         /** Between the two apps, as text. */
         const val APP = 1
+        /** A datagram of the [FastLane] that takes the TCP line. */
+        const val LANE = 2
     }
 }
 

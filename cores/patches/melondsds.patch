@@ -342,10 +342,10 @@ index ccdcc11..f352057 100644
          NetworkMode,
  #   ifdef HAVE_NETWORKING_DIRECT_MODE
 diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
-index df32f07..1953372 100644
+index df32f07..e3417d8 100644
 --- a/src/libretro/core/core.cpp
 +++ b/src/libretro/core/core.cpp
-@@ -261,6 +261,32 @@ void MelonDsDs::CoreState::Run() noexcept {
+@@ -261,6 +261,34 @@ void MelonDsDs::CoreState::Run() noexcept {
              // The Rumble Pak was flipped an unknown number of times during that frame;
              // turn those into a single level before anything else can block.
              _inputState.UpdateRumble();
@@ -358,8 +358,10 @@ index df32f07..1953372 100644
 +                }
 +            }
 +
-+            // Not a light either: whether another console sets the pace, so that this one should run as far ahead as it may
-+            if (const bool following = nds.Wifi.IsFollowing(); following != _following) {
++            // Not a light either: whether another console sets the pace, so that this one should run as far ahead as it may.
++            // 1, and how many milliseconds it is behind what has come from there
++            const int following = nds.Wifi.IsFollowing() ? 1 + _mpState.Behind(nds.Wifi.GetTimestamp()) : 0;
++            if (following != _following) {
 +                _following = following;
 +                retro_led_interface leds {};
 +                if (retro::environment(RETRO_ENVIRONMENT_GET_LED_INTERFACE, &leds) && leds.set_led_state) {
@@ -379,7 +381,7 @@ index df32f07..1953372 100644
          else {
              // Nothing is driving the Rumble Pak while the console is stopped
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
-index bb52319..b8706ff 100644
+index bb52319..2b18787 100644
 --- a/src/libretro/core/core.hpp
 +++ b/src/libretro/core/core.hpp
 @@ -90,12 +90,17 @@ namespace MelonDsDs {
@@ -407,7 +409,7 @@ index bb52319..b8706ff 100644
          const bool _initialized = true;
 +        int _powerLight = 0;
 +        int _onlineStatus = 0;
-+        bool _following = false;
++        int _following = 0;
          bool _ndsSramInstalled = false;
          bool _deferredInitializationPending = false;
          /// If set, we report a maximum geometry one row taller than we need,
@@ -892,7 +894,7 @@ index 1ef81b9..f49147e 100644
  
  #endif //MELONDS_DS_LIBRETRO_HPP
 diff --git a/src/libretro/net/mp.cpp b/src/libretro/net/mp.cpp
-index caa185d..b0ffef2 100644
+index caa185d..b5a5abf 100644
 --- a/src/libretro/net/mp.cpp
 +++ b/src/libretro/net/mp.cpp
 @@ -15,7 +15,9 @@
@@ -906,7 +908,7 @@ index caa185d..b0ffef2 100644
  #include <libretro.h>
  #include <retro_assert.h>
  #include <retro_endianness.h>
-@@ -24,7 +26,15 @@ using namespace MelonDsDs;
+@@ -24,7 +26,17 @@ using namespace MelonDsDs;
  // How many successive timeouts before
  // the player gets notified they are not supposed to use a VPN.
  constexpr int SUCCESSIVE_TIMEOUTS_WARNING = 6;
@@ -914,6 +916,8 @@ index caa185d..b0ffef2 100644
 +// Once the other console has gone quiet, waiting that long every time would only slow this one down
 +constexpr long RECV_TIMEOUT_QUIET_MS = 8;
 +constexpr int QUIET_AFTER = 4;
++// One that has just missed a question is behind, and mostly misses the next ones too while it catches up
++constexpr int MISSED_TIMEOUT_MS = 20;
 +// The game stands still while it waits, so after this long it is told that the host is gone
 +constexpr std::chrono::seconds SILENCE_LIMIT {2};
 +// Frames that arrive while the game isn't listening are out of date by the time it does
@@ -923,7 +927,7 @@ index caa185d..b0ffef2 100644
  
  uint64_t swapToNetwork(uint64_t n) {
      return swap_if_little64(n);
-@@ -42,7 +52,8 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
+@@ -42,7 +54,8 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
      // type 2 means cmd frame
      // type 1 means reply frame
      // type 0 means anything else
@@ -933,7 +937,7 @@ index caa185d..b0ffef2 100644
      Packet::Type pkType;
      switch (type) {
          case 0:
-@@ -54,6 +65,9 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
+@@ -54,6 +67,9 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
          case 2:
              pkType = Cmd;
              break;
@@ -943,7 +947,7 @@ index caa185d..b0ffef2 100644
      }
      return Packet(data, dataLen, timestamp, aid, pkType);
  }
-@@ -82,6 +96,9 @@ std::vector<uint8_t> Packet::ToBuf() const {
+@@ -82,6 +98,9 @@ std::vector<uint8_t> Packet::ToBuf() const {
          case Cmd:
              numericalType = 2;
              break;
@@ -953,7 +957,7 @@ index caa185d..b0ffef2 100644
      }
      ret.push_back(numericalType);
      ret.insert(ret.end(), _data.begin(), _data.end());
-@@ -103,45 +120,206 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
+@@ -103,45 +122,216 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
      _pollFn = pollFn;
  }
  
@@ -969,6 +973,7 @@ index caa185d..b0ffef2 100644
 +    _timeoutCount = 0;
 +    _peerGone = false;
 +    _hostId = _lastHost = std::nullopt;
++    _newestFromHost = 0;
 +    _silentSince = std::nullopt;
 +    receivedPackets = {};
 +    receivedReplies = {};
@@ -1039,6 +1044,7 @@ index caa185d..b0ffef2 100644
      if(p.PacketType() == Packet::Type::Cmd) {
 -        _hostId = client_id;
 +        _hostId = _lastHost = client_id;
++        _newestFromHost = p.Timestamp();
 +        _peerGone = false;
          //retro::debug("Host client id is {}", client_id);
      }
@@ -1113,9 +1119,12 @@ index caa185d..b0ffef2 100644
 +    const auto start = std::chrono::steady_clock::now();
 +    while (waiting && !_peers.empty()) {
 +        // One that has gone quiet must not slow the game down for all the others
-+        bool patient = false;
-+        for (int aid = 1; aid < 16; ++aid) patient |= (waiting >> aid & 1) && _missed[aid] < QUIET_AFTER;
-+        const auto end = start + std::chrono::milliseconds(patient ? _patience : static_cast<int>(RECV_TIMEOUT_QUIET_MS));
++        int patience = static_cast<int>(RECV_TIMEOUT_QUIET_MS);
++        for (int aid = 1; aid < 16; ++aid) {
++            if (!(waiting >> aid & 1) || _missed[aid] >= QUIET_AFTER) continue;
++            patience = std::max(patience, _missed[aid] ? std::min(_patience, MISSED_TIMEOUT_MS) : _patience);
++        }
++        const auto end = start + std::chrono::milliseconds(patience);
 +        takePreloads();
 +        if (!waiting) break;
 +        if (receivedReplies.empty()) {
@@ -1130,7 +1139,9 @@ index caa185d..b0ffef2 100644
              }
 +            std::this_thread::sleep_for(std::chrono::microseconds(150));
 +            continue;
-+        }
+         }
+-    } else {
+-        return NextPacket();
 +        Packet p = std::move(receivedReplies.front());
 +        receivedReplies.pop();
 +        auto peer = _peers.find(p.Client);
@@ -1139,9 +1150,7 @@ index caa185d..b0ffef2 100644
 +            // Too late, but it is there, so it's worth waiting for again
 +            if (peer->second.aid) _missed[peer->second.aid] = 0;
 +            continue;
-         }
--    } else {
--        return NextPacket();
++        }
 +        if (p.Aid() == 0 || p.Length() == 0) {
 +            // It heard us and has nothing to send
 +            if (peer->second.aid) {
@@ -1155,6 +1164,11 @@ index caa185d..b0ffef2 100644
 +    }
 +    asked();
 +    return came;
++}
++
++int MpState::Behind(uint64_t now) const noexcept {
++    if (_newestFromHost <= now) return 0;
++    return static_cast<int>(std::min<uint64_t>((_newestFromHost - now) / 1000, 1000));
 +}
 +
 +bool MpState::PeerSilent() const noexcept {
@@ -1180,7 +1194,7 @@ index caa185d..b0ffef2 100644
      _timeoutCount++;
      if (_timeoutCount >= SUCCESSIVE_TIMEOUTS_WARNING && !_warnedHighLatency) {
          retro::set_warn_message("LAN Multiplayer will NOT work using VPNs or tunnels such as Hamachi!");
-@@ -151,6 +329,16 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
+@@ -151,6 +341,16 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
      return std::nullopt;
  }
  
@@ -1197,7 +1211,7 @@ index caa185d..b0ffef2 100644
  void MpState::SendPacket(const Packet &p) noexcept {
      retro_assert(IsReady());
      uint16_t dest = RETRO_NETPACKET_BROADCAST;
-@@ -160,7 +348,9 @@ void MpState::SendPacket(const Packet &p) noexcept {
+@@ -160,7 +360,9 @@ void MpState::SendPacket(const Packet &p) noexcept {
      if(p.PacketType() == Packet::Type::Reply && _hostId.has_value()) {
          dest = _hostId.value();
      }
@@ -1209,7 +1223,7 @@ index caa185d..b0ffef2 100644
  
  
 diff --git a/src/libretro/net/mp.hpp b/src/libretro/net/mp.hpp
-index f6b5dfc..f1f3973 100644
+index f6b5dfc..394807d 100644
 --- a/src/libretro/net/mp.hpp
 +++ b/src/libretro/net/mp.hpp
 @@ -14,10 +14,13 @@
@@ -1245,7 +1259,7 @@ index f6b5dfc..f1f3973 100644
  private:
      uint64_t _timestamp;
      uint8_t _aid;
-@@ -61,17 +66,55 @@ class MpState {
+@@ -61,17 +66,58 @@ class MpState {
  public:
      void PacketReceived(const void *buf, size_t len, uint16_t client_id) noexcept;
      void SetSendFn(retro_netpacket_send_t sendFn) noexcept;
@@ -1269,6 +1283,8 @@ index f6b5dfc..f1f3973 100644
 +    void PeerLeft(uint16_t clientId) noexcept;
 +    // The host has left, or has been silent for so long that it might as well have
 +    bool PeerSilent() const noexcept;
++    // How far this console, being at [now], is behind what the host has sent already. In milliseconds
++    int Behind(uint64_t now) const noexcept;
  private:
 +    std::optional<Packet> Take(std::queue<Packet>& from) noexcept;
 +    std::optional<Packet> Wait() noexcept;
@@ -1280,6 +1296,7 @@ index f6b5dfc..f1f3973 100644
 +    uint16_t _ownId = 0;
 +    int _patience = 80;
 +    uint64_t _askedAt = 0;
++    uint64_t _newestFromHost = 0;
 +    struct Peer {
 +        uint8_t aid = 0; // its number in the game, once it has answered us as the host
 +        uint64_t lastCmd = 0; // the last question to it

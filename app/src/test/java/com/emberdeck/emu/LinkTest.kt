@@ -1,5 +1,6 @@
 package com.emberdeck.emu
 
+import com.emberdeck.emu.netplay.FastLane
 import com.emberdeck.emu.netplay.LinkDelay
 import com.emberdeck.emu.netplay.NetpacketCodec
 import com.emberdeck.emu.netplay.NetpacketFrame
@@ -36,5 +37,77 @@ class LinkTest {
         assertEquals(40f, delay.worst(), 0f)
         delay.add(-3f) // a clock that was set back
         assertEquals(5f, delay.usual()!!, 0f)
+    }
+
+    /** Two lanes with a network in between that does to each datagram what [fate] says: how often it arrives. */
+    private fun overBadNetwork(count: Int, blocked: Boolean, fate: (java.util.Random) -> Int): Pair<List<Int>, List<Int>> {
+        val here = java.net.InetAddress.getLoopbackAddress()
+        val atHost = java.util.Collections.synchronizedList(ArrayList<Int>())
+        val atGuest = java.util.Collections.synchronizedList(ArrayList<Int>())
+        fun number(data: ByteArray) = java.nio.ByteBuffer.wrap(data).getInt()
+        lateinit var guest: FastLane
+        lateinit var host: FastLane
+        host = FastLane(77, null, null, { atHost += number(it) }, { guest.received(it) })
+        val middle = java.net.DatagramSocket(0, here)
+        guest = FastLane.to(here, middle.localPort, 77, { atGuest += number(it) }, { host.received(it) })
+        val random = java.util.Random(5)
+        var cut = false
+        val network = Thread {
+            var guestAt: java.net.SocketAddress? = null
+            val packet = java.net.DatagramPacket(ByteArray(8000), 8000)
+            runCatching {
+                while (true) {
+                    packet.length = 8000
+                    middle.receive(packet)
+                    val fromHost = packet.port == host.port
+                    if (!fromHost) guestAt = packet.socketAddress
+                    val to = if (fromHost) guestAt else java.net.InetSocketAddress(here, host.port)
+                    if (!cut) repeat(fate(random)) { middle.send(java.net.DatagramPacket(packet.data.copyOf(packet.length), packet.length, to)) }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        host.start()
+        guest.start()
+        val until = System.currentTimeMillis() + 5000
+        while (!(host.open && guest.open) && System.currentTimeMillis() < until) Thread.sleep(5)
+        cut = blocked
+        repeat(count) {
+            val data = java.nio.ByteBuffer.allocate(if (it % 50 == 0) 2050 else 60).putInt(it).array()
+            host.send(data)
+            guest.send(data)
+            Thread.sleep(2)
+        }
+        val end = System.currentTimeMillis() + 6000
+        while ((atHost.size < count || atGuest.size < count) && System.currentTimeMillis() < end) Thread.sleep(5)
+        host.close(); guest.close(); middle.close(); network.join(1000)
+        return atHost.toList() to atGuest.toList()
+    }
+
+    @Test
+    fun fastLaneLosesNothing() {
+        // A third gets lost, some come twice
+        val (host, guest) = overBadNetwork(400, blocked = false) { if (it.nextInt(3) == 0) 0 else 1 + it.nextInt(2) }
+        assertEquals((0 until 400).toList(), host)
+        assertEquals((0 until 400).toList(), guest)
+    }
+
+    @Test
+    fun fastLaneFindsAWayAroundABlock() {
+        val (host, guest) = overBadNetwork(50, blocked = true) { 1 }
+        assertEquals((0 until 50).toList(), host)
+        assertEquals((0 until 50).toList(), guest)
+    }
+
+    @Test
+    fun fastLaneIgnoresStrangers() {
+        val got = ArrayList<ByteArray>()
+        val lane = FastLane(77, null, null, { got += it }, {})
+        val packet = java.nio.ByteBuffer.allocate(18).putInt(78).putInt(0).putInt(0).putShort(4).putInt(9).array()
+        assertEquals(false, lane.received(packet))
+        assertEquals(false, lane.received(ByteArray(3)))
+        java.nio.ByteBuffer.wrap(packet).putInt(77).putShort(12, 4000) // says it is longer than it is
+        assertEquals(true, lane.received(packet))
+        assertEquals(0, got.size)
+        lane.close()
     }
 }

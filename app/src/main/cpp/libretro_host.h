@@ -227,6 +227,7 @@ private:
     std::chrono::steady_clock::time_point lastFrameTime_{};
     bool hasLastFrameTime_ = false;
     double frameAccumulatorSec_ = 0.0;
+    bool waitedLong_ = false; // the last frame took more than half its time
 
     // Rewind (GL thread only, except the request flag)
     static constexpr size_t kMaxRewindStateBytes = 4u << 20;
@@ -244,8 +245,9 @@ private:
     std::unordered_map<std::string, std::string> chosenOptions_;
     std::vector<CoreOption> declaredOptions_;
     std::atomic<int> lights_[3]{};
-    // Another console sets the pace in local wireless
-    std::atomic<bool> following_{false};
+    // Not 0: another console sets the pace in local wireless. 1, and how many milliseconds this one is behind it
+    std::atomic<int> following_{0};
+    static constexpr int kBehindTooFar = 13;
     retro_disk_control_callback discs_{};
     std::atomic<double> gameSpeed_{1.0};
     std::atomic<double> fastSpeed_{2.0};

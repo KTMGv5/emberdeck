@@ -19,17 +19,23 @@ class LinkConnection(
     val overWifi: Boolean,
     private val socket: Closeable,
     private val input: InputStream,
-    private val output: OutputStream
+    private val output: OutputStream,
+    /** For the [FastLane]. Only known over Wi-Fi. */
+    val address: java.net.InetAddress? = null
 ) {
     private val closed = AtomicBoolean(false)
     private val outbox = LinkedBlockingQueue<NetpacketFrame>()
     private var onEnd: () -> Unit = {}
+    @Volatile private var lane: FastLane? = null
 
     fun start(onFrame: (NetpacketFrame) -> Unit, onEnd: () -> Unit) {
         this.onEnd = onEnd
         thread("reader") {
             val stream = DataInputStream(BufferedInputStream(input, 16 * 1024))
-            while (!closed.get()) onFrame(NetpacketCodec.decode(stream))
+            while (!closed.get()) {
+                val frame = NetpacketCodec.decode(stream)
+                if (frame.kind == NetpacketFrame.LANE) lane?.received(frame.payload) else onFrame(frame)
+            }
         }
         thread("writer") {
             val stream = DataOutputStream(BufferedOutputStream(output, 16 * 1024))
@@ -41,7 +47,20 @@ class LinkConnection(
     }
 
     fun send(frame: NetpacketFrame) {
-        if (!closed.get()) outbox.put(frame)
+        if (closed.get()) return
+        val fast = lane
+        if (fast != null && fast.open && frame.kind == NetpacketFrame.CORE && frame.payload.size <= FastLane.MAX_PACKET) fast.send(frame.payload)
+        else outbox.put(frame)
+    }
+
+    /** Opens the way for the game's packets that [make] gives, which gets the way around it. */
+    fun widen(make: ((ByteArray) -> Unit) -> FastLane): FastLane? {
+        if (closed.get() || lane != null) return null
+        val fast = make { outbox.put(NetpacketFrame(NetpacketFrame.LANE, it)) }
+        lane = fast
+        fast.start()
+        if (closed.get()) fast.close()
+        return fast
     }
 
     /** Sends what is still waiting, so that the other phone learns why, then hangs up. */
@@ -60,6 +79,7 @@ class LinkConnection(
     }
 
     private fun release() {
+        lane?.close()
         runCatching { socket.close() }
         outbox.put(NetpacketFrame(NetpacketFrame.APP, ByteArray(0))) // lets the writer notice
     }

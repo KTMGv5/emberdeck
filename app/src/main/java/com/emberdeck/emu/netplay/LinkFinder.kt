@@ -104,12 +104,12 @@ class LinkFinder(private val context: Context) {
                 // Listening over Bluetooth takes air time from the Wi-Fi
                 doors.filter { it !== server }.forEach { runCatching { it.close() } }
                 hurry(socket)
-                onConnected(LinkConnection(socket.inetAddress.hostAddress ?: "phone", true, socket, socket.getInputStream(), socket.getOutputStream()))
+                onConnected(LinkConnection(socket.inetAddress.hostAddress ?: "phone", true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress))
             }
             val socket = server.accept()
             hurry(socket)
             val name = socket.inetAddress.hostAddress ?: "phone"
-            arrived({ LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream()) }, socket)
+            arrived({ LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress) }, socket)
         }
         door("Bluetooth") {
             if (!bluetoothAllowed || !bluetoothOn) throw IOException("off or not allowed")
@@ -196,7 +196,7 @@ class LinkFinder(private val context: Context) {
         return call(socket, onFailed, "Couldn't reach $name. Both phones must be on the same Wi-Fi, and the other one must be waiting.") {
             hurry(socket)
             socket.connect(InetSocketAddress(address, port), 6000)
-            onConnected(LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream()))
+            onConnected(LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress))
         }
     }
 

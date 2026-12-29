@@ -183,6 +183,13 @@ class LinkManager(
                 from.peerReady = true
                 main.post { if (mine == attempt) startIfReady(from) }
             }
+            // An older Emberdeck passes over this one, and all stays on the TCP line
+            "fast" -> if (!host) {
+                val port = words.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return
+                val token = words.getOrNull(2)?.toIntOrNull() ?: return
+                val address = from.line.address ?: return
+                runCatching { from.line.widen { detour -> FastLane.to(address, port, token, { received(mine, from, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) } }
+            }
             "beat" -> {
                 from.away = words.getOrNull(1) == "away"
                 words.getOrNull(2)?.let { say(from, "echo", it) }
@@ -239,6 +246,8 @@ class LinkManager(
         with.announced = true
         with.lastHeard = SystemClock.elapsedRealtime()
         Log.i(TAG, "linked over ${if (with.line.overWifi) "Wi-Fi" else "Bluetooth"} as ${if (host) "host, with number ${with.id}" else "guest number $ownId"}")
+        // DS games send little but often, and stand still until it comes
+        if (host && with.line.overWifi && ownGame?.system == ConsoleSystem.NDS.id) openFastLane(attempt, with)
         if (host) for (other in phones.values) if (other !== with && other.linked) {
             say(other, "joined", with.id, with.name)
             say(with, "joined", other.id, other.name)
@@ -257,6 +266,13 @@ class LinkManager(
         set(State.LINKED, linkedText())
         lastBeat = SystemClock.elapsedRealtime()
         beat(attempt)
+    }
+
+    private fun openFastLane(mine: Int, to: Phone) {
+        val token = java.security.SecureRandom().nextInt()
+        // Behind a router its address may be another one than on the TCP line, so the token has to do
+        val lane = runCatching { to.line.widen { detour -> FastLane(token, null, null, { received(mine, to, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) } }.getOrNull() ?: return
+        say(to, "fast", lane.port, token)
     }
 
     /** Every second. A phone that is switched off or out of reach doesn't hang up, so silence has to tell. */
