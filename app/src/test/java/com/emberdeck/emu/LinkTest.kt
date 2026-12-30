@@ -110,4 +110,41 @@ class LinkTest {
         assertEquals(0, got.size)
         lane.close()
     }
+
+    @Test
+    fun aPhoneOnTwoNetworksIsListedOnce() {
+        val router = com.emberdeck.emu.netplay.WifiPhone("Phone", "10.0.0.5", 1, "Game", "a")
+        val direct = router.copy(address = "192.168.49.1", direct = true)
+        val twin = router.copy(address = "10.0.0.6", id = "b")
+        val old = router.copy(address = "10.0.0.7", id = "")
+        val found = com.emberdeck.emu.netplay.WifiPhone.merge(listOf(router, twin, direct, old, old.copy(address = "10.0.0.8")))
+        org.junit.Assert.assertEquals(listOf("192.168.49.1", "10.0.0.6", "10.0.0.7", "10.0.0.8"), found.map { it.address })
+        org.junit.Assert.assertEquals(listOf("10.0.0.5"), found[0].otherAddresses)
+    }
+
+    @Test
+    fun onlyAddressesInTheSameNetworkAreDirect() {
+        fun same(a: String, b: String, prefix: Int) = com.emberdeck.emu.netplay.LinkFinder.sameNetwork(java.net.InetAddress.getByName(a), java.net.InetAddress.getByName(b), prefix)
+        org.junit.Assert.assertTrue(same("192.168.49.1", "192.168.49.200", 24))
+        org.junit.Assert.assertFalse(same("192.168.49.1", "192.168.2.200", 24))
+        org.junit.Assert.assertFalse(same("10.0.0.1", "10.0.0.200", 25))
+    }
+
+    @Test
+    fun aLateConfirmationCountsAsOneStall() {
+        val stalls = mutableListOf<Long>()
+        val lane = FastLane(77, null, null, {}, {}, { stalls += it })
+        fun confirm(next: Int) = lane.received(java.nio.ByteBuffer.allocate(8).putInt(77).putInt(next).array())
+        lane.send(byteArrayOf(1))
+        confirm(1)
+        lane.send(byteArrayOf(2))
+        Thread.sleep(40)
+        lane.send(byteArrayOf(3))
+        Thread.sleep(80)
+        confirm(2)
+        confirm(3)
+        lane.close()
+        org.junit.Assert.assertEquals(1, stalls.size)
+        org.junit.Assert.assertTrue(stalls[0] >= 120)
+    }
 }

@@ -987,7 +987,7 @@ index 1ef81b9..f49147e 100644
  
  #endif //MELONDS_DS_LIBRETRO_HPP
 diff --git a/src/libretro/net/mp.cpp b/src/libretro/net/mp.cpp
-index caa185d..aa38091 100644
+index caa185d..1943d48 100644
 --- a/src/libretro/net/mp.cpp
 +++ b/src/libretro/net/mp.cpp
 @@ -15,7 +15,11 @@
@@ -1084,7 +1084,7 @@ index caa185d..aa38091 100644
      }
      ret.push_back(numericalType);
      ret.insert(ret.end(), _data.begin(), _data.end());
-@@ -103,45 +156,502 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
+@@ -103,45 +156,519 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
      _pollFn = pollFn;
  }
  
@@ -1136,7 +1136,8 @@ index caa185d..aa38091 100644
 +void MpState::PeerLeft(uint16_t clientId) noexcept {
 +    if (auto peer = _peers.find(clientId); peer != _peers.end()) {
 +        if (peer->second.aid) _missed[peer->second.aid] = 0;
-+        _peers.erase(peer);
++        if (_waitingLate) peer->second.left = true;
++        else _peers.erase(peer);
 +    }
 +    if (_peers.empty() || _lastHost == clientId) _peerGone = true;
 +}
@@ -1153,7 +1154,10 @@ index caa185d..aa38091 100644
 +        }
 +        _peerGone = false;
 +        // One that came later hasn't heard from us yet
-+        if (_peers.try_emplace(client_id).second) SendIntroduction(client_id);
++        const auto [peer, isNew] = _peers.try_emplace(client_id);
++        const bool isBack = std::exchange(peer->second.left, false);
++        if (isBack) peer->second.begunAnew = true;
++        if (isNew || isBack) SendIntroduction(client_id);
 +        return;
 +    }
 +    if (static_cast<const uint8_t*>(buf)[9] == ANSWERING) {
@@ -1174,7 +1178,8 @@ index caa185d..aa38091 100644
 +    // One that joins or leaves has nothing to do with what was asked before
 +    if (const uint8_t* frame = copy.data() + HeaderSize + 12; p.PacketType() == Packet::Type::Other && p.Length() >= 12 + 24 && (frame[0] == 0xB0 || frame[0] == 0xC0)) {
 +        if (auto peer = _peers.find(client_id); peer != _peers.end()) {
-+            peer->second.open.clear();
++            if (_waitingLate) peer->second.begunAnew = true;
++            else peer->second.open.clear();
 +            peer->second.preloads.clear();
 +            peer->second.last.clear();
 +            peer->second.blocks = {};
@@ -1360,6 +1365,7 @@ index caa185d..aa38091 100644
 +// than the one it was for. Until the first is here, the game sees what a console sends that has nothing to say.
 +uint16_t MpState::RecvRepliesLate(uint8_t* packets, uint64_t timestamp, uint16_t aidmask, bool rushing) noexcept {
 +    if (_turn++ % TURNS < TURNS_IN_STEP) rushing = false;
++    _waitingLate = true;
 +    for (auto& [id, peer] : _peers) {
 +        if (!peer.aid || !(aidmask >> peer.aid & 1)) continue;
 +        peer.open.push_back({peer.lastCmd, _askedAt, std::nullopt, _sent});
@@ -1408,6 +1414,7 @@ index caa185d..aa38091 100644
 +        };
 +        while (true) {
 +            _pollFn();
++            if (peer.begunAnew || peer.left) break; // won't answer any of these
 +            SortAnswers();
 +            for (auto& q : open) {
 +                if (!q.answer) break;
@@ -1472,6 +1479,16 @@ index caa185d..aa38091 100644
 +        }
 +    }
 +    _rushWaited += std::chrono::steady_clock::now() - start;
++    _waitingLate = false;
++    for (auto it = _peers.begin(); it != _peers.end();) {
++        if (std::exchange(it->second.begunAnew, false)) it->second.open.clear();
++        if (!it->second.left) {
++            ++it;
++            continue;
++        }
++        it = _peers.erase(it);
++        if (_peers.empty()) _peerGone = true;
++    }
 +    return came;
 +}
 +
@@ -1549,12 +1566,10 @@ index caa185d..aa38091 100644
 +            if (std::chrono::steady_clock::now() >= end) {
 +                for (int aid = 1; aid < 16; ++aid) if ((waiting >> aid & 1) && _missed[aid] < 255) ++_missed[aid];
 +                break;
-             }
++            }
 +            std::this_thread::sleep_for(std::chrono::microseconds(150));
 +            continue;
-         }
--    } else {
--        return NextPacket();
++        }
 +        Packet p = std::move(receivedReplies.front());
 +        receivedReplies.pop();
 +        auto peer = _peers.find(p.Client);
@@ -1569,12 +1584,14 @@ index caa185d..aa38091 100644
 +            if (peer->second.aid) {
 +                _missed[peer->second.aid] = 0;
 +                waiting &= ~(1 << peer->second.aid);
-+            }
+             }
 +            if (++blanks + __builtin_popcount(came) >= _peers.size()) break;
 +            continue;
-+        }
+         }
+-    } else {
+-        return NextPacket();
 +        if (store(p)) peer->second.aid = p.Aid();
-     }
++    }
 +    asked();
 +    return came;
 +}
@@ -1601,13 +1618,13 @@ index caa185d..aa38091 100644
 +        _pollFn();
 +        if (!on.empty()) return Take(on);
 +        std::this_thread::sleep_for(std::chrono::microseconds(150));
-+    }
+     }
 +    if (_peerGone) return std::nullopt;
 +    if (!_silentSince) _silentSince = start;
      _timeoutCount++;
      if (_timeoutCount >= SUCCESSIVE_TIMEOUTS_WARNING && !_warnedHighLatency) {
          retro::set_warn_message("LAN Multiplayer will NOT work using VPNs or tunnels such as Hamachi!");
-@@ -151,16 +661,36 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
+@@ -151,16 +678,36 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
      return std::nullopt;
  }
  
@@ -1646,7 +1663,7 @@ index caa185d..aa38091 100644
  
  
 diff --git a/src/libretro/net/mp.hpp b/src/libretro/net/mp.hpp
-index f6b5dfc..46fc6d1 100644
+index f6b5dfc..b370a13 100644
 --- a/src/libretro/net/mp.hpp
 +++ b/src/libretro/net/mp.hpp
 @@ -14,10 +14,14 @@
@@ -1685,7 +1702,7 @@ index f6b5dfc..46fc6d1 100644
  private:
      uint64_t _timestamp;
      uint8_t _aid;
-@@ -61,17 +69,99 @@ class MpState {
+@@ -61,17 +69,101 @@ class MpState {
  public:
      void PacketReceived(const void *buf, size_t len, uint16_t client_id) noexcept;
      void SetSendFn(retro_netpacket_send_t sendFn) noexcept;
@@ -1750,6 +1767,7 @@ index f6b5dfc..46fc6d1 100644
 +            int stuck = 0;
 +        } blocks;
 +        std::vector<uint8_t> lastQuestion, lastAnswer;
++        bool begunAnew = false, left = false; // while we wait for it, when it can't be changed or removed
 +        std::deque<Question> open; // oldest first
 +        uint64_t answering = 0; // the question that its next answer is for, if it tells
 +        std::vector<uint8_t> last; // what it has answered last
@@ -1766,6 +1784,7 @@ index f6b5dfc..46fc6d1 100644
 +    bool Rushing() const noexcept;
 +    uint16_t RecvRepliesLate(uint8_t* packets, uint64_t timestamp, uint16_t aidmask, bool rushing) noexcept;
 +    void SortAnswers() noexcept;
++    bool _waitingLate = false; // in RecvRepliesLate, which uses the peers
 +    static void Learn(Peer& peer, Peer::Question& q) noexcept;
 +    static std::optional<uint16_t> BlockIn(const Peer::Blocks& blocks, const std::vector<uint8_t>& answer) noexcept;
 +    static std::optional<uint16_t> NextBlock(Peer::Blocks& blocks, const std::vector<uint8_t>& question) noexcept;

@@ -27,7 +27,23 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A phone that waits for us on the same Wi-Fi. */
-data class WifiPhone(val name: String, val address: String, val port: Int, val game: String)
+data class WifiPhone(
+    val name: String, val address: String, val port: Int, val game: String,
+    /** The same on all networks for as long as it waits. "" from an older Emberdeck. */
+    val id: String = "",
+    /** Whether [address] is reached over Wi-Fi Direct, without a router in between. */
+    val direct: Boolean = false,
+    /** Where else to try, if it can't be reached there. */
+    val otherAddresses: List<String> = emptyList()
+) {
+    companion object {
+        /** A phone on two networks is heard on both. Lists each once, by the direct way if there is one. */
+        fun merge(heard: Collection<WifiPhone>) = heard.groupBy { it.id.ifEmpty { it.address } }.values.map { ways ->
+            val best = ways.firstOrNull { it.direct } ?: ways.first()
+            best.copy(otherAddresses = ways.map { it.address }.distinct() - best.address)
+        }
+    }
+}
 
 /** Brings two phones together, over Wi-Fi (or one phone's hotspot) or Bluetooth. */
 class LinkFinder(private val context: Context) {
@@ -61,6 +77,21 @@ class LinkFinder(private val context: Context) {
             .sortedBy { !it.name.startsWith("wlan") }
             .flatMap { it.interfaceAddresses }.filter { it.address is Inet4Address }
     }.getOrDefault(emptyList())
+
+    /** Whether [address] belongs to a phone that this one is connected to over Wi-Fi Direct. */
+    fun isDirect(address: InetAddress?): Boolean = address != null && runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && it.name.startsWith("p2p") }
+            .flatMap { it.interfaceAddresses }.any { it.address is Inet4Address && sameNetwork(it.address, address, it.networkPrefixLength.toInt()) }
+    }.getOrDefault(false)
+
+    /** Whether this phone is on a Wi-Fi network, not counting Wi-Fi Direct. Without one, Android keeps looking for one. */
+    fun onWifiNetwork(): Boolean = runCatching {
+        val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        @Suppress("DEPRECATION")
+        connectivity.allNetworks.mapNotNull { connectivity.getNetworkCapabilities(it) }.any {
+            it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) && !it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_WIFI_P2P)
+        }
+    }.getOrDefault(true)
 
     fun wifiAddress(): String? = networks().firstOrNull()?.address?.hostAddress
 
@@ -168,7 +199,8 @@ class LinkFinder(private val context: Context) {
     private fun beacon(game: String, done: AtomicBoolean, linked: AtomicBoolean) = background("beacon") {
         DatagramSocket().use { socket ->
             socket.broadcast = true
-            val text = listOf(BEACON, WIFI_PORT, clean(Build.MODEL), clean(game)).joinToString("|").toByteArray()
+            val id = java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
+            val text = listOf(BEACON, WIFI_PORT, clean(Build.MODEL), clean(game), id).joinToString("|").toByteArray()
             while (!done.get()) {
                 val targets = networks().mapNotNull { it.broadcast } + InetAddress.getByName("255.255.255.255")
                 for (to in targets.distinct()) runCatching { socket.send(DatagramPacket(text, text.size, to, BEACON_PORT)) }
@@ -200,7 +232,7 @@ class LinkFinder(private val context: Context) {
                     val address = packet.address.hostAddress ?: continue
                     if (parts.size < 4 || parts[0] != BEACON) continue
                     if (found.isEmpty()) end = minOf(end, System.currentTimeMillis() + 900)
-                    found[address] = WifiPhone(parts[2], address, parts[1].toIntOrNull() ?: WIFI_PORT, parts[3])
+                    found[address] = WifiPhone(parts[2], address, parts[1].toIntOrNull() ?: WIFI_PORT, parts[3], parts.getOrElse(4) { "" }, isDirect(packet.address))
                 }
             }
         } catch (e: IOException) {
@@ -208,7 +240,7 @@ class LinkFinder(private val context: Context) {
         } finally {
             lock?.release()
         }
-        return found.values.toList()
+        return WifiPhone.merge(found.values)
     }
 
     /** Calls a waiting phone. [onFailed] gets a sentence for the player. Close the result to give up. */
@@ -219,6 +251,22 @@ class LinkFinder(private val context: Context) {
             socket.connect(InetSocketAddress(address, port), timeout)
             onConnected(LinkConnection(name, true, socket, socket.getInputStream(), socket.getOutputStream(), socket.inetAddress))
         }
+    }
+
+    /** Calls a phone that was found, at its other addresses too if the best one doesn't answer. */
+    fun callWifi(phone: WifiPhone, onConnected: (LinkConnection) -> Unit, onFailed: (String) -> Unit): Closeable {
+        val current = java.util.concurrent.atomic.AtomicReference<Closeable?>()
+        val given = AtomicBoolean(false)
+        fun attempt(addresses: List<String>) {
+            if (given.get()) return
+            val more = addresses.drop(1)
+            current.set(callWifi(addresses.first(), phone.port, phone.name, if (more.isEmpty()) 6000 else 3000, onConnected) {
+                if (more.isEmpty()) onFailed(it) else attempt(more)
+            })
+            if (given.get()) current.get()?.close()
+        }
+        attempt(listOf(phone.address) + phone.otherAddresses)
+        return Closeable { given.set(true); current.get()?.close() }
     }
 
     @SuppressLint("MissingPermission")
@@ -281,6 +329,12 @@ class LinkFinder(private val context: Context) {
     private fun clean(text: String) = text.replace('|', ' ').take(60)
 
     companion object {
+        fun sameNetwork(a: InetAddress, b: InetAddress, prefix: Int): Boolean {
+            val x = a.address
+            val y = b.address
+            return x.size == y.size && (0 until prefix.coerceAtMost(x.size * 8)).all { bit -> (x[bit / 8].toInt() xor y[bit / 8].toInt()) shr (7 - bit % 8) and 1 == 0 }
+        }
+
         private const val TAG = "Emberdeck-Link"
         private const val BEACON = "EMBERDECK2"
         private const val BEACON_PORT = 45120

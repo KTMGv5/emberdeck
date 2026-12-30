@@ -1735,7 +1735,7 @@ class EmulatorActivity : AppCompatActivity() {
             if (!linkManager.isActive) binding.tvLinkBadge.visibility = View.GONE
             val rows = mutableListOf<SheetRow>()
             if (found.isNotEmpty()) rows += SheetRow.heading("Waiting on this Wi-Fi")
-            for (phone in found) rows += SheetRow(R.drawable.ic_wifi, phone.name, phone.game) {
+            for (phone in found) rows += SheetRow(R.drawable.ic_wifi, phone.name, if (phone.direct) "${phone.game}\nDirect, without a router" else phone.game) {
                 closeMenu()
                 linkManager.join(phone, ::ownGame)
             }

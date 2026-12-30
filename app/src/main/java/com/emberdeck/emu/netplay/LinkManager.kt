@@ -74,6 +74,9 @@ class LinkManager(
     private var ownGame: LinkGame? = null
     @Volatile private var bluetoothStuck = false
     private var lastBeat = 0L
+    private val files by lazy { context.applicationContext.getExternalFilesDir(null) }
+    /** Writing must not hold up the packets. */
+    private val notes = java.util.concurrent.ThreadPoolExecutor(0, 1, 5, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue())
     private var silent = false
     private var away = false
     /** Where this phone takes calls from phones whose line was cut. */
@@ -97,7 +100,7 @@ class LinkManager(
     private fun waitingText(many: Boolean) = if (many) "Waiting for other phones…" else "Waiting for the other phone…"
 
     fun join(phone: WifiPhone, game: () -> LinkGame) = begin(State.CALLING, false, game, "Calling ${phone.name}…") { mine ->
-        finder.callWifi(phone.address, phone.port, phone.name, onConnected = { connected(mine, it) }) { fail(mine, it) }
+        finder.callWifi(phone, { connected(mine, it) }) { fail(mine, it) }
     }
 
     fun join(device: BluetoothDevice, name: String, game: () -> LinkGame) = begin(State.CALLING, false, game, "Calling $name…") { mine ->
@@ -198,7 +201,7 @@ class LinkManager(
                 val port = words.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return
                 val token = words.getOrNull(2)?.toIntOrNull() ?: return
                 val address = from.line.address ?: return
-                runCatching { from.line.widen { detour -> FastLane.to(address, port, token, { received(mine, from, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) } }
+                runCatching { from.line.widen { detour -> FastLane.to(address, port, token, { received(mine, from, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) { stalled(from, it) } } }
             }
             "beat" -> {
                 from.away = words.getOrNull(1) == "away"
@@ -262,7 +265,8 @@ class LinkManager(
         if (!with.linked || with.announced || phones[with.id] !== with) return
         with.announced = true
         with.lastHeard = SystemClock.elapsedRealtime()
-        Log.i(TAG, "linked over ${if (with.line.overWifi) "Wi-Fi" else "Bluetooth"} as ${if (host) "host, with number ${with.id}" else "guest number $ownId"}")
+        val linkedAs = "linked over ${way(with)} as ${if (host) "host, with number ${with.id}" else "guest number $ownId"}"
+        notes.execute { note(linkedAs) }
         // These games send little but often, and stand still or jump until it comes
         if (host && with.line.overWifi && ownGame?.system in WIRELESS) {
             val mine = attempt
@@ -293,10 +297,26 @@ class LinkManager(
         beat(attempt)
     }
 
+    private fun way(to: Phone) = if (!to.line.overWifi) "Bluetooth" else if (finder.isDirect(to.line.address)) "Wi-Fi Direct" else "Wi-Fi"
+
+    /** Notes when the radio held the game up, to find out later why it stuttered. Has no names or addresses. */
+    private fun stalled(phone: Phone, millis: Long) {
+        runCatching { notes.execute { note("held up for $millis ms over ${way(phone)}") } }
+    }
+
+    private fun note(text: String) {
+        Log.i(TAG, text)
+        runCatching {
+            val file = java.io.File(files ?: return, "link-log.txt")
+            if (file.length() > 200_000) file.delete()
+            file.appendText("${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $text\n")
+        }
+    }
+
     private fun openFastLane(mine: Int, to: Phone) {
         val token = java.security.SecureRandom().nextInt()
         // Behind a router its address may be another one than on the TCP line, so the token has to do
-        val lane = runCatching { to.line.widen { detour -> FastLane(token, null, null, { received(mine, to, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) } }.getOrNull() ?: return
+        val lane = runCatching { to.line.widen { detour -> FastLane(token, null, null, { received(mine, to, NetpacketFrame(NetpacketFrame.CORE, it)) }, detour) { stalled(to, it) } } }.getOrNull() ?: return
         say(to, "fast", lane.port, token)
     }
 
@@ -425,18 +445,23 @@ class LinkManager(
 
     /** DS and 3DS games wait for the other console many times a second, each time as long as the radio takes. */
     private fun linkedText() = "Linked with ${join(phones.values.filter { it.linked }.map { it.name } + others.values)}" +
-        if (phones.values.any { !it.line.overWifi } && ownGame?.system in WIRELESS) ".\n${ConsoleSystem.fromId(ownGame?.system)?.shortName} games are too slow over Bluetooth. Use Wi-Fi or one phone's hotspot." else ""
+        if (phones.values.any { !it.line.overWifi } && ownGame?.system in WIRELESS) ".\n${ConsoleSystem.fromId(ownGame?.system)?.shortName} games are too slow over Bluetooth. Use Wi-Fi or one phone's hotspot."
+        else if (searchesForWifi()) ".\nThis phone keeps searching for Wi-Fi, which makes the game stutter. One phone's hotspot works better." else ""
+
+    /** Each search takes several seconds, in which Wi-Fi Direct stands still again and again. */
+    private fun searchesForWifi() = ownGame?.system in WIRELESS && phones.values.any { it.linked && way(it) == "Wi-Fi Direct" } && !finder.onWifiNetwork()
 
     /** For the menu: how long packets take, and what could make them faster. */
     fun quality(): String {
         if (state != State.LINKED) return ""
         val lines = phones.values.filter { it.linked }.map { phone ->
             val usual = phone.delay.usual() ?: return@map "${phone.name}: measuring…"
-            "${phone.name}: %.0f ms there and back, %.0f at worst".format(java.util.Locale.US, usual, phone.delay.worst())
+            "${phone.name}, over ${way(phone)}: %.0f ms there and back, %.0f at worst".format(java.util.Locale.US, usual, phone.delay.worst())
         }.toMutableList()
         if (phones.values.any { it.line.overWifi } && finder.onSlowBand()) {
             lines += "This phone is on 2.4 GHz Wi-Fi. If the game stutters, switch it to your router's 5 GHz network."
         }
+        if (searchesForWifi()) lines += "This phone keeps searching for Wi-Fi, which makes the game stutter. Turn on one phone's hotspot with its Wi-Fi off, and connect the other phone to it."
         if (!host && others.isNotEmpty()) lines += "${phones[0]?.name} passes everything on, so let that phone start the game's multiplayer."
         else if (host && phones.size > 1) lines += "This phone passes everything on, so let it start the game's multiplayer."
         return lines.joinToString("\n")

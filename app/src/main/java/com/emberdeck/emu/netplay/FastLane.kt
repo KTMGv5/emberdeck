@@ -25,9 +25,13 @@ class FastLane(
     private val from: InetAddress?,
     private val onPacket: (ByteArray) -> Unit,
     /** Takes a datagram to the other phone's [received] some other way, if the lane gets blocked. */
-    private val detour: (ByteArray) -> Unit
+    private val detour: (ByteArray) -> Unit,
+    /** Hears how many milliseconds a packet took to be confirmed, if that was long enough to see in the game. */
+    private val onStall: (Long) -> Unit = {}
 ) : Closeable {
-    private class Waiting(val number: Int, val data: ByteArray, var sentAt: Long)
+    private class Waiting(val number: Int, val data: ByteArray, var sentAt: Long) {
+        val firstSentAt = sentAt
+    }
 
     private val socket = DatagramSocket()
     val port get() = socket.localPort
@@ -41,6 +45,7 @@ class FastLane(
     private val waiting = ArrayDeque<Waiting>()
     private var nextNumber = 0
     private var ackedAt = now()
+    private var stallEnded = 0L
     private var spokeAt = 0L
     private var detourAt = 0L
     /** Since when the other phone waits to hear that its packets came, or 0. */
@@ -140,13 +145,23 @@ class FastLane(
         val input = ByteBuffer.wrap(datagram)
         if (input.getInt() != token) return false
         val confirmed = input.getInt()
+        var stall = 0L
         synchronized(lock) {
+            // Those sent during a stall are part of the same one
+            waiting.firstOrNull()?.takeIf { it.number < confirmed && it.firstSentAt >= stallEnded }?.let {
+                val time = now()
+                if (time - it.firstSentAt > STALL_MS) {
+                    stall = time - it.firstSentAt
+                    stallEnded = time
+                }
+            }
             while (waiting.isNotEmpty() && waiting.first().number < confirmed) {
                 waiting.removeFirst()
                 ackedAt = now()
             }
             if (input.hasRemaining() && owedSince == 0L) owedSince = now()
         }
+        if (stall > 0) onStall(stall)
         open = true
         synchronized(inLock) {
             while (input.remaining() >= 6) {
@@ -178,6 +193,7 @@ class FastLane(
         private const val TICK_MS = 5
         private const val ANSWER_MS = 6
         private const val RESEND_MS = 25
+        private const val STALL_MS = 50
         private const val QUIET_MS = 100
         private const val BLOCKED_MS = 1000
         private const val DETOUR_MS = 50
@@ -186,7 +202,7 @@ class FastLane(
         private const val MAX_RESENT = 64
         private const val MAX_EARLY = 4096
 
-        fun to(address: InetAddress, port: Int, token: Int, onPacket: (ByteArray) -> Unit, detour: (ByteArray) -> Unit) =
-            FastLane(token, InetSocketAddress(address, port), address, onPacket, detour)
+        fun to(address: InetAddress, port: Int, token: Int, onPacket: (ByteArray) -> Unit, detour: (ByteArray) -> Unit, onStall: (Long) -> Unit = {}) =
+            FastLane(token, InetSocketAddress(address, port), address, onPacket, detour, onStall)
     }
 }
