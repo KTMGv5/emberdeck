@@ -13,8 +13,8 @@ android {
         applicationId = "com.emberdeck.emu"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.0.0-beta.14"
+        versionCode = 18
+        versionName = "1.0.0-beta.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
