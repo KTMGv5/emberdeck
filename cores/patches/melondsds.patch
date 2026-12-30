@@ -184,7 +184,7 @@ index 20c526d..ae5ece2 100644
          MelonDsDs::NetworkMode _networkMode;
          bool _interfacesInitialized = false;
 diff --git a/src/libretro/config/console.cpp b/src/libretro/config/console.cpp
-index 73b7e24..38fe014 100644
+index 73b7e24..c7bfb0e 100644
 --- a/src/libretro/config/console.cpp
 +++ b/src/libretro/config/console.cpp
 @@ -25,6 +25,7 @@
@@ -302,6 +302,16 @@ index 73b7e24..38fe014 100644
      if (auto dns = config.DnsServer()) {
          firmware.GetAccessPoints()[0].PrimaryDns = *dns;
          firmware.GetAccessPoints()[0].SecondaryDns = *dns;
+@@ -1500,6 +1558,9 @@ static void MelonDsDs::CustomizeNAND(const CoreConfig& config, NANDMount& mount,
+             break;
+     }
+     settings.ConfigFlags |= (1 << 24); // EULA flag (agreed)
++    if (settings.EULAVersion == 0) {
++        settings.EULAVersion = 1; // or the menu asks for it to be agreed to, which needs a closed server
++    }
+ 
+     if (config.FavoriteColor() != Color::Default) {
+         settings.FavoriteColor = static_cast<uint8_t>(config.FavoriteColor());
 diff --git a/src/libretro/config/constants.hpp b/src/libretro/config/constants.hpp
 index e51359f..2a444b2 100644
 --- a/src/libretro/config/constants.hpp
@@ -378,10 +388,49 @@ index ccdcc11..f352057 100644
          NetworkMode,
  #   ifdef HAVE_NETWORKING_DIRECT_MODE
 diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
-index df32f07..e3417d8 100644
+index df32f07..9121687 100644
 --- a/src/libretro/core/core.cpp
 +++ b/src/libretro/core/core.cpp
-@@ -261,6 +261,34 @@ void MelonDsDs::CoreState::Run() noexcept {
+@@ -177,6 +177,23 @@ void MelonDsDs::CoreState::UninstallDsiwareIfNeeded() noexcept {
+     UninstallDsiware(dsi.GetNAND());
+ }
+ 
++// Emberdeck's own: true if the frontend shows a shop of its own in place of the closed DSi Shop.
++constexpr unsigned ENVIRONMENT_OPEN_DSI_SHOP = 0x20000 /* RETRO_ENVIRONMENT_PRIVATE */ | 0x5348;
++
++/// Goes back to the DSi menu when that has started the DSi Shop, if the frontend has a shop to show instead.
++static void OfferHomebrewShop(melonDS::DSi& dsi) noexcept {
++    // The game code in the header that every title has here
++    uint8_t* code = &dsi.MainRAM[0xFFFE0C];
++    if (dsi.MainRAMMask != 0xFFFFFF || memcmp(code, "HNF", 3) != 0)
++        return;
++
++    code[0] = 0; // asked once each time
++    if (retro::environment(ENVIRONMENT_OPEN_DSI_SHOP, nullptr)) {
++        dsi.I2C.GetBPTWL()->SetBootFlag(1); // a restart, so without the safety warning
++        dsi.I2C.GetBPTWL()->DoHardwareReset(true);
++    }
++}
++
+ void MelonDsDs::CoreState::Run() noexcept {
+     ZoneScopedN(TracyFunction);
+ 
+@@ -216,6 +233,7 @@ void MelonDsDs::CoreState::Run() noexcept {
+ 
+     if (_renderState.Ready()) [[likely]] {
+         // If the global state needed for rendering is ready...
++        _mpState.FrameStarted();
+         _inputState.Update(Config, _screenLayout);
+         _inputState.Apply(nds, _screenLayout, _micState, Config);
+         // melonDS pulls microphone samples as it needs them
+@@ -258,9 +276,41 @@ void MelonDsDs::CoreState::Run() noexcept {
+                 nds.RunFrame();
+             }
+ 
++            if (nds.ConsoleType == 1) {
++                OfferHomebrewShop(static_cast<melonDS::DSi&>(nds));
++            }
++
              // The Rumble Pak was flipped an unknown number of times during that frame;
              // turn those into a single level before anything else can block.
              _inputState.UpdateRumble();
@@ -416,6 +465,14 @@ index df32f07..e3417d8 100644
          }
          else {
              // Nothing is driving the Rumble Pak while the console is stopped
+@@ -269,6 +319,7 @@ void MelonDsDs::CoreState::Run() noexcept {
+ 
+         _renderState.Render(nds, _inputState, Config, _screenLayout);
+         RenderAudio(*Console);
++        _mpState.FrameEnded();
+ 
+         // Among other things, this is what compiles the shaders
+         retro::task::check();
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
 index bb52319..2b18787 100644
 --- a/src/libretro/core/core.hpp
@@ -930,21 +987,23 @@ index 1ef81b9..f49147e 100644
  
  #endif //MELONDS_DS_LIBRETRO_HPP
 diff --git a/src/libretro/net/mp.cpp b/src/libretro/net/mp.cpp
-index caa185d..b5a5abf 100644
+index caa185d..804d314 100644
 --- a/src/libretro/net/mp.cpp
 +++ b/src/libretro/net/mp.cpp
-@@ -15,7 +15,9 @@
+@@ -15,7 +15,11 @@
  */
  #include "mp.hpp"
  #include "environment.hpp"
 -#include <ctime>
 +#include <algorithm>
 +#include <chrono>
++#include <cstring>
++#include <utility>
 +#include <thread>
  #include <libretro.h>
  #include <retro_assert.h>
  #include <retro_endianness.h>
-@@ -24,7 +26,17 @@ using namespace MelonDsDs;
+@@ -24,7 +28,34 @@ using namespace MelonDsDs;
  // How many successive timeouts before
  // the player gets notified they are not supposed to use a VPN.
  constexpr int SUCCESSIVE_TIMEOUTS_WARNING = 6;
@@ -960,10 +1019,27 @@ index caa185d..b5a5abf 100644
 +constexpr size_t MAX_WAITING_PACKETS = 64;
 +// Type of the packet that carries a console's address
 +constexpr uint8_t INTRODUCTION = 3;
++// Goes ahead of an answer and says which question it is for, by its time. The clocks of the consoles can be apart.
++constexpr uint8_t ANSWERING = 5;
++// So many questions, asked within so many microseconds, are more than one could wait for one after another.
++// Games ask one or two per frame, but Download Play and loading screens ask four or five.
++constexpr size_t RUSH_QUESTIONS = 12;
++constexpr uint64_t RUSH_TIME = 80000;
++// How many answers may be on their way at a time, about two frames' worth
++constexpr size_t MAX_OPEN = 9;
++// Going on early costs the game time, as it gets its data later. New Super Mario Bros. gives up loading after 90 seconds
++// of its own time, of which it needs 40 if it gets every answer on time. So this is only for so long. In microseconds
++constexpr uint64_t RUSH_LIMIT = 25000000;
++constexpr uint64_t RUSH_OVER = 1000000;
++// How long to wait for answers in each frame of a rush all the same. Those that are on time get the most done.
++// So that is as long as the frame has room for, less some for what the frontend does with it.
++constexpr std::chrono::microseconds FRAME {16715};
++constexpr std::chrono::microseconds FRONTEND_TIME {3000};
++constexpr std::chrono::microseconds LEAST_RUSH_WAIT {2000};
  
  uint64_t swapToNetwork(uint64_t n) {
      return swap_if_little64(n);
-@@ -42,7 +54,8 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
+@@ -42,7 +73,8 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
      // type 2 means cmd frame
      // type 1 means reply frame
      // type 0 means anything else
@@ -973,7 +1049,7 @@ index caa185d..b5a5abf 100644
      Packet::Type pkType;
      switch (type) {
          case 0:
-@@ -54,6 +67,9 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
+@@ -54,6 +86,9 @@ Packet Packet::parsePk(const void *buf, uint64_t len) {
          case 2:
              pkType = Cmd;
              break;
@@ -983,7 +1059,7 @@ index caa185d..b5a5abf 100644
      }
      return Packet(data, dataLen, timestamp, aid, pkType);
  }
-@@ -82,6 +98,9 @@ std::vector<uint8_t> Packet::ToBuf() const {
+@@ -82,6 +117,9 @@ std::vector<uint8_t> Packet::ToBuf() const {
          case Cmd:
              numericalType = 2;
              break;
@@ -993,7 +1069,7 @@ index caa185d..b5a5abf 100644
      }
      ret.push_back(numericalType);
      ret.insert(ret.end(), _data.begin(), _data.end());
-@@ -103,45 +122,216 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
+@@ -103,45 +141,383 @@ void MpState::SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept {
      _pollFn = pollFn;
  }
  
@@ -1006,6 +1082,7 @@ index caa185d..b5a5abf 100644
 +    _standIn = std::nullopt;
 +    _peers.clear();
 +    _missed = {};
++    _pace.clear();
 +    _timeoutCount = 0;
 +    _peerGone = false;
 +    _hostId = _lastHost = std::nullopt;
@@ -1063,6 +1140,14 @@ index caa185d..b5a5abf 100644
 +        if (_peers.try_emplace(client_id).second) SendIntroduction(client_id);
 +        return;
 +    }
++    if (static_cast<const uint8_t*>(buf)[9] == ANSWERING) {
++        if (auto peer = _peers.find(client_id); peer != _peers.end()) {
++            uint64_t question;
++            memcpy(&question, buf, sizeof(question));
++            peer->second.answering = swapToNetwork(question);
++        }
++        return;
++    }
 +    std::vector<uint8_t> copy(static_cast<const uint8_t*>(buf), static_cast<const uint8_t*>(buf) + len);
 +    SwapAddresses(copy.data() + HeaderSize, len - HeaderSize);
 +    // The Wi-Fi hardware's buffer has 2048 bytes, and only numbers up to 15 exist
@@ -1070,10 +1155,19 @@ index caa185d..b5a5abf 100644
 +    _silentSince = std::nullopt;
 +    Packet p = Packet::parsePk(copy.data(), len);
 +    p.Client = client_id;
++    // One that joins or leaves has nothing to do with what was asked before
++    if (const uint8_t* frame = copy.data() + HeaderSize + 12; p.PacketType() == Packet::Type::Other && p.Length() >= 12 + 24 && (frame[0] == 0xB0 || frame[0] == 0xC0)) {
++        if (auto peer = _peers.find(client_id); peer != _peers.end()) {
++            peer->second.open.clear();
++            peer->second.preloads.clear();
++            peer->second.last.clear();
++        }
++    }
 +    if (p.PacketType() == Packet::Type::Preload) {
 +        if (auto peer = _peers.find(client_id); peer != _peers.end() && p.Aid()) {
 +            peer->second.aid = p.Aid();
-+            peer->second.preload = std::move(p);
++            if (peer->second.preloads.size() >= MAX_WAITING_PACKETS) peer->second.preloads.pop_front();
++            peer->second.preloads.push_back(std::move(p));
 +        }
 +        return;
 +    }
@@ -1085,6 +1179,9 @@ index caa185d..b5a5abf 100644
          //retro::debug("Host client id is {}", client_id);
      }
 -    receivedPackets.push(std::move(p));
++    if (p.PacketType() == Packet::Type::Reply) {
++        if (auto peer = _peers.find(client_id); peer != _peers.end()) p.Question = std::exchange(peer->second.answering, 0);
++    }
 +    auto& queue = p.PacketType() == Packet::Type::Reply ? receivedReplies : receivedPackets;
 +    if (queue.size() >= MAX_WAITING_PACKETS) queue.pop();
 +    queue.push(std::move(p));
@@ -1096,6 +1193,7 @@ index caa185d..b5a5abf 100644
 +    _silentSince = std::nullopt;
 +    Packet p = std::move(from.front());
 +    from.pop();
++    if (p.PacketType() == Packet::Type::Cmd) _question = p.Timestamp();
 +    return p;
  }
  
@@ -1121,11 +1219,152 @@ index caa185d..b5a5abf 100644
 +    return Wait();
 +}
 +
++void MpState::Asked(uint64_t timestamp) noexcept {
++    if (!_pace.empty() && timestamp < _pace.back()) _pace.clear();
++    _askedAt = timestamp;
++    _pace.push_back(timestamp);
++    if (_pace.size() > RUSH_QUESTIONS) _pace.pop_front();
++}
++
++void MpState::FrameStarted() noexcept {
++    _frameStart = std::chrono::steady_clock::now();
++    _rushWaited = {};
++}
++
++void MpState::FrameEnded() noexcept {
++    _work += (std::chrono::steady_clock::now() - _frameStart - _rushWaited - _work) / 8;
++}
++
++bool MpState::Rushing() const noexcept {
++    return _pace.size() == RUSH_QUESTIONS && _pace.back() - _pace.front() < RUSH_TIME;
++}
++
++/// Puts what has come from the other consoles with the questions it answers.
++void MpState::SortAnswers() noexcept {
++    const auto valid = [](const Packet& p) {
++        const auto* reply = static_cast<const uint8_t*>(p.Data());
++        return p.Aid() && p.Length() >= 12 + 24 && p.Length() <= 1024 && (reply[10] | reply[11] << 8) == p.Length() - 12;
++    };
++    for (; !receivedReplies.empty(); receivedReplies.pop()) {
++        Packet& p = receivedReplies.front();
++        auto found = _peers.find(p.Client);
++        if (found == _peers.end()) continue;
++        Peer& peer = found->second;
++        if (peer.aid) _missed[peer.aid] = 0;
++        for (auto& q : peer.open) {
++            if (q.asked != p.Question) continue;
++            if (!q.answer && (valid(p) || !p.Aid() || !p.Length())) q.answer = std::move(p);
++            break;
++        }
++    }
++    for (auto& [id, peer] : _peers) {
++        for (auto p = peer.preloads.begin(); p != peer.preloads.end();) {
++            const auto q = std::find_if(peer.open.begin(), peer.open.end(), [&](const auto& it) { return it.before == p->Timestamp(); });
++            if (q == peer.open.end()) {
++                ++p; // for a question that is still to come
++                continue;
++            }
++            _missed[peer.aid] = 0;
++            if (!q->answer && valid(*p)) q->answer = std::move(*p);
++            p = peer.preloads.erase(p);
++        }
++    }
++}
++
++// While questions come faster than answers can travel, waiting for each would make the game run at half its speed.
++// So a console may then still owe a few answers. Each of its answers gets to the game, in order, but with a later question
++// than the one it was for. Until the first is here, the game sees what a console sends that has nothing to say.
++uint16_t MpState::RecvRepliesLate(uint8_t* packets, uint64_t timestamp, uint16_t aidmask, bool rushing) noexcept {
++    for (auto& [id, peer] : _peers) {
++        if (!peer.aid || !(aidmask >> peer.aid & 1)) continue;
++        peer.open.push_back({peer.lastCmd, _askedAt, std::nullopt});
++        peer.lastCmd = _askedAt;
++    }
++    const auto start = std::chrono::steady_clock::now();
++    const auto mayWait = std::max<std::chrono::steady_clock::duration>(FRAME - FRONTEND_TIME - _work, LEAST_RUSH_WAIT);
++    const auto hasTime = [&] { return _rushWaited + (std::chrono::steady_clock::now() - start) < mayWait; };
++    uint16_t came = 0;
++    const auto give = [&](const Peer& peer, const uint8_t* reply, size_t length) {
++        std::copy(reply, reply + length, packets + (peer.aid - 1) * 1024);
++        came |= 1 << peer.aid;
++    };
++    const auto isEmpty = [](const Packet& p) {
++        return p.Length() >= 12 + 24 && static_cast<const uint8_t*>(p.Data())[12] == 0x58 && static_cast<const uint8_t*>(p.Data())[13] == 0x01;
++    };
++    // Apart from the header, which has a number that goes up
++    const auto isSame = [](const Packet& a, const Packet& b) {
++        const auto* x = static_cast<const uint8_t*>(a.Data());
++        return a.Length() >= 12 + 24 && a.Length() == b.Length() && std::equal(x + 12 + 24, x + a.Length(), static_cast<const uint8_t*>(b.Data()) + 12 + 24);
++    };
++    for (auto& [id, peer] : _peers) {
++        if (!peer.aid || !(aidmask >> peer.aid & 1)) continue;
++        auto& open = peer.open;
++        const auto patience = std::chrono::milliseconds(_missed[peer.aid] >= QUIET_AFTER ? static_cast<int>(RECV_TIMEOUT_QUIET_MS) :
++            _missed[peer.aid] ? std::min(_patience, MISSED_TIMEOUT_MS) : _patience);
++        while (true) {
++            _pollFn();
++            SortAnswers();
++            // An answer to a later question means that the one before is lost
++            while (open.size() > 1 && !open[0].answer && std::any_of(open.begin() + 1, open.end(), [](const auto& q) { return q.answer.has_value(); })) open.pop_front();
++            // Empty ones needn't take a turn, which is how the game gets back to answers that are on time
++            // and neither do those that the next one repeats. A console says the same until it has got what it wants.
++            while (open.size() > 1 && open[0].answer && (isEmpty(*open[0].answer) || (open[1].answer && isSame(*open[0].answer, *open[1].answer)))) open.pop_front();
++            // The next one may be the same, and then this console has caught up
++            if (open.size() > 1 && open[0].answer && !open[1].answer && (rushing ? hasTime() : std::chrono::steady_clock::now() - start < patience)) {
++                std::this_thread::sleep_for(std::chrono::microseconds(150));
++                continue;
++            }
++            if (open[0].answer) {
++                const Packet p = std::move(*open[0].answer);
++                open.pop_front();
++                if (p.Aid() && p.Length()) {
++                    const auto* reply = static_cast<const uint8_t*>(p.Data());
++                    peer.last.assign(reply, reply + p.Length());
++                    give(peer, reply, p.Length());
++                }
++                break;
++            }
++            if (rushing && open.size() <= MAX_OPEN && !hasTime() && peer.last.size() >= 12 + 24) {
++                std::vector<uint8_t> empty(peer.last.begin(), peer.last.begin() + 12 + 24);
++                empty.resize(12 + 28, 0);
++                empty[10] = 28; empty[11] = 0;
++                empty[12] = 0x58; empty[13] = 0x01; empty[14] = 0xF0; empty[15] = 0;
++                give(peer, empty.data(), empty.size());
++                break;
++            }
++            if (std::chrono::steady_clock::now() - start >= patience) {
++                if (_missed[peer.aid] < 255) ++_missed[peer.aid];
++                // The game asks again. But the other console takes its answer for heard, so it has to get here even now.
++                if (open.size() > MAX_WAITING_PACKETS) open.pop_front();
++                break;
++            }
++            std::this_thread::sleep_for(std::chrono::microseconds(150));
++        }
++    }
++    _rushWaited += std::chrono::steady_clock::now() - start;
++    return came;
++}
++
 +uint16_t MpState::RecvReplies(uint8_t* packets, uint64_t timestamp, uint16_t aidmask) noexcept {
      retro_assert(IsReady());
 -    if (receivedPackets.empty()) {
 -        for(std::clock_t start = std::clock(); std::clock() < (start + (RECV_TIMEOUT_MS * CLOCKS_PER_SEC / 1000));) {
 -            _sendFn(RETRO_NETPACKET_FLUSH_HINT, NULL, 0, RETRO_NETPACKET_BROADCAST);
++    if (Rushing()) {
++        if (!_lastRush || _askedAt < _lastRush || _askedAt - _lastRush > RUSH_OVER) _rushSince = _askedAt;
++        _lastRush = _askedAt;
++    }
++    const bool rushing = _goAhead && Rushing() && _askedAt - _rushSince < RUSH_LIMIT;
++    bool late = false;
++    bool known = true;
++    int asking = 0;
++    for (const auto& [id, peer] : _peers) {
++        if (!peer.aid || !(aidmask >> peer.aid & 1)) continue;
++        ++asking;
++        late |= !peer.open.empty();
++        known &= peer.last.size() >= 12 + 24;
++    }
++    if (asking == __builtin_popcount(aidmask & ~1) && (late || (rushing && known))) return RecvRepliesLate(packets, timestamp, aidmask, rushing);
 +    uint16_t came = 0;
 +    uint16_t waiting = aidmask & ~1;
 +    size_t blanks = 0;
@@ -1138,13 +1377,17 @@ index caa185d..b5a5abf 100644
 +        came |= 1 << p.Aid();
 +        waiting &= ~(1 << p.Aid());
 +        std::copy(reply, reply + p.Length(), packets + (p.Aid() - 1) * 1024);
++        // Only one that tells what it answers may owe answers
++        if (auto peer = _peers.find(p.Client); peer != _peers.end() && p.Question) peer->second.last.assign(reply, reply + p.Length());
 +        return true;
 +    };
 +    const auto takePreloads = [&] {
 +        for (auto& [id, peer] : _peers) {
-+            if (!peer.preload || !(waiting >> peer.aid & 1) || peer.preload->Timestamp() != peer.lastCmd) continue;
-+            store(*peer.preload);
-+            peer.preload = std::nullopt;
++            if (!(waiting >> peer.aid & 1)) continue;
++            const auto p = std::find_if(peer.preloads.begin(), peer.preloads.end(), [&](const Packet& it) { return it.Timestamp() == peer.lastCmd; });
++            if (p == peer.preloads.end()) continue;
++            store(*p);
++            peer.preloads.erase(peer.preloads.begin(), p + 1); // those before are out of date
 +        }
 +    };
 +    // Whatever happens below, this was the last question to these
@@ -1172,12 +1415,10 @@ index caa185d..b5a5abf 100644
 +            if (std::chrono::steady_clock::now() >= end) {
 +                for (int aid = 1; aid < 16; ++aid) if ((waiting >> aid & 1) && _missed[aid] < 255) ++_missed[aid];
 +                break;
-             }
++            }
 +            std::this_thread::sleep_for(std::chrono::microseconds(150));
 +            continue;
-         }
--    } else {
--        return NextPacket();
++        }
 +        Packet p = std::move(receivedReplies.front());
 +        receivedReplies.pop();
 +        auto peer = _peers.find(p.Client);
@@ -1192,12 +1433,14 @@ index caa185d..b5a5abf 100644
 +            if (peer->second.aid) {
 +                _missed[peer->second.aid] = 0;
 +                waiting &= ~(1 << peer->second.aid);
-+            }
+             }
 +            if (++blanks + __builtin_popcount(came) >= _peers.size()) break;
 +            continue;
-+        }
+         }
+-    } else {
+-        return NextPacket();
 +        if (store(p)) peer->second.aid = p.Aid();
-+    }
+     }
 +    asked();
 +    return came;
 +}
@@ -1224,13 +1467,13 @@ index caa185d..b5a5abf 100644
 +        _pollFn();
 +        if (!on.empty()) return Take(on);
 +        std::this_thread::sleep_for(std::chrono::microseconds(150));
-     }
++    }
 +    if (_peerGone) return std::nullopt;
 +    if (!_silentSince) _silentSince = start;
      _timeoutCount++;
      if (_timeoutCount >= SUCCESSIVE_TIMEOUTS_WARNING && !_warnedHighLatency) {
          retro::set_warn_message("LAN Multiplayer will NOT work using VPNs or tunnels such as Hamachi!");
-@@ -151,6 +341,16 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
+@@ -151,6 +527,16 @@ std::optional<Packet> MpState::NextPacketBlock() noexcept {
      return std::nullopt;
  }
  
@@ -1247,11 +1490,16 @@ index caa185d..b5a5abf 100644
  void MpState::SendPacket(const Packet &p) noexcept {
      retro_assert(IsReady());
      uint16_t dest = RETRO_NETPACKET_BROADCAST;
-@@ -160,7 +360,9 @@ void MpState::SendPacket(const Packet &p) noexcept {
+@@ -160,7 +546,14 @@ void MpState::SendPacket(const Packet &p) noexcept {
      if(p.PacketType() == Packet::Type::Reply && _hostId.has_value()) {
          dest = _hostId.value();
      }
 -    _sendFn(RETRO_NETPACKET_UNSEQUENCED | RETRO_NETPACKET_UNRELIABLE | RETRO_NETPACKET_FLUSH_HINT, p.ToBuf().data(), p.Length() + HeaderSize, dest);
++    if (p.PacketType() == Packet::Type::Reply && _question) {
++        std::vector<uint8_t> ahead = Packet(nullptr, 0, _question, 0, Packet::Type::Other).ToBuf();
++        ahead[9] = ANSWERING;
++        _sendFn(RETRO_NETPACKET_UNSEQUENCED | RETRO_NETPACKET_UNRELIABLE, ahead.data(), ahead.size(), dest);
++    }
 +    std::vector<uint8_t> packet = p.ToBuf();
 +    SwapAddresses(packet.data() + HeaderSize, packet.size() - HeaderSize);
 +    _sendFn(RETRO_NETPACKET_UNSEQUENCED | RETRO_NETPACKET_UNRELIABLE | RETRO_NETPACKET_FLUSH_HINT, packet.data(), packet.size(), dest);
@@ -1259,10 +1507,10 @@ index caa185d..b5a5abf 100644
  
  
 diff --git a/src/libretro/net/mp.hpp b/src/libretro/net/mp.hpp
-index f6b5dfc..394807d 100644
+index f6b5dfc..9b2cba6 100644
 --- a/src/libretro/net/mp.hpp
 +++ b/src/libretro/net/mp.hpp
-@@ -14,10 +14,13 @@
+@@ -14,10 +14,14 @@
      with melonDS DS. If not, see http://www.gnu.org/licenses/.
  */
  #pragma once
@@ -1273,11 +1521,12 @@ index f6b5dfc..394807d 100644
  #include <optional>
 +#include <queue>
  #include <vector>
++#include <deque>
 +#include <map>
  #include <libretro.h>
  
  namespace MelonDsDs {
-@@ -27,7 +30,7 @@ constexpr size_t HeaderSize = sizeof(uint64_t) + sizeof(uint8_t) + sizeof(uint8_
+@@ -27,7 +31,7 @@ constexpr size_t HeaderSize = sizeof(uint64_t) + sizeof(uint8_t) + sizeof(uint8_
  class Packet {
  public:
      enum Type {
@@ -1286,25 +1535,31 @@ index f6b5dfc..394807d 100644
      };
  
      static Packet parsePk(const void *buf, uint64_t len);
-@@ -50,6 +53,8 @@ public:
+@@ -50,6 +54,10 @@ public:
      };
  
      std::vector<uint8_t> ToBuf() const;
 +    // The console it came from. Only for received packets.
 +    uint16_t Client = 0;
++    // For an answer: when the question was asked, if the other console has told
++    uint64_t Question = 0;
  private:
      uint64_t _timestamp;
      uint8_t _aid;
-@@ -61,17 +66,58 @@ class MpState {
+@@ -61,17 +69,81 @@ class MpState {
  public:
      void PacketReceived(const void *buf, size_t len, uint16_t client_id) noexcept;
      void SetSendFn(retro_netpacket_send_t sendFn) noexcept;
 +    // Sends an answer before the question it is for
 +    bool SendPreload(const Packet& p) noexcept;
 +    // When we asked the others something. Not for other packets.
-+    void Asked(uint64_t timestamp) noexcept { _askedAt = timestamp; }
++    void Asked(uint64_t timestamp) noexcept;
 +    // How long to wait for a packet, in milliseconds
 +    void SetPatience(int milliseconds) noexcept { _patience = milliseconds; }
++    void FrameStarted() noexcept;
++    void FrameEnded() noexcept;
++    // Whether the game may go on before all answers are here
++    void SetGoAhead(bool yes) noexcept { _goAhead = yes; }
      void SetPollFn(retro_netpacket_poll_receive_t pollFn) noexcept;
      bool IsReady() const noexcept;
 +    // Tells the other consoles our address. Emulated consoles often have the same one.
@@ -1330,15 +1585,34 @@ index f6b5dfc..394807d 100644
 +    // What the others know us as, if one that was here first has our address
 +    std::optional<std::array<uint8_t, 6>> _standIn;
 +    uint16_t _ownId = 0;
++    uint64_t _question = 0; // what we heard last from the host
 +    int _patience = 80;
 +    uint64_t _askedAt = 0;
 +    uint64_t _newestFromHost = 0;
 +    struct Peer {
 +        uint8_t aid = 0; // its number in the game, once it has answered us as the host
 +        uint64_t lastCmd = 0; // the last question to it
-+        std::optional<Packet> preload; // its answer to the next one, if that is already here
++        std::deque<Packet> preloads; // its answers that came before we got to the questions, oldest first
++        // The rest is for questions that come faster than answers can travel. See RecvRepliesLate.
++        struct Question {
++            uint64_t before, asked;
++            std::optional<Packet> answer;
++        };
++        std::deque<Question> open; // oldest first
++        uint64_t answering = 0; // the question that its next answer is for, if it tells
++        std::vector<uint8_t> last; // what it has answered last
 +    };
 +    std::map<uint16_t, Peer> _peers;
++    std::deque<uint64_t> _pace; // when we asked the last few questions
++    bool _goAhead = true;
++    uint64_t _rushSince = 0; // the question that the rush began with
++    uint64_t _lastRush = 0; // and the last one in it
++    std::chrono::steady_clock::time_point _frameStart {};
++    std::chrono::steady_clock::duration _work {}; // how long a frame takes without the waiting
++    std::chrono::steady_clock::duration _rushWaited {}; // and how long this one has waited during a rush
++    bool Rushing() const noexcept;
++    uint16_t RecvRepliesLate(uint8_t* packets, uint64_t timestamp, uint16_t aidmask, bool rushing) noexcept;
++    void SortAnswers() noexcept;
 +    std::array<uint8_t, 16> _missed {}; // how many answers in a row did not come, by aid
      bool _warnedHighLatency = false;
      int _timeoutCount = 0;
@@ -1483,7 +1757,7 @@ index ac93a26..43d2ac4 100644
 +    return true;
  }
 diff --git a/src/libretro/platform/mp.cpp b/src/libretro/platform/mp.cpp
-index 30ee4c2..09ef94c 100644
+index 30ee4c2..1727f37 100644
 --- a/src/libretro/platform/mp.cpp
 +++ b/src/libretro/platform/mp.cpp
 @@ -30,10 +30,13 @@ constexpr retro_fastforwarding_override FASTFORWARD_OVERRIDE_FORBIDDEN = {
@@ -1501,7 +1775,7 @@ index 30ee4c2..09ef94c 100644
      if (retro::set_fastforwarding_override(FASTFORWARD_OVERRIDE_FORBIDDEN)) {
          retro::info("Disabled fastforwarding for multiplayer");
      }
-@@ -78,9 +81,27 @@ std::optional<MelonDsDs::Packet> MelonDsDs::CoreState::MpNextPacketBlock() noexc
+@@ -78,9 +81,28 @@ std::optional<MelonDsDs::Packet> MelonDsDs::CoreState::MpNextPacketBlock() noexc
      if(!_mpState.IsReady()) {
          return std::nullopt;
      }
@@ -1523,6 +1797,7 @@ index 30ee4c2..09ef94c 100644
 +        return 0;
 +    }
 +    _mpState.SetPatience(Config.WirelessPatience());
++    _mpState.SetGoAhead(Config.WirelessAhead());
 +    return _mpState.RecvReplies(packets, timestamp, aidmask);
 +}
 +

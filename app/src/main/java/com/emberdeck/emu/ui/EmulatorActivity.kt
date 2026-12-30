@@ -50,6 +50,7 @@ import com.emberdeck.emu.cheats.CheatCodes
 import com.emberdeck.emu.cheats.GameCheats
 import com.emberdeck.emu.core.CoreManager
 import com.emberdeck.emu.core.DsHome
+import com.emberdeck.emu.core.Homebrew
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.NativeEmulator
@@ -201,6 +202,7 @@ class EmulatorActivity : AppCompatActivity() {
             applyScreenLayout()
             applyTouchMode()
             NativeEmulator.nativeSetCoreOption(DsServer.OPTION, settings.dsServer, false)
+            NativeEmulator.nativeOfferShop(Homebrew.ALLOWED)
             for ((key, value) in homeOptions ?: DsHome.usual(coreManager.systemDir)) NativeEmulator.nativeSetCoreOption(key, value, false)
             applyMicMode(live = false)
         }
@@ -331,6 +333,10 @@ class EmulatorActivity : AppCompatActivity() {
         enableImmersiveMode()
         resumedAt = SystemClock.elapsedRealtime()
         gameView.onResume()
+        if (HomebrewActivity.playNext != null) { // the library starts it
+            if (isTaskRoot) startActivity(Intent(this, HomeActivity::class.java))
+            finish()
+        }
         if (vulkan) graphics.setPlaying(romId)
         inputManager.registerInputDeviceListener(padListener, null)
         checkPads()
@@ -350,7 +356,10 @@ class EmulatorActivity : AppCompatActivity() {
                 delay(250L)
                 followPicture()
                 followMotion()
-                if (system == ConsoleSystem.NDS) camera.follow()
+                if (system == ConsoleSystem.NDS) {
+                    camera.follow()
+                    if (NativeEmulator.nativeTakeShopWanted()) startActivity(Intent(this@EmulatorActivity, HomebrewActivity::class.java))
+                }
                 showPace()
             }
         }

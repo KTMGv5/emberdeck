@@ -29,6 +29,7 @@ An Android app for playing your own classic console and handheld games, in one l
 - Take pictures with your phone's cameras in DSi games. Emberdeck only asks for them when a game turns one on
 - Tilt and swing your phone in Wii and 3DS games
 - Starts the home screen of the DS and DSi with the files of your own console, with PictoChat between linked phones
+- A small shop with free homebrew games, all open source and straight from their makers. The DSi Shop on the DSi home screen opens it too. Not in the Google Play version
 - Online play in DS games through servers run by fans, with a choice of server. Tells you when a game goes online
 - Nearly every option of the cores under All options, with a search, for a whole console or only one game
 - One game can have its own screen filter, 3D detail and other settings

@@ -20,8 +20,14 @@
 #include <vector>
 #include <mutex>
 
+/** The question our DS core asks when the DSi menu starts the DSi Shop: is there another one to show instead? */
+constexpr unsigned kOpenDsiShop = 0x20000 | 0x5348;
+
 class LibretroHost {
 public:
+    std::atomic<bool> hasShop_{false};
+    std::atomic<bool> shopWanted_{false};
+
     LibretroHost();
     ~LibretroHost();
 

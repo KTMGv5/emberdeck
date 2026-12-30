@@ -59,8 +59,8 @@ android {
     }
 
     // full: all cores, may download and import others.
-    // play: only what is built in, as Google Play asks. No box art downloads, no 3DS and no Wii (GameCube stays).
-    // github: like play, but with 3DS, Wii and box art downloads.
+    // play: only what is built in, as Google Play asks. No box art or homebrew downloads, no 3DS and no Wii (GameCube stays).
+    // github: like play, but with 3DS, Wii, box art and homebrew downloads.
     // Neither of the two has Snes9x and Gambatte (see the end of this file).
     // Each of the three has its own ID, so they fit on one phone.
     flavorDimensions += "store"
@@ -70,6 +70,7 @@ android {
             isDefault = true
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
+            buildConfigField("boolean", "HAS_HOMEBREW", "true")
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "true")
             buildConfigField("boolean", "LOOKS_FOR_UPDATES", "false")
         }
@@ -78,6 +79,7 @@ android {
             applicationId = "com.emberdeck.app" // can never change once it is on Google Play
             buildConfigField("boolean", "HAS_3DS_AND_WII", "false")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "false")
+            buildConfigField("boolean", "HAS_HOMEBREW", "false")
             buildConfigField("boolean", "LOOKS_FOR_UPDATES", "false") // Google Play does that, and doesn't allow another way
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")
         }
@@ -87,6 +89,7 @@ android {
             buildConfigField("boolean", "LOOKS_FOR_UPDATES", "true")
             buildConfigField("boolean", "HAS_3DS_AND_WII", "true")
             buildConfigField("boolean", "DOWNLOADS_BOX_ART", "true")
+            buildConfigField("boolean", "HAS_HOMEBREW", "true")
             buildConfigField("boolean", "HAS_EXTRA_SKINS", "false")
         }
     }

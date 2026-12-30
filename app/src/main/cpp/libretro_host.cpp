@@ -1029,6 +1029,11 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             if (cb) Microphone::fill(*cb);
             return true;
         }
+        case kOpenDsiShop: {
+            if (!gHost.hasShop_.load()) return false;
+            gHost.shopWanted_.store(true);
+            return true;
+        }
         case kGetDsiCamera: {
             if (data) *static_cast<decltype(&Camera::capture) *>(data) = &Camera::capture;
             return true;

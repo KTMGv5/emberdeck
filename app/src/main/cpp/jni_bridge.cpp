@@ -326,6 +326,17 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetMicrophone(JNIEnv *, jobject
     return true;
 }
 
+JNIEXPORT void JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeOfferShop(JNIEnv *, jobject, jboolean yes) {
+    gHost.hasShop_ = yes == JNI_TRUE;
+    gHost.shopWanted_ = false;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeTakeShopWanted(JNIEnv *, jobject) {
+    return gHost.shopWanted_.exchange(false);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeWantsCamera(JNIEnv *, jobject) {
     return gCamera.wanted();

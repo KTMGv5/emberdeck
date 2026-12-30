@@ -34,6 +34,7 @@ import com.emberdeck.emu.backup.SaveBackups
 import com.emberdeck.emu.core.ConsoleKeys
 import com.emberdeck.emu.core.CoreManager
 import com.emberdeck.emu.core.DsHome
+import com.emberdeck.emu.core.Homebrew
 import com.emberdeck.emu.core.GraphicsChoice
 import com.emberdeck.emu.core.EmuSettings
 import com.emberdeck.emu.core.ExternalCores
@@ -216,6 +217,10 @@ class HomeActivity : AppCompatActivity() {
             return
         }
         refreshLibrary() // playtime and screenshots change while a game is open
+        HomebrewActivity.playNext?.let { id ->
+            HomebrewActivity.playNext = null
+            romLibrary.find(id)?.let(::launchRom)
+        }
         showUpdate()
         if (gameFolder.isSet) scanFolder(quiet = true) else nameGames()
         backUpQuietly()
@@ -538,6 +543,9 @@ class HomeActivity : AppCompatActivity() {
                 pickFolderLauncher.launch(WelcomeActivity.START_FOLDER)
             })
             add(SheetRow(R.drawable.ic_plus, "Copy one game into the app") { pickRomLauncher.launch(arrayOf("*/*")) })
+            if (Homebrew.ALLOWED) add(SheetRow(R.drawable.ic_gamepad, "Get homebrew games", "Free and open source, made by fans of these consoles") {
+                startActivity(Intent(this@HomeActivity, HomebrewActivity::class.java))
+            })
             add(SheetRow(R.drawable.ic_patch, "Patch a game", "For fan translations and changed games") { patches.chooseGame() })
             add(SheetRow(R.drawable.ic_eye, "Show the games I hid") {
                 val n = romLibrary.unhideAll()

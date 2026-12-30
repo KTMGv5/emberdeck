@@ -119,6 +119,10 @@ object NativeEmulator {
     external fun nativeSetMotion(sensor: Int, x: Float, y: Float, z: Float)
     /** Nothing is recorded while it's off. False if it can't be turned on. Not on the main thread. */
     external fun nativeSetMicrophone(on: Boolean): Boolean
+    /** Whether the app has something to show when the DSi menu starts the DSi Shop, which has closed. */
+    external fun nativeOfferShop(yes: Boolean)
+    /** True once after the shop was started. The console is back in its menu then. */
+    external fun nativeTakeShopWanted(): Boolean
     /** Which of the DSi's cameras a game takes pictures with right now: 0 is the outer one, 1 the inner one, -1 none. */
     external fun nativeWantsCamera(): Int
     /** A picture for that camera, to be turned clockwise by [turn] degrees. Always from the same thread. */

@@ -76,6 +76,12 @@
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|smallestScreenSize|screenLayout|density|layoutDirection"
             android:exported="false" />
 
+        <!-- Turns without starting over, which would stop a download -->
+        <activity
+            android:name=".ui.HomebrewActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|smallestScreenSize|screenLayout|density|layoutDirection"
+            android:exported="false" />
+
         <!--
             One for each app icon, see AppIcon. Home screens remember the app by these names, so they
             can never change. The first was the activity itself once.
