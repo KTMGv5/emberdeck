@@ -304,6 +304,7 @@ void LibretroHost::unload() {
     discs_ = {};
     for (auto &light : lights_) light.store(0);
     following_.store(0);
+    sending_.store(false);
     fn_set_environment_ = nullptr;
     fn_set_video_refresh_ = nullptr;
     fn_set_audio_sample_ = nullptr;
@@ -468,9 +469,11 @@ void LibretroHost::runFrame() {
         return;
     }
 
-    // Two linked phones have to stay in step
-    const double speed = isLinked() ? 1.0 : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
-    audio_.setSpeed(speed > 0.0 ? speed : 4.0);
+    // Two linked phones have to stay in step. While one sends the game to the other, the one that gets it keeps up by itself.
+    const bool sending = isLinked() && sending_.load();
+    const double speed = isLinked() ? (sending ? kSendingSpeed : 1.0) : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
+    const bool pulledAlong = isLinked() && following_.load() > 0 && linkedPace_ > 1.25;
+    audio_.setSpeed(pulledAlong ? kSendingSpeed : speed > 0.0 ? speed : 4.0);
     const auto now = std::chrono::steady_clock::now();
     if (speed <= 0.0) { // as many as fit before the next picture
         hasLastFrameTime_ = false;
@@ -502,7 +505,8 @@ void LibretroHost::runFrame() {
     // A linked console that is late has mostly waited for another one. Two frames at once would show only the second,
     // which then has to wait again, so half of the pictures would be lost from then on. Drawing that is too slow is
     // the only reason to catch up.
-    if (linked && (follows || waitedLong_ || dt < step * 1.5)) most = 1;
+    if (sending) most = 2;
+    else if (linked && (follows || waitedLong_ || dt < step * 1.5)) most = 1;
     waitedLong_ = false;
     while (frameAccumulatorSec_ >= due && framesToRun < most) {
         const auto before = std::chrono::steady_clock::now();
@@ -513,7 +517,8 @@ void LibretroHost::runFrame() {
         ++framesToRun;
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - before).count() > step * 0.5) {
             waitedLong_ = true;
-            if (linked) break;
+            // There is no hurry to show a loading screen, but it has to stay alive
+            if (linked && (!sending || std::chrono::steady_clock::now() - now > std::chrono::milliseconds(10))) break;
         }
     }
     // One that is nearly a frame behind what the other console has sent answers too late, and that one then waits.
@@ -522,8 +527,10 @@ void LibretroHost::runFrame() {
         runCoreFrame();
         ++framesToRun;
     }
+    if (follows && dt > 0.0) linkedPace_ += (std::min(framesToRun / (getFps() * dt), 3.0) - linkedPace_) * std::min(dt * 2.0, 1.0);
+    else linkedPace_ = 1.0;
     // Nobody has seen the ones before the last
-    if (linked && framesToRun > 1) pace_.late.fetch_add(framesToRun - 1, std::memory_order_relaxed);
+    if (linked && !sending && framesToRun > 1) pace_.late.fetch_add(framesToRun - 1, std::memory_order_relaxed);
     // What was lost by waiting stays lost, as hurrying would only make the others wait
     if (linked && frameAccumulatorSec_ > step) frameAccumulatorSec_ = follows ? step : step * 0.5;
     // Prevent runaway catch-up bursts after hitches or app pauses
@@ -1162,6 +1169,7 @@ bool LibretroHost::cbEnvironment(unsigned cmd, void *data) {
             if (data) static_cast<retro_led_interface *>(data)->set_led_state = [](int led, int state) {
                 if (led >= 0 && led < 3) gHost.lights_[led].store(state);
                 else if (led == 3) gHost.following_.store(state);
+                else if (led == 4) gHost.sending_.store(state != 0);
             };
             return true;
         case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:

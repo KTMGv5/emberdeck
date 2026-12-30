@@ -259,6 +259,10 @@ private:
     // Not 0: another console sets the pace in local wireless. 1, and how many milliseconds this one is behind it
     std::atomic<int> following_{0};
     static constexpr int kBehindTooFar = 13;
+    // The game only sends a file to another console, so nobody minds if it runs faster
+    std::atomic<bool> sending_{false};
+    static constexpr double kSendingSpeed = 2.0;
+    double linkedPace_ = 1.0; // how fast a console that follows has run lately
     retro_disk_control_callback discs_{};
     std::atomic<double> gameSpeed_{1.0};
     std::atomic<double> fastSpeed_{2.0};
