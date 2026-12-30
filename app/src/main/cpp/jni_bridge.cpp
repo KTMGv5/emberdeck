@@ -290,6 +290,11 @@ Java_com_emberdeck_emu_core_NativeEmulator_nativeSetSpeeds(JNIEnv * /*env*/, job
     gHost.setSpeeds(game, fast);
 }
 
+JNIEXPORT jfloat JNICALL
+Java_com_emberdeck_emu_core_NativeEmulator_nativeFpsToShow(JNIEnv * /*env*/, jobject /*thiz*/) {
+    return static_cast<jfloat>(gHost.fpsToShow());
+}
+
 JNIEXPORT jlongArray JNICALL
 Java_com_emberdeck_emu_core_NativeEmulator_nativeTakePace(JNIEnv *env, jobject /*thiz*/) {
     const auto pace = gHost.takePace();

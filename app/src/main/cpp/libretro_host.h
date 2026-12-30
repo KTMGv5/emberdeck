@@ -145,6 +145,11 @@ public:
     bool isLinked() const { return inRoom_ || gNetpacketBridge.isSessionActive(); }
     // The other phone's game, for cores that run both consoles. An empty path means it's the same game.
     bool setLinkPartnerGame(const std::string &path);
+    // How many frames a second the screen should fit. 0 while the game is made to run faster.
+    double fpsToShow() const {
+        const double speed = isLinked() ? 1.0 : (fastForward_.load() ? fastSpeed_ : gameSpeed_).load();
+        return gameLoaded_.load() && speed > 0.0 && speed <= 1.0 ? getFps() : 0.0;
+    }
     double getFps() const { return avInfo_.timing.fps > 1.0 ? avInfo_.timing.fps : 60.0; }
     std::string getCoreName() const { return coreName_; }
     std::string getLastError() const { return lastError_; }

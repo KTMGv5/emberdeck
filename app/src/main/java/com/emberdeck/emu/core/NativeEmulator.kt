@@ -140,6 +140,8 @@ object NativeEmulator {
     external fun nativeSetFastForward(enabled: Boolean)
     /** 1 is the console's own speed. [fast] is for fast forward, where 0 is as fast as it goes. */
     external fun nativeSetSpeeds(game: Float, fast: Float)
+    /** How many frames a second the screen should fit, or 0 while there is no game or it is made to run faster. */
+    external fun nativeFpsToShow(): Float
     /** Since the last call: frames, microseconds the core took for all, for the slowest, and how many took too long. */
     external fun nativeTakePace(): LongArray
     /** For games loaded from now on: each option with its value after it. */

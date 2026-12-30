@@ -73,6 +73,7 @@ import com.emberdeck.emu.model.DsServer
 import com.emberdeck.emu.model.OnlineWatch
 import com.emberdeck.emu.model.PublicRoom
 import com.emberdeck.emu.model.PublicRooms
+import com.emberdeck.emu.model.ScreenRate
 import com.emberdeck.emu.model.WirelessRoom
 import com.emberdeck.emu.model.PadMapping
 import com.emberdeck.emu.model.ScreenLayout
@@ -361,6 +362,7 @@ class EmulatorActivity : AppCompatActivity() {
                     if (NativeEmulator.nativeTakeShopWanted()) startActivity(Intent(this@EmulatorActivity, HomebrewActivity::class.java))
                 }
                 showPace()
+                fitScreenRate()
             }
         }
         onlineJob?.cancel()
@@ -1061,6 +1063,17 @@ class EmulatorActivity : AppCompatActivity() {
         chips(binding.pauseMenu.chipFast, listOf(1.5f to "1½×", 2f to "2×", 3f to "3×", 4f to "4×", 0f to "Fastest"), settings.getFastSpeed(system)) {
             settings.setFastSpeed(system, it)
         }
+    }
+
+    /** On a 90 Hz screen, a game with 60 frames a second shows every other one twice as long, which looks uneven and is so for linked phones too. */
+    private fun fitScreenRate() {
+        @Suppress("DEPRECATION") // the new one is null in some contexts, and only from Android 11
+        val screen = windowManager.defaultDisplay
+        val now = screen.mode
+        val modes = screen.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val rate = ScreenRate.pick(modes.map { it.refreshRate }, NativeEmulator.nativeFpsToShow())
+        val wanted = modes.firstOrNull { it.refreshRate == rate }?.modeId ?: 0 // 0 leaves it to the system
+        if (window.attributes.preferredDisplayModeId != wanted) window.attributes = window.attributes.apply { preferredDisplayModeId = wanted }
     }
 
     /** Once a second, how fast the game really runs and how long the core takes for a frame. */
